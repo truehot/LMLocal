@@ -677,6 +677,236 @@ public class ProvidersTests : AppTestBase
         await Expect(typeSelect.Locator("option[value='githubmodelsazure']")).ToHaveCountAsync(1);
         await Expect(typeSelect).ToHaveValueAsync("githubmodelsazure");
     }
+
+    /// <summary>
+    /// Overrides the providers bridge mock with the built-in profiles and the full provider type list used by base URL suggestions.
+    /// </summary>
+    private async Task OverrideProvidersForBaseUrlAsync()
+    {
+        await Page.EvaluateAsync(@"() => {
+            window.__providersOverride = {
+                GetProvidersAsync: async () => JSON.stringify({
+                    success: true,
+                    data: {
+                        defaultProviders: [
+                            { id: 0, name: 'LM Studio', providerType: 'lmstudio', customBaseUrl: 'http://localhost:1234', customApiKey: '' },
+                            { id: 1, name: 'Ollama', providerType: 'ollama', customBaseUrl: 'http://localhost:11434', customApiKey: '' },
+                            { id: 2, name: 'Jan', providerType: 'jan', customBaseUrl: 'http://localhost:1337', customApiKey: '' },
+                            { id: 4, name: 'Llama.cpp', providerType: 'llamacpp', customBaseUrl: 'http://localhost:9931', customApiKey: '' },
+                            { id: 5, name: 'Unsloth', providerType: 'unsloth', customBaseUrl: 'http://localhost:8888/', customApiKey: '' },
+                            { id: 3, name: 'OpenAI', providerType: 'openai', customBaseUrl: '', customApiKey: '' }
+                        ],
+                        providers: [
+                            { id: 10, name: 'Existing OpenAI', providerType: 'openai', customBaseUrl: 'https://api.openai.com', customApiKey: '' }
+                        ],
+                        providerTypes: [
+                            { key: 'lmstudio', displayName: 'LM Studio' },
+                            { key: 'ollama', displayName: 'Ollama' },
+                            { key: 'jan', displayName: 'Jan' },
+                            { key: 'llamacpp', displayName: 'Llama.cpp' },
+                            { key: 'unsloth', displayName: 'Unsloth' },
+                            { key: 'openai', displayName: 'OpenAI compatible' },
+                            { key: 'deepseek', displayName: 'DeepSeek' },
+                            { key: 'gemini', displayName: 'Gemini' },
+                            { key: 'togetherai', displayName: 'Together AI' }
+                        ]
+                    }
+                }),
+                UpdateProvidersAsync: async (json) => true,
+            };
+        }");
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_OpenAiType_HasBaseUrlSuggestions()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+        await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("openai");
+
+        await Expect(dialog.Locator("#provider-base-url-suggestions option[value='https://openrouter.ai/api/']"))
+            .ToHaveCountAsync(1);
+        await Expect(dialog.Locator("#provider-base-url-suggestions option[value='https://api.groq.com/openai/']"))
+            .ToHaveCountAsync(1);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_SelectDeepSeekType_FillsBaseUrl()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        await typeSelect.SelectOptionAsync("deepseek");
+
+        await Expect(urlInput).ToHaveValueAsync("https://api.deepseek.com");
+        await Expect(dialog.Locator("#provider-base-url-suggestions option")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_SelectLocalType_FillsLocalUrl()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        await typeSelect.SelectOptionAsync("lmstudio");
+
+        await Expect(urlInput).ToHaveValueAsync("http://localhost:1234");
+        await Expect(dialog.Locator("#provider-base-url-suggestions option")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_TypedUrl_NotOverwrittenOnTypeChange()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        const string customUrl = "http://192.168.1.10:1234";
+        await urlInput.FillAsync(customUrl);
+        await typeSelect.SelectOptionAsync("lmstudio");
+
+        await Expect(urlInput).ToHaveValueAsync(customUrl);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_TypedUrl_ReplacedByFixedTypeUrl()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        await urlInput.FillAsync("https://my-gateway.example.com/api/");
+        await typeSelect.SelectOptionAsync("deepseek");
+
+        await Expect(urlInput).ToHaveValueAsync("https://api.deepseek.com");
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_BaseUrlSuggestions_SortedByName()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+        await Expect(dialog.Locator("#provider-base-url-suggestions option[value='https://openrouter.ai/api/']"))
+            .ToHaveCountAsync(1);
+
+        var values = await Page.EvaluateAsync<string[]>(
+            "() => Array.from(document.querySelectorAll('#provider-base-url-suggestions option')).map(o => o.value)");
+
+        // Name order puts DigitalOcean before Mistral, URL order would put Mistral first.
+        Assert.That(Array.IndexOf(values, "https://inference.do-ai.run/"),
+            Is.LessThan(Array.IndexOf(values, "https://api.mistral.ai/")));
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_SwitchFromDeepSeekToOpenAi_ClearsUrl()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        await typeSelect.SelectOptionAsync("deepseek");
+        await Expect(urlInput).ToHaveValueAsync("https://api.deepseek.com");
+
+        await typeSelect.SelectOptionAsync("openai");
+        await Expect(urlInput).ToHaveValueAsync("");
+
+        await Expect(dialog.Locator("#provider-base-url-suggestions option[value='https://openrouter.ai/api/']"))
+            .ToHaveCountAsync(1);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AddProfile_SuggestionsResourceUnavailable_KeepsDialogUsable()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OverrideProvidersForBaseUrlAsync();
+
+        await Page.RouteAsync("https://app.local/json/provider-base-urls.json", route => route.AbortAsync());
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-add-btn").ClickAsync();
+        await Expect(dialog.Locator("#provider-base-url-suggestions option")).ToHaveCountAsync(0);
+
+        var typeSelect = dialog.Locator("[data-setting='providerType']");
+        var urlInput = dialog.Locator("[data-setting='customBaseUrl']");
+
+        // Built-in profile URLs do not depend on the JSON resource and must still be filled in.
+        await typeSelect.SelectOptionAsync("lmstudio");
+        await Expect(urlInput).ToHaveValueAsync("http://localhost:1234");
+    }
 }
+
 
 

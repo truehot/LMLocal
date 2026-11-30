@@ -169,7 +169,7 @@
         </div>
         <div class="chat-empty-title">LM Local</div>
         <div class="chat-empty-subtitle">Local &amp; cloud AI coding assistant</div>
-        <div class="chat-empty-disclaimer">AI can <del>love to</del> <ins>make</ins> mistakes</div>
+        <div class="chat-empty-disclaimer">AI models <del>love to</del> <ins>make</ins> mistakes.</div>
     </div>
 
     <div id="global-changes-panel" class="changes-panel-component hidden">
@@ -182,7 +182,7 @@
                 <button class="btn-icon-only" id="toggle-view-mode-btn" title="Toggle View Mode (List/Tree)" type="button"></button>
             </div>
             <div class="header-actions">
-                <button class="btn-small btn-secondary" id="review-all-btn" title="View all changes in a unified diff window">Review all</button>
+                <button class="btn-small btn-secondary" id="review-all-btn" title="Review all changed files (separate compare tabs or one window, see Settings > Visual Studio > Review)">Review all</button>
                 <button class="btn-small btn-secondary" id="open-all-btn" title="Open all changed files in the editor">Open all</button>
                 <button class="btn-small btn-secondary" id="discard-all-btn" title="Revert all files to their original state (cannot be undone)">Discard all</button>
                 <button class="btn-small btn-primary" id="accept-all-btn" title="Confirm all changes and remove backup copies (permanent)">Accept all</button>
@@ -317,264 +317,311 @@
 
     <dialog id="settings-dialog">
         <div class="modal-header">Settings</div>
-        <div class="modal-body">
-            <form id="settings-form">
-                <div class="settings-group">
-                    <label for="provider-select" class="settings-label">AI provider</label>
-                    <span class="settings-description">
-                        Select type of LLM server you want to use.
-                    </span>
-                    <select name="Provider" id="provider-select" data-setting="Provider" class="settings-select">
-                    </select>
-                </div>
-                <div class="settings-group">
-                    <label for="base-url-input" class="settings-label">API base URL</label>
-                    <span class="settings-description">
-                        Base URL of your local or remote LLM server. Enter the base URL without <code>/v1</code> — it is appended automatically.
-                        <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
-                            Sending requests to external endpoints (non-localhost) will transmit your prompts and data to that provider. Make sure you trust their privacy policy.
-                        </span>
-                    </span>
-                    <div class="input-with-button">
-                        <input type="url" id="base-url-input" name="LmStudioBaseUrl" data-setting="LmStudioBaseUrl" placeholder="http://localhost:1234" required pattern="https?://.+">
-                        <button type="button" class="test-connection-btn btn-secondary" title="Test connection to the provider">
-                            <span class="btn-icon-slot"></span>
-                        </button>
-                    </div>
-                </div>
-                <div class="settings-group">
-                    <label for="settings-api-key" class="settings-label">API key</label>
-                    <span class="settings-description">
-                        Your API key for authentication. Optional for most local servers.
-                    </span>
-                    <div class="password-input-container">
-                        <input id="settings-api-key" type="password" name="ApiKey" data-setting="ApiKey" autocomplete="off">
-                        <button type="button" class="password-toggle" title="Show/Hide">
-                            <svg class="eye-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                                <path d="M8 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM8 10a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
-                                <path d="M8 3C4 3 1.5 8 1.5 8S4 13 8 13s6.5-5 6.5-5S12 3 8 3zm0 8.5c-2.5 0-4.5-3.5-4.5-3.5S5.5 4.5 8 4.5s4.5 3.5 4.5 3.5S10.5 11.5 8 11.5z" />
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-                <div class="settings-group">
-                    <label for="settings-stream-timeout" class="settings-label">Streaming timeout (seconds)</label>
-                    <span class="settings-description">
-                        How long to wait for the next word or token after the first one arrives. Increase for slower local models. 0 = never timeout.
-                    </span>
-                    <input id="settings-stream-timeout" type="number" name="StreamInactivityTimeoutSeconds" data-setting="StreamInactivityTimeoutSeconds" min="0" max="200" value="20" step="1">
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="AutoLoadOnStartup">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Connect on startup</span>
-                            <span class="checkbox-description">Automatically connect to the server and restore the last active or loaded model.</span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableAiTools">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Enable built-in AI tools (read-only)</span>
-                            <span class="checkbox-description">
-                                Allows the AI to see your open solution and read files for smarter, context‑aware help.
+        <div class="modal-container">
+            <aside class="settings-sidebar" role="tablist" aria-label="Settings sections">
+                <button type="button" class="tab-btn active" data-tab="connection" role="tab" aria-selected="true">Connection</button>
+                <button type="button" class="tab-btn" data-tab="tools" role="tab" aria-selected="false">Tools &amp; Context</button>
+                <button type="button" class="tab-btn" data-tab="chat" role="tab" aria-selected="false">Chat</button>
+                <button type="button" class="tab-btn" data-tab="visual-studio" role="tab" aria-selected="false">Visual Studio</button>
+            </aside>
+            <div class="modal-body">
+                <form id="settings-form">
+                    <section class="tab-content active" data-tab="connection" role="tabpanel">
+                        <div class="settings-section-title">Server</div>
+                        <div class="settings-group">
+                            <label for="provider-select" class="settings-label">AI provider</label>
+                            <span class="settings-description">
+                                Select LM Studio, Ollama, Jan, llama.cpp, Unsloth, OpenAI compatible, or one of your profiles. For cloud providers, add a profile in <strong>Providers...</strong> — it keeps the base URL and API key together. <strong>DeepSeek</strong>, <strong>Gemini</strong> and <strong>Together AI</strong> are available only as profiles.
+                            </span>
+                            <select name="Provider" id="provider-select" data-setting="Provider" class="settings-select">
+                            </select>
+                        </div>
+                        <div class="settings-group">
+                            <label for="base-url-input" class="settings-label">API base URL</label>
+                            <span class="settings-description">
+                                Base URL of your local or remote LLM server. Enter the base URL without <code>/v1</code> — it is appended automatically.
                                 <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
-                                    Requires a model that supports function calling.
+                                    Sending requests to external endpoints (non-localhost) will transmit your prompts and data to that provider. Make sure you trust their privacy policy.
                                 </span>
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableAiWriteTools">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Enable built-in AI tools (write/modify)</span>
-                            <span class="checkbox-description">
-                                Extends AI tools to allow automatic file editing and applying modifications directly to your solution.
-                                <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
-                                    Recommended only for solutions under source control (Git) so you can review and revert any automated changes.
+                            <div class="input-with-button">
+                                <input type="url" id="base-url-input" name="LmStudioBaseUrl" data-setting="LmStudioBaseUrl" placeholder="http://localhost:1234" required pattern="https?://.+">
+                                <button type="button" class="test-connection-btn btn-secondary" title="Test connection to the provider">
+                                    <span class="btn-icon-slot"></span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="settings-group">
+                            <label for="settings-api-key" class="settings-label">API key</label>
+                            <span class="settings-description">
+                                Your API key for authentication. Optional for most local servers.
+                            </span>
+                            <div class="password-input-container">
+                                <input id="settings-api-key" type="password" name="ApiKey" data-setting="ApiKey" autocomplete="off">
+                                <button type="button" class="password-toggle" title="Show/Hide">
+                                    <svg class="eye-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                                        <path d="M8 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM8 10a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
+                                        <path d="M8 3C4 3 1.5 8 1.5 8S4 13 8 13s6.5-5 6.5-5S12 3 8 3zm0 8.5c-2.5 0-4.5-3.5-4.5-3.5S5.5 4.5 8 4.5s4.5 3.5 4.5 3.5S10.5 11.5 8 11.5z" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="settings-group">
+                            <label for="trusted-server-certifiate-path" class="settings-label">Trusted server certificate</label>
+                            <span class="settings-description">
+                                Path to a public certificate (.cer/.crt/.pem) for self-signed or private CA servers. Leave empty for default trust.
+                            </span>
+                            <div class="input-with-button">
+                                <input id="trusted-server-certifiate-path" type="text" name="TrustedServerCertificatePath" data-setting="TrustedServerCertificatePath" placeholder="C:\certs\my-server.cer">
+                                <button type="button" class="test-certificate-btn btn-secondary" title="Test certificate file">
+                                    <span class="btn-icon-slot"></span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="settings-section-title">Behavior</div>
+                        <div class="settings-group">
+                            <label for="settings-stream-timeout" class="settings-label">Streaming timeout (seconds)</label>
+                            <span class="settings-description">
+                                How long to wait for the next word or token after the first one arrives. Increase for slower local models. 0 = never timeout.
+                            </span>
+                            <input id="settings-stream-timeout" type="number" name="StreamInactivityTimeoutSeconds" data-setting="StreamInactivityTimeoutSeconds" min="0" max="200" value="20" step="1">
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="AutoLoadOnStartup">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Connect on startup</span>
+                                    <span class="checkbox-description">Automatically connect to the server and restore the last active or loaded model.</span>
                                 </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableRateLimitHandling">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Retry once on rate limit</span>
+                                    <span class="checkbox-description">
+                                        When the provider answers "too many requests", waits for the delay it suggests and sends the request one more time.
+                                        Retries consume additional tokens.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    </section>
+                    <section class="tab-content" data-tab="tools" role="tabpanel">
+                        <div class="settings-section-title">Tools</div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableAiTools">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Enable built-in AI tools (read-only)</span>
+                                    <span class="checkbox-description">
+                                        Allows the AI to see your open solution and read files for smarter, context‑aware help.
+                                        <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
+                                            Requires a model that supports function calling.
+                                        </span>
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableAiTools" data-reset-when-disabled>
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableAiWriteTools">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Enable built-in AI tools (write/modify)</span>
+                                    <span class="checkbox-description">
+                                        Extends AI tools to allow automatic file editing and applying modifications directly to your solution.
+                                        <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
+                                            Recommended only for solutions under source control (Git) so you can review and revert any automated changes.
+                                        </span>
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableAiTools">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableSubAgents">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Enable Sub Agents (for advanced users)</span>
+                                    <span class="checkbox-description">
+                                        Allows the main chat model to invoke specialized worker subagents as tools for complex multi-step tasks.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-section-title">Context</div>
+                        <div class="settings-group">
+                            <label for="settings-project-instructions" class="settings-label">Project instructions</label>
+                            <span class="settings-description">
+                                Adds the project's instruction file to the system prompt. The file comes from the repository: use it only with code you trust.
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableSubAgents">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Enable Sub Agents (for advanced users)</span>
-                            <span class="checkbox-description">
-                                Allows the main chat model to invoke specialized worker subagents as tools for complex multi-step tasks.
+                            <select id="settings-project-instructions" name="ProjectInstructions" data-setting="ProjectInstructions" class="settings-select">
+                                <option value="off">Off</option>
+                                <option value="auto">Auto (first one found)</option>
+                                <option value="lmlocal">.lmlocal/instructions.md</option>
+                                <option value="agents">AGENTS.md</option>
+                                <option value="claude">CLAUDE.md</option>
+                                <option value="copilot">.github/copilot-instructions.md</option>
+                            </select>
+                        </div>
+                        <div class="settings-group">
+                            <label for="knowledge-base-paths" class="settings-label">Knowledge base paths</label>
+                            <span class="settings-description">
+                                Semicolon-separated relative paths to scan for markdown files (e.g., <code>./; docs/</code>). Leave empty to disable knowledge base search.
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableChatLogging">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Save chat history &amp; stats</span>
-                            <span class="checkbox-description">Saves all conversations and their token usage to disk. Required for session recovery and for Usage &amp; Stats. You can find logs in <code>%LOCALAPPDATA%\LMLocalChat\ChatHistory\</code> and usage in <code>%LOCALAPPDATA%\LMLocalChat\Usage\</code></span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="AutoLoadLastHistory">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Auto-load last history on startup</span>
-                            <span class="checkbox-description">Automatically restores the most recent conversation from saved history (excluding tool execution steps).</span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="ShowTokenStats">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Show token usage statistics</span>
-                            <span class="checkbox-description">
-                                Displays the number of tokens (total, avg. speed) for each message, helping you monitor usage.
+                            <input id="knowledge-base-paths" type="text" name="KnowledgeBasePaths" data-setting="KnowledgeBasePaths" placeholder="./; docs/">
+                        </div>
+                    </section>
+                    <section class="tab-content" data-tab="chat" role="tabpanel">
+                        <div class="settings-section-title">Display</div>
+                        <div class="settings-group">
+                            <div class="settings-label">Theme</div>
+                            <span class="settings-description">
+                                Color scheme of the LM Local window: chat and all dialogs. The Review window follows the Visual Studio theme.
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableHistoryCompaction">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Summarize long conversations</span>
-                            <span class="checkbox-description">
-                                When the conversation gets long, older messages are summarized into a concise overview to save tokens.
-                                The chat also recovers automatically when a request no longer fits the model's context window.
+                            <div class="theme-picker">
+                                <label class="radio-item">
+                                    <input type="radio" value="0" name="theme" data-setting="Theme" checked>
+                                    <span class="radio-label">Dark</span>
+                                </label>
+                                <label class="radio-item">
+                                    <input type="radio" value="3" name="theme" data-setting="Theme">
+                                    <span class="radio-label">Mid-Dark</span>
+                                </label>
+                                <label class="radio-item">
+                                    <input type="radio" value="2" name="theme" data-setting="Theme">
+                                    <span class="radio-label">Mid-Light</span>
+                                </label>
+                                <label class="radio-item">
+                                    <input type="radio" value="1" name="theme" data-setting="Theme">
+                                    <span class="radio-label">Light</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="settings-group">
+                            <label for="settings-tool-calls-display" class="settings-label">Tool calls</label>
+                            <span class="settings-description">
+                                How the intermediate steps of an answer are shown: thoughts, the assistant's messages between tool calls, and the tool calls themselves. A grouped block can always be opened by hand.
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group">
-                    <label for="settings-tool-calls-display" class="settings-label">Tool calls</label>
-                    <span class="settings-description">
-                        How the intermediate steps of an answer are shown: thoughts, the assistant's messages between tool calls, and the tool calls themselves. A grouped block can always be opened by hand.
-                    </span>
-                    <select id="settings-tool-calls-display" name="ToolCallsDisplay" data-setting="ToolCallsDisplay" class="settings-select">
-                        <option value="flat">List</option>
-                        <option value="expanded">Group, open</option>
-                        <option value="collapsed">Group, closed</option>
-                    </select>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableCodeCollapse">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Collapse large code blocks</span>
-                            <span class="checkbox-description">Limit the height of long code snippets to keep the chat history clean.</span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="OpenToolFilesInEditor">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Open edited files in editor</span>
-                            <span class="checkbox-description">
-                                Opens files created or modified by built-in AI tools directly in the Visual Studio editor, only when the tool actually wrote the file. Applies to built-in tools only; files written by MCP servers or subagents are not opened.
+                            <select id="settings-tool-calls-display" name="ToolCallsDisplay" data-setting="ToolCallsDisplay" class="settings-select">
+                                <option value="flat">List</option>
+                                <option value="expanded">Group, open</option>
+                                <option value="collapsed">Group, closed</option>
+                            </select>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableCodeCollapse">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Collapse large code blocks</span>
+                                    <span class="checkbox-description">Limit the height of long code snippets to keep the chat history clean.</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="ShowTokenStats">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Show token usage statistics</span>
+                                    <span class="checkbox-description">
+                                        Displays the number of tokens (total, avg. speed) for each message, helping you monitor usage.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-section-title">History</div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableChatLogging">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Save chat history &amp; stats</span>
+                                    <span class="checkbox-description">Saves all conversations and their token usage to disk. Required for session recovery and for Usage &amp; Stats. You can find logs in <code>%LOCALAPPDATA%\LMLocalChat\ChatHistory\</code> and usage in <code>%LOCALAPPDATA%\LMLocalChat\Usage\</code></span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableChatLogging">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="AutoLoadLastHistory">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Auto-load last history on startup</span>
+                                    <span class="checkbox-description">Automatically restores the most recent conversation from saved history (excluding tool execution steps).</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableHistoryCompaction">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Summarize long conversations</span>
+                                    <span class="checkbox-description">
+                                        When the conversation gets long, older messages are summarized into a concise overview to save tokens.
+                                        The chat also recovers automatically when a request no longer fits the model's context window.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    </section>
+                    <section class="tab-content" data-tab="visual-studio" role="tabpanel">
+                        <div class="settings-group">
+                            <label for="settings-review-mode" class="settings-label">Review</label>
+                            <span class="settings-description">
+                                How Review all and the review of a single file show the changes. "Changes only" turns on the Visual Studio summary diff option while the review window is open, so other compare tabs collapse unchanged lines too.
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="PreventCloseWhileGenerating">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Protect running AI requests</span>
-                            <span class="checkbox-description">
-                                Asks for confirmation before Visual Studio is closed while an AI request is still running,
-                                so it is not cancelled by accident.
-                            </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="FlashTaskbarOnCompletion">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Flash taskbar when done</span>
-                            <span class="checkbox-description">
-                                Flashes the Visual Studio taskbar icon when an AI request finishes while Visual Studio is in the background.
-                            </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableDebuggerContext">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Explain debugger stops</span>
-                            <span class="checkbox-description">
-                                Shows an Explain banner above the chat input when Visual Studio stops in Break Mode on a
-                                breakpoint or an exception. The context of the stop is sent to the chat only when you click Explain.
-                            </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableRateLimitHandling">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Retry once on rate limit</span>
-                            <span class="checkbox-description">
-                                When the provider answers "too many requests", waits for the delay it suggests and sends the request one more time.
-                                Retries consume additional tokens.
-                            </span>
-                        </span>
-                    </label>
-                </div>
-                <div class="settings-group">
-                    <div class="settings-label">Theme</div>
-                    <span class="settings-description">
-                        Choose your preferred color scheme.
-                    </span>
-                    <div class="theme-picker">
-                        <label class="radio-item">
-                            <input type="radio" value="0" name="theme" data-setting="Theme" checked>
-                            <span class="radio-label">Dark</span>
-                        </label>
-                        <label class="radio-item">
-                            <input type="radio" value="3" name="theme" data-setting="Theme">
-                            <span class="radio-label">Mid-Dark</span>
-                        </label>
-                        <label class="radio-item">
-                            <input type="radio" value="2" name="theme" data-setting="Theme">
-                            <span class="radio-label">Mid-Light</span>
-                        </label>
-                        <label class="radio-item">
-                            <input type="radio" value="1" name="theme" data-setting="Theme">
-                            <span class="radio-label">Light</span>
-                        </label>
-                    </div>
-                </div>
-                <div class="settings-group">
-                    <label for="knowledge-base-paths" class="settings-label">Knowledge base paths</label>
-                    <span class="settings-description">
-                        Semicolon-separated relative paths to scan for markdown files (e.g., <code>./; docs/</code>). Leave empty to disable knowledge base search.
-                    </span>
-                    <input id="knowledge-base-paths" type="text" name="KnowledgeBasePaths" data-setting="KnowledgeBasePaths" placeholder="./; docs/">
-                </div>
-                <div class="settings-group">
-                    <label for="trusted-server-certifiate-path" class="settings-label">Trusted server certificate</label>
-                    <span class="settings-description">
-                        Path to a public certificate (.cer/.crt/.pem) for self-signed or private CA servers. Leave empty for default trust.
-                    </span>
-                    <div class="input-with-button">
-                        <input id="trusted-server-certifiate-path" type="text" name="TrustedServerCertificatePath" data-setting="TrustedServerCertificatePath" placeholder="C:\certs\my-server.cer">
-                        <button type="button" class="test-certificate-btn btn-secondary" title="Test certificate file">
-                            <span class="btn-icon-slot"></span>
-                        </button>
-                    </div>
-                </div>
-            </form>
+                            <select id="settings-review-mode" name="ReviewMode" data-setting="ReviewMode" class="settings-select">
+                                <option value="separate">Separate compare tabs (one per file)</option>
+                                <option value="combined">One window, full files</option>
+                                <option value="combined-changes">One window, changes only</option>
+                            </select>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="OpenToolFilesInEditor">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Open edited files in editor</span>
+                                    <span class="checkbox-description">
+                                        Opens files created or modified by built-in AI tools directly in the Visual Studio editor, only when the tool actually wrote the file. Applies to built-in tools only; files written by MCP servers or subagents are not opened.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableDebuggerContext">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Explain debugger stops</span>
+                                    <span class="checkbox-description">
+                                        Shows an Explain banner above the chat input when Visual Studio stops in Break Mode on a
+                                        breakpoint or an exception. The context of the stop is sent to the chat only when you click Explain.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="PreventCloseWhileGenerating">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Protect running AI requests</span>
+                                    <span class="checkbox-description">
+                                        Asks for confirmation before Visual Studio is closed while an AI request is still running,
+                                        so it is not cancelled by accident.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="FlashTaskbarOnCompletion">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Flash taskbar when done</span>
+                                    <span class="checkbox-description">
+                                        Flashes the Visual Studio taskbar icon when an AI request finishes while Visual Studio is in the background.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    </section>
+                </form>
+            </div>
         </div>
         <div class="modal-footer">
             <button id="settings-dialog-cancel" class="btn-secondary">Cancel</button>
@@ -782,12 +829,14 @@
                         <label for="settingsCustomBaseUrl" class="settings-label">API base URL</label>
                         <span class="settings-description">
                             The full endpoint URL for the API. Enter the base URL without <code>/v1</code> — it is appended automatically.
+                            For <strong>OpenAI compatible</strong>, start typing or pick a known provider from the suggestions.
                             <span style="display: block; margin-top: 6px; opacity: 0.8; font-size: 1em; font-style: italic;">
                                 Sending requests to external endpoints (non-localhost) will transmit your prompts and data to that provider. Make sure you trust their privacy policy.
                             </span>
                         </span>
                         <div class="input-with-button">
-                            <input type="url" id="settingsCustomBaseUrl" data-setting="customBaseUrl" name="customBaseUrl" placeholder="https://api.openai.com/" required pattern="https?://.+">
+                            <input type="url" id="settingsCustomBaseUrl" data-setting="customBaseUrl" name="customBaseUrl" list="provider-base-url-suggestions" autocomplete="off" placeholder="https://api.openai.com/" required pattern="https?://.+">
+                            <datalist id="provider-base-url-suggestions"></datalist>
                             <button type="button" class="test-connection-btn btn-secondary" title="Test connection to the provider">
                                 <span class="btn-icon-slot"></span>
                             </button>

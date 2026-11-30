@@ -162,8 +162,9 @@ namespace LMLocal.Infrastructure.Tooling
                 {
                     var metrics = new List<string>();
 
-                    if (response.CompletionTokens.HasValue)
-                        metrics.Add($"{ReadableFormatter.FormatTokens(response.CompletionTokens.Value)} out");
+                    var resultTokens = ToolResultTokenEstimator.EstimateResult(response.Content);
+                    if (resultTokens > 0)
+                        metrics.Add($"{ReadableFormatter.FormatTokens(resultTokens)} result");
 
                     var speed = ReadableFormatter.FormatTokensPerSecond(response.TokensPerSecond);
                     if (speed != null)

@@ -237,18 +237,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 new SubAgentsRunResponse
                 {
                     Success = true,
-                    Content = "ok",
+                    Content = new string('a', 300),
                     Rounds = 3,
                     CompletionTokens = 1400,
                     DurationMs = 2100,
                     TokensPerSecond = 45.0
                 });
 
-            Assert.That(message, Is.EqualTo("Done (3 steps) • 1.4k out · 45.0 t/s · 2.1s"));
+            Assert.That(message, Is.EqualTo("Done (3 steps) • 100 result · 45.0 t/s · 2.1s"));
         }
 
         [Test]
-        public void GetCompletionMessage_SubAgent_WithoutCompletionTokens_OmitsNumber()
+        public void GetCompletionMessage_SubAgent_EmptyContent_OmitsResultSize()
         {
             _subAgentsToolSourceMock.Setup(s => s.ToolExists("researcher")).Returns(true);
             _subAgentsToolSourceMock.Setup(s => s.GetDisplayName("researcher")).Returns("Researcher");
@@ -258,7 +258,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 new SubAgentsRunResponse
                 {
                     Success = true,
-                    Content = "ok",
+                    Content = string.Empty,
                     Rounds = 3,
                     CompletionTokens = null,
                     DurationMs = 2100
@@ -278,18 +278,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 new SubAgentsRunResponse
                 {
                     Success = true,
-                    Content = "ok",
+                    Content = new string('a', 300),
                     Rounds = 3,
                     CompletionTokens = 1400,
                     DurationMs = 2100,
                     TokensPerSecond = 0
                 });
 
-            Assert.That(message, Is.EqualTo("Done (3 steps) • 1.4k out · 2.1s"));
+            Assert.That(message, Is.EqualTo("Done (3 steps) • 100 result · 2.1s"));
         }
 
         [Test]
-        public void GetCompletionMessage_SubAgent_ZeroCompletionTokens_ShowsZero()
+        public void GetCompletionMessage_SubAgent_ResultSizeComesFromContent()
         {
             _subAgentsToolSourceMock.Setup(s => s.ToolExists("researcher")).Returns(true);
             _subAgentsToolSourceMock.Setup(s => s.GetDisplayName("researcher")).Returns("Researcher");
@@ -299,14 +299,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 new SubAgentsRunResponse
                 {
                     Success = true,
-                    Content = "ok",
+                    Content = new string('a', 4200),
                     Rounds = 3,
-                    CompletionTokens = 0,
+                    CompletionTokens = 10,
                     DurationMs = 2100,
                     TokensPerSecond = 0
                 });
 
-            Assert.That(message, Is.EqualTo("Done (3 steps) • 0 out · 2.1s"));
+            Assert.That(message, Is.EqualTo("Done (3 steps) • 1.4k result · 2.1s"));
         }
 
         [Test]
@@ -327,7 +327,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                     TokensPerSecond = 45.0
                 });
 
-            Assert.That(message, Is.EqualTo("Done (3 steps) • 45.0 t/s · 2.1s"));
+            Assert.That(message, Is.EqualTo("Done (3 steps) • 1 result · 45.0 t/s · 2.1s"));
         }
 
         [Test]

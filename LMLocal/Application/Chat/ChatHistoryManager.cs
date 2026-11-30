@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -55,6 +56,12 @@ namespace LMLocal.Application.Chat
         /// appends to the system message. Taken once per chat: a changed line would change the prompt prefix.
         /// </summary>
         void EnsureChatDateLine();
+
+        /// <summary>Loads the project instructions once per chat; re-reads when the solution or mode changed.</summary>
+        void EnsureProjectInstructions(IProjectInstructionsProvider provider);
+
+        /// <summary>Loaded project instructions, or the file the next request would load; null when none.</summary>
+        ProjectInstructions GetProjectInstructionsInfo(IProjectInstructionsProvider provider);
 
         /// <summary>
         /// Removes the assistant message an unsuccessful round committed, and drops the pending assistant state, so the retry neither sees a truncated answer nor commits its tool calls.
@@ -168,6 +175,10 @@ namespace LMLocal.Application.Chat
 
         private string _chatDateLine;
 
+        private ProjectInstructions _projectInstructions;
+        private string _projectInstructionsKey;
+        private bool _projectInstructionsLoaded;
+
         /// <summary>
         /// Creates a chat history manager backed by the given persistence service.
         /// </summary>
@@ -203,6 +214,71 @@ namespace LMLocal.Application.Chat
                 return;
 
             _chatDateLine = CurrentDateLine.Format(_timeProvider.UtcNow, _timeProvider.LocalTimeZone);
+        }
+
+        /// <summary>Loads the project instructions once per chat, so the cached prompt prefix stays unchanged.</summary>
+        public void EnsureProjectInstructions(IProjectInstructionsProvider provider)
+        {
+            if (provider == null)
+                return;
+
+            string key;
+
+            try
+            {
+                key = provider.GetCurrentKey();
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("ChatHistoryManager: cannot identify the project instructions of the solution", ex);
+                return;
+            }
+
+            if (_projectInstructionsLoaded && string.Equals(key, _projectInstructionsKey, StringComparison.Ordinal))
+                return;
+
+            ProjectInstructions instructions = null;
+
+            try
+            {
+                instructions = provider.Read();
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("ChatHistoryManager: cannot read the project instructions", ex);
+            }
+
+            _projectInstructions = instructions;
+            _projectInstructionsKey = key;
+            _projectInstructionsLoaded = true;
+        }
+
+        /// <summary>Loaded project instructions, or the file the next request would load; null when none.</summary>
+        public ProjectInstructions GetProjectInstructionsInfo(IProjectInstructionsProvider provider)
+        {
+            if (provider == null)
+                return null;
+
+            try
+            {
+                if (_projectInstructionsLoaded && string.Equals(provider.GetCurrentKey(), _projectInstructionsKey, StringComparison.Ordinal))
+                    return _projectInstructions;
+
+                return provider.Read();
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("ChatHistoryManager: cannot describe the project instructions", ex);
+                return null;
+            }
+        }
+
+        /// <summary>Drops the loaded project instructions, so the next request reads the file again.</summary>
+        private void ResetProjectInstructions()
+        {
+            _projectInstructions = null;
+            _projectInstructionsKey = null;
+            _projectInstructionsLoaded = false;
         }
 
         /// <summary>
@@ -493,6 +569,7 @@ namespace LMLocal.Application.Chat
         {
             ClearInMemory();
             _chatDateLine = null;
+            ResetProjectInstructions();
             _ = _persistence.MarkNewSessionAsync();
         }
 
@@ -796,8 +873,7 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Builds the message list (system + history) for the current provider backend. The chat date line, when the
-        /// chat has one, goes to the end of the system message.
+        /// Builds the message list (system + history); instructions and the date line close the system message.
         /// </summary>
         public List<ChatMessage> BuildUserMessagesWithHistory(string additionalSystemPrompt = null)
         {
@@ -805,7 +881,7 @@ namespace LMLocal.Application.Chat
                 ? additionalSystemPrompt
                 : _settingsManager.SystemPrompt;
 
-            string systemText = ComposeSystemMessage(systemPrompt, _chatDateLine);
+            string systemText = ComposeSystemMessage(systemPrompt, BuildProjectInstructionsBlock(_projectInstructions), _chatDateLine);
 
             var messages = new List<ChatMessage>(_history.Count + 2);
             if (systemText != null)
@@ -817,18 +893,48 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Appends the chat date line to the end of the system prompt, so the prompt text stays an unchanged prefix and
-        /// local servers can keep their cached prompt prefix.
+        /// Prompt, then project instructions, then the date line last, so the cached prefix stays unchanged; null when empty.
         /// </summary>
-        private static string ComposeSystemMessage(string systemPrompt, string chatDateLine)
+        private static string ComposeSystemMessage(string systemPrompt, string instructionsBlock, string chatDateLine)
         {
-            if (string.IsNullOrEmpty(chatDateLine))
-                return string.IsNullOrEmpty(systemPrompt) ? null : systemPrompt;
+            if (string.IsNullOrEmpty(instructionsBlock))
+            {
+                if (string.IsNullOrEmpty(chatDateLine))
+                    return string.IsNullOrEmpty(systemPrompt) ? null : systemPrompt;
 
-            if (string.IsNullOrEmpty(systemPrompt))
-                return chatDateLine;
+                if (string.IsNullOrEmpty(systemPrompt))
+                    return chatDateLine;
 
-            return systemPrompt.TrimEnd() + "\n\n" + chatDateLine;
+                return systemPrompt.TrimEnd() + "\n\n" + chatDateLine;
+            }
+
+            string text = string.IsNullOrEmpty(systemPrompt)
+                ? instructionsBlock
+                : systemPrompt.TrimEnd() + "\n\n" + instructionsBlock;
+
+            return string.IsNullOrEmpty(chatDateLine) ? text : text + "\n\n" + chatDateLine;
+        }
+
+        /// <summary>Header with the file name, the file text, then the truncation note.</summary>
+        private static string BuildProjectInstructionsBlock(ProjectInstructions instructions)
+        {
+            if (instructions == null || !instructions.HasText)
+                return null;
+
+            var block = new StringBuilder(instructions.Text.Length + 128);
+            block.Append("Project instructions (").Append(instructions.FileName).Append("):\n");
+            block.Append(instructions.Text);
+
+            if (instructions.Truncated)
+            {
+                block.Append("\n\n[truncated: first ")
+                    .Append(instructions.Text.Length)
+                    .Append(" of ")
+                    .Append(instructions.OriginalLength)
+                    .Append(" characters]");
+            }
+
+            return block.ToString();
         }
 
         private void InvalidateCacheLocked()
@@ -863,6 +969,7 @@ namespace LMLocal.Application.Chat
                 _pendingAssistantModelId = null;
                 _nextAssistantReasoning = null;
                 _chatDateLine = null;
+                ResetProjectInstructions();
 
                 lock (_lock)
                 {

@@ -650,19 +650,20 @@ internal static class IpcCommandHandler
             ["error_message"] = obj["error_message"]
         };
 
+        // The JSON groups references by file without text: take them from the object.
         var results = new JArray();
-        if (obj["references"] is JArray references)
+        if (result is GetSymbolInfo.SymbolInfoResponse response && response.References != null)
         {
-            foreach (var r in references)
+            foreach (var r in response.References)
             {
                 var match = new JObject
                 {
-                    ["line"] = r["line"],
-                    ["text"] = r["text"]
+                    ["line"] = r.LineNumber,
+                    ["text"] = r.LineText
                 };
                 var resultItem = new JObject
                 {
-                    ["file_path"] = r["file_path"],
+                    ["file_path"] = r.FilePath,
                     ["matches"] = new JArray(match)
                 };
                 results.Add(resultItem);

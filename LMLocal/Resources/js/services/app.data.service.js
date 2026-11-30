@@ -275,6 +275,10 @@ class AppDataService {
         return await bridgeClient.testCertificate(payload);
     }
 
+    async getProjectInstructionsInfoAsync() {
+        return await bridgeClient.getProjectInstructionsInfoAsync();
+    }
+
     async getMcpConfigAsync() {
         return await bridgeClient.getMcpConfigAsync();
     }

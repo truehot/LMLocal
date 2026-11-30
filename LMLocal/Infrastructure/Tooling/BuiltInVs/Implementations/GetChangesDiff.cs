@@ -57,9 +57,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Name = ToolName,
                 Description =
                     "Returns a read-only summary and diff of the pending file changes recorded by the built-in write tools " +
-                    "in the current solution (uncommitted, live snapshots). Read-only: NOT gated by the write-tools switch — " +
-                    "available whenever a solution is open, even when write tools are disabled; changes accumulated earlier " +
-                    "are still returned.\n\n" +
+                    "in the current solution.\n\n" +
                     "By default this returns ONLY the list of changed files with per-file added/removed counts — no diff bodies. " +
                     "Pass include_diff: true to get the actual unified diff hunks. That two-step use is the intended cheap path: " +
                     "call once with no parameters to see what changed, then call again with files: [...] and include_diff: true " +
@@ -73,8 +71,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "those files have no pending changes, not that the tool failed. Matching is exact-path (no wildcards, no " +
                     "substring/fuzzy matching); path separators and letter case are normalized. Maximum 200 entries.\n" +
                     "- max_files (optional int, default 50, 1..100): cap on the number of files in the response.\n" +
-                    "- max_lines (optional int, default 2000, 100..20000): cap on the total diff lines across all response files " +
-                    "(token guard). Ignored when include_diff is false.\n\n" +
+                    "- max_lines (optional int, default 2000, 100..20000): cap on the total diff lines across all response files. " +
+                    "Ignored when include_diff is false.\n\n" +
                     "Response (include_diff: true):\n" +
                     "{ \"success\": true, \"total_files\": 1, \"total_added\": 12, \"total_removed\": 3, \"has_more_results\": false,\n" +
                     "  \"files\": [ { \"file_path\": \"src/Foo.cs\", \"status\": \"modified|created|deleted\", \"added\": 12, " +
@@ -89,15 +87,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "line numbers before an edit call read_file_lines.\n" +
                     "- Empty change set: success: true, total_files: 0, files: [] — that means \"no pending changes\".\n" +
                     "- If a file's pre-change backup is missing or unreadable, that file is skipped (not in \"files\"); the call " +
-                    "still succeeds. This is not a cap, so it does not set has_more_results.\n" +
+                    "still succeeds.\n" +
                     "- has_more_results: true means the response was capped. There is no page token — increase max_files/max_lines " +
                     "(upper bounds 100 / 20000) to see more, or narrow the call with \"files\". Hunks are cut at line boundaries " +
                     "only: a hunk is included whole or not at all, and with include_diff: true a file whose diff does not fit the " +
                     "budget is omitted. With include_diff: false only max_files can cap the response.\n" +
                     "- total_files counts only the files that actually have pending changes and, when \"files\" is given, are a " +
                     "subset of the requested paths. \"files\" is a filter and never adds files, so requested paths without pending " +
-                    "changes contribute nothing to total_files/total_added/total_removed. The caps are applied after the totals, " +
-                    "so has_more_results: false guarantees files.length == total_files.\n" +
+                    "changes contribute nothing to total_files/total_added/total_removed.\n" +
                     "- The tool never edits files. Paths are returned relative to the solution. If a solution is not open, success " +
                     "is false and error_message is set.",
                 Parameters = new ToolParameters

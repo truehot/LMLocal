@@ -149,6 +149,12 @@ class BridgeClient {
         return await this._callHostController("ExplainDebugStopAsync");
     }
 
+    /** Project instructions of the current chat, or the file the next request would load; null when none. */
+    async getProjectInstructionsInfoAsync() {
+        const res = await this._callHostController("GetProjectInstructionsInfoAsync");
+        return res ? JSON.parse(res) : null;
+    }
+
     _getSettingsHost() {
         return window.__settingsOverride ?? window.chrome?.webview?.hostObjects?.settings;
     }

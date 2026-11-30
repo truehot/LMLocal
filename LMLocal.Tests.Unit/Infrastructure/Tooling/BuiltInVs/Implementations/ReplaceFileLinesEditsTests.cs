@@ -17,7 +17,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 {
     /// <summary>
     /// replace_file_lines with 'edits': several edits of one file from the same read, applied bottom-up in one write,
-    /// all or nothing. Docs\multi-replace-file-lines-plan.md.
+    /// all or nothing.
     /// </summary>
     [TestFixture]
     public class ReplaceFileLinesEditsTests

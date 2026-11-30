@@ -37,6 +37,7 @@ namespace LMLocal
     [ProvideMenuResource("Menus.ctmenu", 1)]
 #pragma warning disable VSSDK003 // tool window is created on-demand synchronously; async construction not required
     [ProvideToolWindow(typeof(MainWindow))]
+    [ProvideToolWindow(typeof(ReviewWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
 #pragma warning restore VSSDK003
     [ProvideBindingPath()]
     [ProvideAutoLoad(VSConstants.UICONTEXT.NoSolution_string, PackageAutoLoadFlags.BackgroundLoad)]
@@ -76,6 +77,7 @@ namespace LMLocal
 
             // Package-owned UI service (static singleton, mirrors ShowMainWindow.Instance).
             ChatInjectionService.Initialize(this);
+            ReviewWindowService.Initialize(this);
             //load dependencies for solution
             var vsDependencies = ServiceConfiguration.GetService<IVsDependencies>();
             await vsDependencies.InitializeAsync();
@@ -117,6 +119,7 @@ namespace LMLocal
             if (disposing)
             {
                 ChatInjectionService.Reset();
+                ReviewWindowService.Reset();
                 ServiceConfiguration.Cleanup();
             }
             base.Dispose(disposing);

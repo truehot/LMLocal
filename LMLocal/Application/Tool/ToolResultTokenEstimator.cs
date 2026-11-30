@@ -22,9 +22,7 @@ namespace LMLocal.Application.Tool
             if (results == null || results.Count == 0)
                 return 0;
 
-            var estimator = new StreamedTokenEstimator(
-                ToolCharsPerToken,
-                StreamedTokenEstimator.DefaultNonAsciiCharsPerToken);
+            var estimator = CreateEstimator();
 
             for (var i = 0; i < results.Count; i++)
             {
@@ -32,6 +30,24 @@ namespace LMLocal.Application.Tool
             }
 
             return estimator.EstimatedTokens;
+        }
+
+        /// <summary>
+        /// Estimated tokens of a single tool result, measured on the text the model receives.
+        /// </summary>
+        public static int EstimateResult(object result)
+        {
+            var estimator = CreateEstimator();
+            estimator.Add(ToolMessageFactory.ToContent(result));
+
+            return estimator.EstimatedTokens;
+        }
+
+        private static StreamedTokenEstimator CreateEstimator()
+        {
+            return new StreamedTokenEstimator(
+                ToolCharsPerToken,
+                StreamedTokenEstimator.DefaultNonAsciiCharsPerToken);
         }
     }
 }

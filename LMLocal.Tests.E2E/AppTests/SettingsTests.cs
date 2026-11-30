@@ -53,6 +53,8 @@ public class SettingsTests : AppTestBase
             await checkbox.ClickAsync();
         }
 
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='chat']").ClickAsync();
+
         // Set theme radio to value 1
         await Page.Locator("#settings-dialog input[type='radio'][data-setting='Theme'][value='1']").CheckAsync();
 
@@ -336,6 +338,8 @@ public class SettingsTests : AppTestBase
         var dialog = Page.Locator("#settings-dialog");
         await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
 
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='chat']").ClickAsync();
+
         var select = dialog.Locator("[data-setting='ToolCallsDisplay']");
         await Expect(select).ToBeVisibleAsync(new() { Timeout = 2000 });
         await Expect(select.Locator("option")).ToHaveCountAsync(3);
@@ -366,6 +370,8 @@ public class SettingsTests : AppTestBase
         var dialog = Page.Locator("#settings-dialog");
         await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
 
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='chat']").ClickAsync();
+
         var select = dialog.Locator("[data-setting='ToolCallsDisplay']");
         await Expect(select).ToHaveValueAsync("flat", new() { Timeout = 2000 });
         await select.SelectOptionAsync("collapsed");
@@ -392,6 +398,324 @@ public class SettingsTests : AppTestBase
             Assert.That(doc.TryGetProperty("CollapseToolCalls", out _), Is.False,
                 "the checkbox is gone, so the legacy flag is no longer part of the payload");
         }
+    }
+
+    /// <summary>
+    /// Review All is a select with three modes. A settings file written before the setting existed has no value for it,
+    /// so the dialog opens on the default, which is the behaviour that file had.
+    /// </summary>
+    [Test]
+    [Category("Settings")]
+    public async Task SettingsDialog_ReviewMode_ShowsSeparateForAnOldFile()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20, AutoLoadOnStartup: true }); } }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+
+        var dialog = Page.Locator("#settings-dialog");
+        await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
+
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='visual-studio']").ClickAsync();
+
+        var select = dialog.Locator("[data-setting='ReviewMode']");
+        await Expect(select).ToBeVisibleAsync(new() { Timeout = 2000 });
+        await Expect(select.Locator("option")).ToHaveCountAsync(3);
+        await Expect(select).ToHaveValueAsync("separate");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Save_Settings_SendsTheChosenReviewMode()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20, AutoLoadOnStartup: true, ReviewMode: 'separate' }); } }");
+        await Page.EvaluateAsync(
+            "() => { window.__capturedSettings = null; if (window.__settingsOverride) { const orig = window.__settingsOverride.UpdateSettingsAsync; window.__settingsOverride.UpdateSettingsAsync = async (json) => { window.__capturedSettings = json; return orig(json); } } }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+
+        var dialog = Page.Locator("#settings-dialog");
+        await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
+
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='visual-studio']").ClickAsync();
+
+        var select = dialog.Locator("[data-setting='ReviewMode']");
+        await Expect(select).ToHaveValueAsync("separate", new() { Timeout = 2000 });
+        await select.SelectOptionAsync("combined-changes");
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var capturedRaw = await Page.EvaluateAsync<string>(
+            "() => { const v = window.__capturedSettings; if (v === undefined || v === null) return null; return (typeof v === 'string') ? v : JSON.stringify(v); }");
+        Assert.That(capturedRaw, Is.Not.Null, "Bridge did not receive settings payload");
+
+        var json = capturedRaw!;
+        if (json.Length > 0 && json[0] == '"' && json[^1] == '"')
+        {
+            json = System.Text.Json.JsonSerializer.Deserialize<string>(json)!;
+        }
+
+        var doc = System.Text.Json.JsonDocument.Parse(json).RootElement;
+
+        Assert.That(doc.GetProperty("ReviewMode").GetString(), Is.EqualTo("combined-changes"),
+            "the selected mode must reach the bridge");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Tabs_OpenOnConnection_AndSwitch()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+
+        var baseUrl = Page.Locator("#settings-dialog input[data-setting='LmStudioBaseUrl']");
+        var themeRadio = Page.Locator("#settings-dialog input[data-setting='Theme']").First;
+        var connectionTab = Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='connection']");
+        var chatTab = Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='chat']");
+
+        await Expect(baseUrl).ToBeVisibleAsync();
+        await Expect(themeRadio).ToBeHiddenAsync();
+        await Expect(connectionTab).ToHaveAttributeAsync("aria-selected", "true");
+
+        await chatTab.ClickAsync();
+
+        await Expect(themeRadio).ToBeVisibleAsync();
+        await Expect(baseUrl).ToBeHiddenAsync();
+        await Expect(chatTab).ToHaveAttributeAsync("aria-selected", "true");
+        await Expect(connectionTab).ToHaveAttributeAsync("aria-selected", "false");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Tabs_ResetToConnection_OnReopen()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+
+        await SelectSettingsTabAsync("visual-studio");
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='visual-studio']")).ToBeVisibleAsync();
+
+        await Page.Locator("#settings-dialog-cancel").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        await OpenSettingsDialogAsync();
+
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='connection']")).ToBeVisibleAsync();
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='visual-studio']")).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Tabs_NarrowWidth_ShowsTopTabs()
+    {
+        await Page.SetViewportSizeAsync(360, 800);
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+
+        var tabsAboveForm = await Page.EvaluateAsync<bool>(
+            "() => { const tabs = document.querySelector('#settings-dialog .settings-sidebar').getBoundingClientRect(); const form = document.querySelector('#settings-dialog .modal-body').getBoundingClientRect(); return tabs.top + tabs.height <= form.top + 1 && tabs.width >= form.width - 1; }");
+
+        Assert.That(tabsAboveForm, Is.True, "in a narrow window the tabs sit above the form, not next to it");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Dependency_WriteTools_ResetWhenReadToolsOff()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20 }); } }");
+        await CaptureSettingsAsync();
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("tools");
+
+        var readTools = Page.Locator("#settings-dialog input[data-setting='EnableAiTools']");
+        var writeTools = Page.Locator("#settings-dialog input[data-setting='EnableAiWriteTools']");
+
+        if (!await readTools.IsCheckedAsync()) await readTools.ClickAsync();
+        await Expect(writeTools).ToBeEnabledAsync();
+        if (!await writeTools.IsCheckedAsync()) await writeTools.ClickAsync();
+        await Expect(writeTools).ToBeCheckedAsync();
+
+        await readTools.ClickAsync();
+        await Expect(writeTools).ToBeDisabledAsync();
+        await Expect(writeTools).Not.ToBeCheckedAsync();
+
+        await readTools.ClickAsync();
+        await Expect(writeTools).ToBeEnabledAsync();
+        await Expect(writeTools).Not.ToBeCheckedAsync();
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var saved = await ReadCapturedSettingsAsync();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved.GetProperty("EnableAiTools").GetBoolean(), Is.True);
+            Assert.That(saved.GetProperty("EnableAiWriteTools").GetBoolean(), Is.False,
+                "after read-only tools were switched off, write tools must not come back on their own");
+        }
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Dependency_WriteTools_ResetOnLoadWhenReadToolsOff()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20, EnableAiTools: false, EnableAiWriteTools: true }); } }");
+        await CaptureSettingsAsync();
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("tools");
+
+        var readTools = Page.Locator("#settings-dialog input[data-setting='EnableAiTools']");
+        var writeTools = Page.Locator("#settings-dialog input[data-setting='EnableAiWriteTools']");
+
+        await Expect(readTools).Not.ToBeCheckedAsync();
+        await Expect(writeTools).ToBeDisabledAsync();
+        await Expect(writeTools).Not.ToBeCheckedAsync();
+
+        await readTools.ClickAsync();
+        await Expect(writeTools).ToBeEnabledAsync();
+        await Expect(writeTools).Not.ToBeCheckedAsync();
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var saved = await ReadCapturedSettingsAsync();
+        Assert.That(saved.GetProperty("EnableAiWriteTools").GetBoolean(), Is.False,
+            "a stored write flag without read-only tools must not come back when read-only is switched on");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Dependency_SubAgents_KeepsValueWhenReadToolsOff()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20 }); } }");
+        await CaptureSettingsAsync();
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("tools");
+
+        var readTools = Page.Locator("#settings-dialog input[data-setting='EnableAiTools']");
+        var subAgents = Page.Locator("#settings-dialog input[data-setting='EnableSubAgents']");
+
+        if (!await readTools.IsCheckedAsync()) await readTools.ClickAsync();
+        await Expect(subAgents).ToBeEnabledAsync();
+        if (!await subAgents.IsCheckedAsync()) await subAgents.ClickAsync();
+        await Expect(subAgents).ToBeCheckedAsync();
+
+        await readTools.ClickAsync();
+        await Expect(subAgents).ToBeDisabledAsync();
+        await Expect(subAgents).ToBeCheckedAsync();
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var saved = await ReadCapturedSettingsAsync();
+        Assert.That(saved.GetProperty("EnableSubAgents").GetBoolean(), Is.True,
+            "the sub agents flag keeps its value while built-in tools are off");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Dependency_AutoLoadHistory_DisabledWithoutChatLogging()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var logging = Page.Locator("#settings-dialog input[data-setting='EnableChatLogging']");
+        var autoLoad = Page.Locator("#settings-dialog input[data-setting='AutoLoadLastHistory']");
+
+        if (await logging.IsCheckedAsync()) await logging.ClickAsync();
+        await Expect(autoLoad).ToBeDisabledAsync();
+        await Expect(Page.Locator("#settings-dialog .settings-sub.is-disabled").Locator("input[data-setting='AutoLoadLastHistory']"))
+            .ToHaveCountAsync(1);
+
+        await logging.ClickAsync();
+        await Expect(autoLoad).ToBeEnabledAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Save_InvalidFieldOnHiddenTab_SwitchesToItsTab()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='chat']")).ToBeVisibleAsync();
+
+        await Page.EvaluateAsync(
+            "() => { document.querySelector(\"#settings-dialog input[data-setting='LmStudioBaseUrl']\").value = 'not-a-url'; }");
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+
+        await Expect(Page.Locator("#settings-dialog")).ToBeVisibleAsync(new() { Timeout = 1000 });
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='connection']")).ToBeVisibleAsync();
+        await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='chat']")).ToBeHiddenAsync();
+    }
+
+    private async Task OpenSettingsDialogAsync()
+    {
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+
+        await Expect(Page.Locator("#settings-dialog")).ToBeVisibleAsync(new() { Timeout = 5000 });
+        await Page.WaitForFunctionAsync("() => document.querySelector('#settings-dialog form')?.children.length > 0");
+    }
+
+    private Task SelectSettingsTabAsync(string tab) =>
+        Page.Locator($"#settings-dialog .settings-sidebar .tab-btn[data-tab='{tab}']").ClickAsync();
+
+    private async Task CaptureSettingsAsync()
+    {
+        await Page.EvaluateAsync("() => { window.__capturedSettings = null; if (window.__settingsOverride) { const orig = window.__settingsOverride.UpdateSettingsAsync; window.__settingsOverride.UpdateSettingsAsync = async (json) => { window.__capturedSettings = json; return orig(json); }; } }");
+    }
+
+    private async Task<System.Text.Json.JsonElement> ReadCapturedSettingsAsync()
+    {
+        var capturedRaw = await Page.EvaluateAsync<string>(
+            "() => { const v = window.__capturedSettings; if (v === undefined || v === null) return null; return (typeof v === 'string') ? v : JSON.stringify(v); }");
+        Assert.That(capturedRaw, Is.Not.Null, "Bridge did not receive settings payload");
+
+        var json = capturedRaw!;
+        if (json.Length > 0 && json[0] == '"' && json[^1] == '"')
+        {
+            json = System.Text.Json.JsonSerializer.Deserialize<string>(json)!;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        return document.RootElement.Clone();
     }
 
 }

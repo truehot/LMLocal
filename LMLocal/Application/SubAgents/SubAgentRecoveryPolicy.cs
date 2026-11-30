@@ -60,7 +60,7 @@ namespace LMLocal.Application.SubAgents
 
     /// <summary>
     /// Decides whether a SubAgent run recovers from a malformed (aborted) tool call, a repeated tool call loop, the
-    /// round limit, or a final answer with ref markers the runner could not expand.
+    /// round limit, an empty final answer, or a final answer with ref markers the runner could not expand.
     /// </summary>
     internal sealed class SubAgentRecoveryPolicy
     {
@@ -114,11 +114,27 @@ These markers in your answer point to lines that no tool returned in this run, s
 For each marker, call a tool that returns those lines (read_file_lines for a source range), or remove the @ and write the location as plain text.
 Then give the complete final answer again.";
 
+        /// <summary>
+        /// User-turn instruction injected after a final answer with no text.
+        /// </summary>
+        internal const string EmptyAnswerNudge = @"[AUTOMATED GUARD: EMPTY ANSWER]
+Your last reply was empty.
+Write the final answer to the task now.";
+
+        /// <summary>Assistant turn that closes the turn of an empty final answer when a run recovers.</summary>
+        internal const string EmptyAnswerPlaceholder = "(empty answer)";
+
+        /// <summary>Error of a run whose final answer stayed empty; the run appends the last tool results to it.</summary>
+        internal const string EmptyAnswerError = "SubAgent returned an empty answer.";
+
         /// <summary>How many unresolved markers the nudge lists; the rest are only counted.</summary>
         internal const int UnresolvedRefsListLimit = 10;
 
         /// <summary>How many times a single run may send its final answer back because of unresolved ref markers.</summary>
         private const int UnresolvedRefsMaxAttempts = 1;
+
+        /// <summary>How many times a single run may be asked again after an empty final answer.</summary>
+        private const int EmptyAnswerMaxAttempts = 1;
 
         /// <summary>Consecutive identical rounds that count as a loop.</summary>
         private const int MaxDuplicateToolRounds = 2;
@@ -137,6 +153,7 @@ Then give the complete final answer again.";
         private int _loopRecoveryAttempts;
         private int _malformedRecoveryAttempts;
         private int _unresolvedRefsAttempts;
+        private int _emptyAnswerAttempts;
         private bool _finalAnswerRequested;
 
         public SubAgentRecoveryPolicy(bool loopRecoveryEnabled, int maxRounds)
@@ -214,6 +231,20 @@ Then give the complete final answer again.";
             return RecoveryDecision.Recover(
                 BuildUnresolvedRefsNudge(unresolvedRefs),
                 $"SubAgent recovered from unresolved ref markers (attempt {_unresolvedRefsAttempts} of {UnresolvedRefsMaxAttempts}).");
+        }
+
+        /// <summary>
+        /// Decides what to do with a final answer with no text: Recover once while a round is left; otherwise Fail.
+        /// </summary>
+        public RecoveryDecision EvaluateEmptyAnswer(int roundIndex)
+        {
+            if (!CanRecover(_emptyAnswerAttempts, EmptyAnswerMaxAttempts, roundIndex))
+                return RecoveryDecision.Fail(EmptyAnswerError);
+
+            _emptyAnswerAttempts++;
+            return RecoveryDecision.Recover(
+                EmptyAnswerNudge,
+                $"SubAgent recovered from an empty answer (attempt {_emptyAnswerAttempts} of {EmptyAnswerMaxAttempts}).");
         }
 
         /// <summary>

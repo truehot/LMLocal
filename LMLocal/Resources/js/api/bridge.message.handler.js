@@ -17,6 +17,7 @@ class BridgeMessageHandler {
         this.onFinalRound = createCallback();
 
         this.onReplaceRefused = createCallback();
+        this.onProjectInstructionsChanged = createCallback();
     }
 
     handleCompactionStart() {
@@ -177,6 +178,8 @@ class BridgeMessageHandler {
             rateLimitWait: null,
             subAgentTokens: {}
         });
+
+        this.onProjectInstructionsChanged.emit();
     }
 
     handleChatSessionError(errorMessage) {
@@ -313,6 +316,11 @@ class BridgeMessageHandler {
             changedFiles: message.ChangedFiles || [],
             visible: (message.ChangedFiles && message.ChangedFiles.length > 0)
         });
+    }
+
+    /** The solution changed, so the project instruction file may be another one. */
+    handleProjectInstructionsChanged() {
+        this.onProjectInstructionsChanged.emit();
     }
 }
 

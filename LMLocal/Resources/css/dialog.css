@@ -43,7 +43,158 @@
 /* ====== Setting dialog styles ====== */
 
 #settings-dialog {
-    width: 380px;
+    width: 600px;
+    max-width: 95vw;
+    height: 550px;
+    max-height: 90vh;
+    overflow: hidden;
+}
+
+    #settings-dialog[open] {
+        display: flex;
+        flex-direction: column;
+    }
+
+    #settings-dialog .modal-container {
+        display: flex;
+        flex-direction: row;
+        flex: 1;
+        min-height: 0;
+        padding: 0 !important;
+        background: transparent !important;
+        max-height: none !important;
+        overflow: hidden !important;
+    }
+
+    #settings-dialog .settings-sidebar {
+        width: 140px;
+        background: var(--panel-bg);
+        border-right: 1px solid var(--border-color);
+        display: flex;
+        flex-direction: column;
+        padding: 8px 0;
+        flex-shrink: 0;
+        height: 100%;
+        overflow-y: auto;
+        box-sizing: border-box;
+    }
+
+    #settings-dialog .tab-btn {
+        background: transparent;
+        border: none;
+        color: var(--muted-color);
+        padding: 8px 16px;
+        text-align: left;
+        font-size: 12px;
+        cursor: pointer;
+        border-left: 2px solid transparent;
+        outline: none;
+        transition: background 0.1s, color 0.1s, opacity 0.1s;
+    }
+
+        #settings-dialog .tab-btn:hover {
+            background: var(--hover-bg-alpha);
+            color: var(--text-color);
+        }
+
+        #settings-dialog .tab-btn.active {
+            background: var(--active-bg-alpha);
+            color: var(--text-color);
+            border-left: 2px solid var(--accent-color);
+        }
+
+        #settings-dialog .tab-btn:focus-visible {
+            outline: 1px solid var(--accent-color);
+            outline-offset: -1px;
+        }
+
+    #settings-dialog .modal-body {
+        flex: 1;
+        min-width: 0;
+        padding: 20px !important;
+        background: var(--bg-color);
+        overflow-y: auto !important;
+        max-height: none !important;
+        height: 100%;
+        box-sizing: border-box;
+    }
+
+    #settings-dialog .modal-header {
+        flex-shrink: 0;
+    }
+
+    #settings-dialog .modal-footer {
+        flex-shrink: 0;
+    }
+
+    #settings-dialog .tab-content {
+        display: none;
+    }
+
+        #settings-dialog .tab-content.active {
+            display: block;
+        }
+
+    #settings-dialog .settings-section-title {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--muted-color);
+        padding-bottom: 4px;
+        margin: 24px 0 14px 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+        #settings-dialog .tab-content > .settings-section-title:first-child {
+            margin-top: 0;
+        }
+
+    #settings-dialog .settings-sub {
+        margin-left: 23px;
+    }
+
+        #settings-dialog .settings-sub.is-disabled .checkbox-container {
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        #settings-dialog .settings-sub input[type="checkbox"]:disabled {
+            cursor: default;
+        }
+
+@media (max-width: 520px) {
+
+    #settings-dialog .modal-container {
+        flex-direction: column;
+    }
+
+    #settings-dialog .settings-sidebar {
+        flex-direction: row;
+        width: 100%;
+        height: auto;
+        padding: 0;
+        border-right: none;
+        border-bottom: 1px solid var(--border-color);
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+
+    #settings-dialog .tab-btn {
+        border-left: none;
+        border-bottom: 2px solid transparent;
+        padding: 8px 12px;
+        white-space: nowrap;
+    }
+
+        #settings-dialog .tab-btn.active {
+            border-left: none;
+            border-bottom: 2px solid var(--accent-color);
+        }
+
+    #settings-dialog .modal-body {
+        height: auto;
+    }
 }
 
     #settings-dialog input[type="number"] {

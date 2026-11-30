@@ -72,11 +72,13 @@
     <Compile Include="Application\Abstractions\Ports\IAttentionNotifier.cs" />
     <Compile Include="Application\Abstractions\Ports\IChangesReader.cs" />
     <Compile Include="Application\Abstractions\Ports\IChatInjectionService.cs" />
+    <Compile Include="Application\Abstractions\Ports\IReviewWindowService.cs" />
     <Compile Include="Application\Abstractions\Ports\IChatPersistenceFactory.cs" />
     <Compile Include="Application\Abstractions\Ports\IChatPersistenceService.cs" />
     <Compile Include="Application\Abstractions\Ports\IDebuggerContextService.cs" />
     <Compile Include="Application\Abstractions\Ports\IInstructionDefaultsProvider.cs" />
     <Compile Include="Application\Abstractions\Ports\IInstructionsManager.cs" />
+    <Compile Include="Application\Abstractions\Ports\IProjectInstructionsProvider.cs" />
     <Compile Include="Application\Abstractions\Ports\IProviderPolicy.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolResultMarkdownFormatter.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolRouter.cs" />
@@ -98,6 +100,21 @@
     <Compile Include="Application\ChatSessionStream\ToolCallArgumentsGuardFactory.cs" />
     <Compile Include="Application\ChatSession\ChatToolRoundRunner.cs" />
     <Compile Include="Application\ChatSession\ChatUsageWriter.cs" />
+    <Compile Include="Application\ChatSession\Messages\BoundedMessageNotifier.cs" />
+    <Compile Include="Application\ChatSession\Messages\SerializingMessageSink.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionCompactionEndMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionCompleteMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionFileChange.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionIteratingMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionMessageType.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionRateLimitWaitMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionSnapshotMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionStreamMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionToolCallMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionToolGroupMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionToolTokensMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\ToolActivityForwarder.cs" />
     <Compile Include="Application\Chat\ChatHistoryService.cs" />
     <Compile Include="Application\Chat\ChatSessionSummaryBuilder.cs" />
     <Compile Include="Application\Chat\CurrentDateLine.cs" />
@@ -186,6 +203,7 @@
     <Compile Include="Core\Models\DebugStopInfo.cs" />
     <Compile Include="Core\Models\ModelProfileLookup.cs" />
     <Compile Include="Core\Models\RetryAfterSource.cs" />
+    <Compile Include="Core\Models\ReviewModes.cs" />
     <Compile Include="Core\Models\SubAgentPipelineDefinition.cs" />
     <Compile Include="Core\Models\ToolDefinition.cs" />
     <Compile Include="Core\Models\ToolQueue.cs" />
@@ -198,6 +216,7 @@
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionManagerProvider.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionSource.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionSourceProvider.cs" />
+    <Compile Include="Infrastructure\Instructions\ProjectInstructionsProvider.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ProviderPolicy.cs" />
     <Compile Include="Infrastructure\LlmApi\ToolCallProjection.cs" />
     <Compile Include="Infrastructure\Persistence\ChatPersistenceServiceFactory.cs" />
@@ -254,12 +273,12 @@
     <Compile Include="Infrastructure\VisualStudio\TaskbarAttentionNotifier.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\FileLinksController.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\UsageController.cs" />
-    <Compile Include="Infrastructure\WebView\Messaging\BoundedMessageNotifier.cs" />
     <Compile Include="Infrastructure\WebView\Models\UsageStatsResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2CompactionEndMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2RateLimitWaitMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2ToolTokensMessage.cs" />
     <Compile Include="Infrastructure\WebView\Navigation\ExternalUriLauncher.cs" />
+    <Compile Include="Infrastructure\WebView\WebView2SessionMessageMapper.cs" />
     <Compile Include="UI\ChatInjectionService.cs" />
     <Compile Include="Commands\AddSummaryCommand.cs" />
     <Compile Include="Commands\AddUnitTestsCommand.cs" />
@@ -502,6 +521,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <Content Include="Resources\js\lib\base-url-suggestions.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
     <Content Include="Resources\js\lib\escape.js">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
@@ -620,6 +643,7 @@
     <Compile Include="Infrastructure\Tooling\ToolsConfigManager.cs" />
     <Compile Include="Infrastructure\VisualStudio\CloseWhileGeneratingGuard.cs" />
     <Compile Include="Infrastructure\VisualStudio\DiffViewer.cs" />
+    <Compile Include="Infrastructure\VisualStudio\DiffViewerFactory.cs" />
     <Compile Include="Infrastructure\VisualStudio\FileViewer.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\AutocompletionsController.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\ChatSessionController.cs" />
@@ -643,7 +667,6 @@
     <Compile Include="Infrastructure\WebView\Hosting\WebViewHostObjectSink.cs" />
     <Compile Include="Infrastructure\WebView\Initialization\IWebViewInitializer.cs" />
     <Compile Include="Infrastructure\WebView\Initialization\WebViewInitializer.cs" />
-    <Compile Include="Infrastructure\WebView\Messaging\SerializingMessageSink.cs" />
     <Compile Include="Infrastructure\WebView\Models\ChatSessionsResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\GetLastChatSessionResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\McpTestConnectionResponse.cs" />
@@ -668,7 +691,6 @@
     <Compile Include="Infrastructure\WebView\Navigation\WebView2NavigationGuard.cs" />
     <Compile Include="Infrastructure\WebView\Navigation\WebView2Page.cs" />
     <Compile Include="Infrastructure\WebView\Navigation\WebViewNavigator.cs" />
-    <Compile Include="Infrastructure\WebView\Messaging\ToolActivityForwarder.cs" />
     <Compile Include="Infrastructure\WebView\WebViewBridge.cs" />
     <Compile Include="Infrastructure\WebView\WebViewBridgeFactory.cs" />
     <Compile Include="Infrastructure\Ipc\IpcCommandHandler.cs" />
@@ -713,6 +735,8 @@
     <Compile Include="Infrastructure\Streaming\TokenSpeedCalculator.cs" />
     <Compile Include="Infrastructure\WebView\Messaging\WebViewScriptExecutor.cs" />
     <Compile Include="UI\MainWindow.cs" />
+    <Compile Include="UI\ReviewWindow.cs" />
+    <Compile Include="UI\ReviewWindowService.cs" />
     <Compile Include="Commands\MainWindowCommand.cs" />
     <Compile Include="UI\MainWindowControl.xaml.cs">
       <DependentUpon>MainWindowControl.xaml</DependentUpon>
@@ -943,6 +967,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <Content Include="Resources\json\provider-base-urls.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
     <None Include="source.extension.vsixmanifest">
       <SubType>Designer</SubType>
     </None>
@@ -1021,7 +1049,9 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
   </ItemGroup>
-  <ItemGroup />
+  <ItemGroup>
+    <Folder Include="Infrastructure\ProjectInstructions\" />
+  </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" Condition="'$(VSToolsPath)' != ''" />
   <!-- To modify your build process, add your task inside one of the targets below and uncomment it.

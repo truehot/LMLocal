@@ -1,0 +1,26 @@
+﻿{
+  "typeBaseUrls": {
+    "deepseek": "https://api.deepseek.com",
+    "gemini": "https://generativelanguage.googleapis.com",
+    "togetherai": "https://api.together.ai/"
+  },
+  "openaiCompatible": [
+    { "name": "Ollama Cloud", "baseUrl": "https://ollama.com/" },
+    { "name": "OpenRouter", "baseUrl": "https://openrouter.ai/api/" },
+    { "name": "Siliconflow", "baseUrl": "https://api.siliconflow.com/" },
+    { "name": "Doubleword AI", "baseUrl": "https://api.doubleword.ai/" },
+    { "name": "Hugging Face", "baseUrl": "https://router.huggingface.co/" },
+    { "name": "Parasail", "baseUrl": "https://api.parasail.io/" },
+    { "name": "Mistral", "baseUrl": "https://api.mistral.ai/" },
+    { "name": "Cohere", "baseUrl": "https://api.cohere.ai/compatibility/" },
+    { "name": "Requesty", "baseUrl": "https://router.requesty.ai/" },
+    { "name": "Novita", "baseUrl": "https://api.novita.ai/openai/" },
+    { "name": "Bitdeer", "baseUrl": "https://api-inference.bitdeer.ai/" },
+    { "name": "Perplexity.ai", "baseUrl": "https://api.perplexity.ai/router/" },
+    { "name": "Groq", "baseUrl": "https://api.groq.com/openai/" },
+    { "name": "Fireworks AI", "baseUrl": "https://api.fireworks.ai/inference/" },
+    { "name": "OpenAI", "baseUrl": "https://api.openai.com" },
+    { "name": "DigitalOcean", "baseUrl": "https://inference.do-ai.run/" },
+    { "name": "GMI Cloud", "baseUrl": "https://console.gmicloud.ai/api/" }
+  ]
+}

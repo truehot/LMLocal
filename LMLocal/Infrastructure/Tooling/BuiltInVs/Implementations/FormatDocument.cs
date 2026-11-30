@@ -284,7 +284,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Formats a code file using Visual Studio's built-in formatting engine. Normalizes indentation, spacing, and line breaks according to the solution's .editorconfig or VS settings. The file is opened, processed, saved, and closed automatically. Works on any file type supported by the VS editor (C#, XML, JSON, etc.); for a file type VS cannot format (e.g. Markdown) the file is left unchanged and the response has skipped=true; the organize_usings step optionally removes unused 'using' directives and sorts them first and applies only to C# files. Fails if the file does not exist or cannot be resolved. Several files: one call with comma-separated paths in file_path.",
+                Description = "Formats a code file using Visual Studio's built-in formatting engine. Normalizes indentation, spacing, and line breaks according to the solution's .editorconfig or VS settings. Works on any file type supported by the VS editor (C#, XML, JSON, etc.); for a file type VS cannot format (e.g. Markdown) the file is left unchanged and the response has skipped=true; the organize_usings step optionally removes unused 'using' directives and sorts them first and applies only to C# files. Fails if the file does not exist or cannot be resolved. Several files: one call with comma-separated paths in file_path.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",

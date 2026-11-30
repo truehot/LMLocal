@@ -694,6 +694,115 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         // =====================================================================
+        // Recovery from an empty final answer
+        // =====================================================================
+
+        private void SetupFindFilesResult(string result)
+        {
+            AllowTool("find_files");
+            _toolExecutionManagerMock
+                .Setup(t => t.ExecuteToolAsync(
+                    It.IsAny<ToolCallRecord>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<ToolQueue>(),
+                    It.IsAny<ToolExecutionBudget>(),
+                    It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
+                .ReturnsAsync(new ToolExecutionResult { ToolId = "call_A.cs", ToolName = "find_files", Result = result });
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_EmptyAnswerAfterToolRound_SentBackOnce_WithNudge()
+        {
+            SetupFindFilesResult("src\\A.cs");
+            var requests = SetupRounds(FindFilesRound("A.cs"), CompletedRound(""), CompletedRound("A.cs is in src."));
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(response.Success, Is.True, response.Error);
+            Assert.That(response.Content, Is.EqualTo("A.cs is in src."));
+            Assert.That(response.Recoveries, Is.EqualTo(new[] { "SubAgent recovered from an empty answer (attempt 1 of 1)." }));
+
+            Assert.That(requests, Has.Count.EqualTo(3));
+            Assert.That(requests[2].IsToolRound, Is.False);
+            Assert.That(requests[2].ToolResults, Is.Null);
+            Assert.That(requests[2].Prompt, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerNudge));
+
+            var history = requests[2].History.GetHistoryCopy();
+            Assert.That(history.Last().Role, Is.EqualTo("assistant"), "the turn is closed before the nudge");
+            Assert.That(history.Last().Content, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerPlaceholder));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_EmptyAnswerTwice_FailsWithLastToolResults()
+        {
+            SetupFindFilesResult("src\\A.cs");
+            SetupRounds(FindFilesRound("A.cs"), CompletedRound(""), CompletedRound("  "));
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Error, Does.StartWith(SubAgentRecoveryPolicy.EmptyAnswerError));
+            Assert.That(response.Error, Does.Contain("find_files: src\\A.cs"));
+            Assert.That(response.Recoveries, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_EmptyAnswerInFirstRound_SentBackOnce()
+        {
+            var requests = SetupRounds(CompletedRound(""), CompletedRound("Done."));
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(response.Success, Is.True, response.Error);
+            Assert.That(response.Content, Is.EqualTo("Done."));
+            Assert.That(requests, Has.Count.EqualTo(2));
+            Assert.That(requests[1].Prompt, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerNudge));
+
+            var history = requests[1].History.GetHistoryCopy();
+            Assert.That(history.Select(m => m.Role), Is.EqualTo(new[] { "assistant" }));
+            Assert.That(history[0].Content, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerPlaceholder));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_EmptyAnswerTwiceWithoutTools_FailsWithoutToolResults()
+        {
+            SetupRounds(CompletedRound(""), CompletedRound(null));
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Error, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerError));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_EmptyAnswerInLastRound_Fails()
+        {
+            var requests = SetupRounds(CompletedRound(""));
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(maxRounds: 1), CancellationToken.None);
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Error, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerError));
+            Assert.That(response.Recoveries, Is.Null);
+            Assert.That(requests, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void DescribeEmptyAnswer_CutsToolResultsAtTheLimit()
+        {
+            var results = new List<ToolResultMessage>
+            {
+                new ToolResultMessage { ToolName = "build_solution", Result = new string('x', SubAgentsService.EmptyAnswerToolResultsLimit * 2) }
+            };
+
+            var text = SubAgentsService.DescribeEmptyAnswer("Empty.", results);
+
+            Assert.That(text, Does.StartWith("Empty. Last tool results:\nbuild_solution: xxx"));
+            Assert.That(text.Length, Is.EqualTo("Empty.".Length + SubAgentsService.EmptyAnswerToolResultsLimit + 1));
+            Assert.That(text, Does.EndWith("…"));
+        }
+
+        // =====================================================================
         // Budget: the reserve survives to the answer round
         // =====================================================================
 

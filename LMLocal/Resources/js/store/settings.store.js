@@ -20,6 +20,8 @@ class SettingsStoreClass extends BaseStoreClass {
             EnableSubAgents: false,
             CollapseToolCalls: false,
             ToolCallsDisplay: "flat",
+            ProjectInstructions: "auto",
+            ReviewMode: "separate",
             EnableCodeCollapse: false,
             OpenToolFilesInEditor: false,
             PreventCloseWhileGenerating: true,

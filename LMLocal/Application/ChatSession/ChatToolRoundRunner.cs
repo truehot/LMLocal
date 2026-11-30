@@ -8,9 +8,8 @@ using LMLocal.Application.Tool;
 using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using LMLocal.Infrastructure.WebView;
-using LMLocal.Infrastructure.WebView.Messaging;
 
 namespace LMLocal.Application.ChatSession
 {
@@ -47,7 +46,7 @@ namespace LMLocal.Application.ChatSession
         public async Task<IReadOnlyList<ToolResultMessage>> RunAsync(
             IReadOnlyList<ToolCallRecord> calls,
             UsageCallContext usageContext,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
             var results = new List<ToolResultMessage>(calls?.Count ?? 0);
@@ -91,9 +90,9 @@ namespace LMLocal.Application.ChatSession
                     int groupTotal = parallelCalls.Count;
                     int groupCompleted = 0;
 
-                    await onMessage(new WebView2ToolGroupMessage
+                    await onMessage(new SessionToolGroupMessage
                     {
-                        Type = WebView2MessageType.StreamToolGroupStart,
+                        Type = SessionMessageType.StreamToolGroupStart,
                         GroupId = groupId,
                         CallIds = groupCallIds,
                         Total = groupTotal,
@@ -107,9 +106,9 @@ namespace LMLocal.Application.ChatSession
                             var callResult = await RunToolCallAsync(call, onMessage, callCt, usageContext).ConfigureAwait(false);
 
                             int completed = Interlocked.Increment(ref groupCompleted);
-                            await onMessage(new WebView2ToolGroupMessage
+                            await onMessage(new SessionToolGroupMessage
                             {
-                                Type = WebView2MessageType.StreamToolGroupProgress,
+                                Type = SessionMessageType.StreamToolGroupProgress,
                                 GroupId = groupId,
                                 CallIds = groupCallIds,
                                 Total = groupTotal,
@@ -121,9 +120,9 @@ namespace LMLocal.Application.ChatSession
                         groupMaxParallel,
                         ct).ConfigureAwait(false);
 
-                    await onMessage(new WebView2ToolGroupMessage
+                    await onMessage(new SessionToolGroupMessage
                     {
-                        Type = WebView2MessageType.StreamToolGroupEnd,
+                        Type = SessionMessageType.StreamToolGroupEnd,
                         GroupId = groupId,
                         CallIds = groupCallIds,
                         Total = groupTotal,
@@ -180,7 +179,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         private async Task<ToolExecutionResult> RunToolCallAsync(
             ToolCallRecord toolCall,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct,
             UsageCallContext usageContext)
         {
@@ -188,9 +187,9 @@ namespace LMLocal.Application.ChatSession
 
             var uiCallId = "ui_" + Guid.NewGuid().ToString("N");
 
-            await onMessage(new WebView2ToolCallMessage
+            await onMessage(new SessionToolCallMessage
             {
-                Type = WebView2MessageType.StreamToolCall,
+                Type = SessionMessageType.StreamToolCall,
                 FunctionName = toolCall.FunctionName,
                 CallId = uiCallId,
                 ArgumentsJson = toolCall.ArgumentsJson,
@@ -217,9 +216,9 @@ namespace LMLocal.Application.ChatSession
 
             ct.ThrowIfCancellationRequested();
 
-            await onMessage(new WebView2ToolCallMessage
+            await onMessage(new SessionToolCallMessage
             {
-                Type = WebView2MessageType.StreamToolEnd,
+                Type = SessionMessageType.StreamToolEnd,
                 FunctionName = toolCall.FunctionName,
                 CallId = uiCallId,
                 Message = string.IsNullOrEmpty(toolResult.Error) ? toolResult.CompletionMessage : toolResult.UserMessage,
@@ -230,15 +229,18 @@ namespace LMLocal.Application.ChatSession
             return toolResult;
         }
 
-        private async Task SendSnapshotUpdateAsync(Func<WebView2ScriptMessage, Task> onMessage)
+        private async Task SendSnapshotUpdateAsync(Func<SessionMessage, Task> onMessage)
         {
             try
             {
                 var changedFiles = await _snapshotManager.GetChangedFilesWithStatusAsync().ConfigureAwait(false);
 
-                var message = new WebView2SnapshotMessage
+                var message = new SessionSnapshotMessage
                 {
-                    ChangedFiles = changedFiles.ToList(),
+                    ChangedFiles = changedFiles
+                        .Where(f => f != null)
+                        .Select(f => new SessionFileChange { RelativePath = f.RelativePath, Status = f.Status })
+                        .ToList(),
                 };
 
                 await onMessage(message).ConfigureAwait(false);

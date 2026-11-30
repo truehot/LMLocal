@@ -76,6 +76,8 @@ class AppController {
 
         bridgeMessageDispatcher.start(bridgeMessageHandler);
         this._initialized = true;
+
+        this._refreshProjectInstructions();
     }
 
     reset() {
@@ -95,6 +97,17 @@ class AppController {
         todoPanelComponent.reset();
 
         this._initialized = false;
+    }
+
+    /** Redraws the project instructions line of the status bar tip. */
+    async _refreshProjectInstructions() {
+        try {
+            const info = await appDataService.getProjectInstructionsInfoAsync();
+            statusComponent.setProjectInstructions(info);
+        } catch (e) {
+            console.warn('Project instructions are unavailable:', e);
+            statusComponent.setProjectInstructions(null);
+        }
     }
 
     /**
@@ -142,6 +155,10 @@ class AppController {
             statusComponent.updateSettingsState(state, prev);
             chatController.updateSettingsState(state, prev);
             inputComponent.updateSettingsState(state, prev);
+
+            if (prev && state.ProjectInstructions !== prev.ProjectInstructions) {
+                this._refreshProjectInstructions();
+            }
         };
         settingsStore.subscribe(this._settingsStoreListener);
 
@@ -190,6 +207,7 @@ class AppController {
         appManager.onHistoryLoaded.on((messages) => {
             inputComponent.exitEditMode();
             chatController.renderHistory(messages);
+            this._refreshProjectInstructions();
         });
 
         bridgeMessageHandler.onToolRoundStart.on((roundNumber) => {
@@ -203,6 +221,8 @@ class AppController {
         bridgeMessageHandler.onReplaceRefused.on(async (refused, errorMessage) => {
             await this._resyncAfterRefusedReplace(refused, errorMessage);
         });
+
+        bridgeMessageHandler.onProjectInstructionsChanged.on(() => this._refreshProjectInstructions());
 
         inputComponent.onTabChanged.on(async (tabId) => {
             return await appDataService.updateInstructionsSelectedTabAsync(tabId);
@@ -423,6 +443,8 @@ class AppController {
             } else {
                 await appManager.performClearChat(result.action);
             }
+
+            await this._refreshProjectInstructions();
             return true;
         });
 

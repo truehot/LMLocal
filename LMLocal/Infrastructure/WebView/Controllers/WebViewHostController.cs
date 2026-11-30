@@ -2,10 +2,12 @@ using System;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Application.Chat;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using Microsoft.VisualStudio.Shell;
+using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.WebView.Controllers
 {
@@ -29,6 +31,9 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         /// Collects the context of the current debugger stop, builds the prompt and sends it to the chat.
         /// </summary>
         Task<bool> ExplainDebugStopAsync();
+
+        /// <summary>Project instructions of the current chat as JSON, or "null" when there is no file.</summary>
+        Task<string> GetProjectInstructionsInfoAsync();
     }
 
     [ComVisible(true)]
@@ -38,6 +43,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private readonly IVsDependencies _vsDependencies;
         private readonly IPathResolver _pathResolver;
         private readonly Func<IChatInjectionService> _chatInjection;
+        private readonly IChatHistoryManager _chatHistoryManager;
+        private readonly IProjectInstructionsProvider _projectInstructionsProvider;
 
         private Func<Task> _focusAction;
 
@@ -45,12 +52,16 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             IDebuggerContextService debuggerContextService,
             IVsDependencies vsDependencies,
             IPathResolver pathResolver,
-            Func<IChatInjectionService> chatInjection)
+            Func<IChatInjectionService> chatInjection,
+            IChatHistoryManager chatHistoryManager,
+            IProjectInstructionsProvider projectInstructionsProvider)
         {
             _debuggerContextService = debuggerContextService ?? throw new ArgumentNullException(nameof(debuggerContextService));
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _chatInjection = chatInjection ?? throw new ArgumentNullException(nameof(chatInjection));
+            _chatHistoryManager = chatHistoryManager ?? throw new ArgumentNullException(nameof(chatHistoryManager));
+            _projectInstructionsProvider = projectInstructionsProvider ?? throw new ArgumentNullException(nameof(projectInstructionsProvider));
         }
 
         /// <summary>
@@ -168,5 +179,55 @@ namespace LMLocal.Infrastructure.WebView.Controllers
 
             return fullPath;
         }
+
+        /// <summary>Project instructions of the current chat as JSON, or "null" when there is no file.</summary>
+        public Task<string> GetProjectInstructionsInfoAsync()
+        {
+            return Task.Run(() =>
+            {
+                try
+                {
+                    ProjectInstructions instructions = _chatHistoryManager.GetProjectInstructionsInfo(_projectInstructionsProvider);
+
+                    if (instructions == null)
+                        return "null";
+
+                    return new ProjectInstructionsInfo
+                    {
+                        FileName = instructions.FileName,
+                        Size = instructions.OriginalLength,
+                        Used = instructions.HasText ? instructions.Text.Length : 0,
+                        Truncated = instructions.Truncated,
+                        Error = instructions.Error
+                    }.ToJson();
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Error("GetProjectInstructionsInfoAsync failed", ex);
+                    return "null";
+                }
+            });
+        }
+    }
+
+    /// <summary>JSON of the project instructions tip line; explicit names because the default serializer emits PascalCase.</summary>
+    internal sealed class ProjectInstructionsInfo
+    {
+        [JsonProperty("fileName")]
+        public string FileName { get; set; }
+
+        /// <summary>Characters of the whole file.</summary>
+        [JsonProperty("size")]
+        public int Size { get; set; }
+
+        /// <summary>Characters of the file that go into the prompt.</summary>
+        [JsonProperty("used")]
+        public int Used { get; set; }
+
+        [JsonProperty("truncated")]
+        public bool Truncated { get; set; }
+
+        [JsonProperty("error", NullValueHandling = NullValueHandling.Ignore)]
+        public string Error { get; set; }
     }
 }

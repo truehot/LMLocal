@@ -632,7 +632,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Builds the currently opened VS solution asynchronously in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details. Result is json.",
+                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",

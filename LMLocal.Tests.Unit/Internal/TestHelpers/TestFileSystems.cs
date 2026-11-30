@@ -163,9 +163,16 @@ namespace LMLocal.Tests.Unit.Infrastructure
             throw new NotImplementedException();
         }
 
+        /// <summary>A directory exists when a stored file lies below it.</summary>
         public bool DirectoryExists(string path)
         {
-            throw new NotImplementedException();
+            string prefix = Normalize(path);
+
+            if (string.IsNullOrEmpty(prefix))
+                return false;
+
+            prefix = prefix.TrimEnd('/') + "/";
+            return _files.Keys.Any(k => k.StartsWith(prefix, StringComparison.Ordinal));
         }
 
         public Task<List<FileSystemEntry>> EnumerateDirectoryAsync(string path, HashSet<string> excludedDirectoryNames, CancellationToken cancellationToken = default)

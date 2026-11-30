@@ -1,21 +1,20 @@
-﻿using System.Collections.Generic;
+﻿using LMLocal.Application.ChatSession.Messages;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using LMLocal.Application.Tool;
-using LMLocal.Infrastructure.WebView;
-using LMLocal.Infrastructure.WebView.Messaging;
 using NUnit.Framework;
 
-namespace LMLocal.Tests.Unit.Infrastructure.WebView
+namespace LMLocal.Tests.Unit.Application.ChatSession
 {
     [TestFixture]
     public class ToolActivityForwarderTests
     {
-        private static List<WebView2ToolCallMessage> Forward(params ToolActivityEvent[] events)
+        private static List<SessionToolCallMessage> Forward(params ToolActivityEvent[] events)
         {
-            var sent = new List<WebView2ToolCallMessage>();
+            var sent = new List<SessionToolCallMessage>();
             var forwarder = new ToolActivityForwarder("call-1", m =>
             {
-                sent.Add((WebView2ToolCallMessage)m);
+                sent.Add((SessionToolCallMessage)m);
                 return Task.CompletedTask;
             });
 
@@ -25,9 +24,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             return sent;
         }
 
-        private static List<WebView2ScriptMessage> ForwardAll(params ToolActivityEvent[] events)
+        private static List<SessionMessage> ForwardAll(params ToolActivityEvent[] events)
         {
-            var sent = new List<WebView2ScriptMessage>();
+            var sent = new List<SessionMessage>();
             var forwarder = new ToolActivityForwarder("call-1", m =>
             {
                 sent.Add(m);
@@ -46,7 +45,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             var sent = Forward(new ToolActivityEvent { ToolName = "build_solution", Step = 3 });
 
             Assert.That(sent.Count, Is.EqualTo(1));
-            Assert.That(sent[0].Type, Is.EqualTo(WebView2MessageType.StreamToolStep));
+            Assert.That(sent[0].Type, Is.EqualTo(SessionMessageType.StreamToolStep));
             Assert.That(sent[0].CallId, Is.EqualTo("call-1"));
             Assert.That(sent[0].Message, Is.EqualTo("build_solution"));
             Assert.That(sent[0].Step, Is.EqualTo(3));
@@ -88,9 +87,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
 
             Assert.That(sent.Count, Is.EqualTo(1));
 
-            var tokens = sent[0] as WebView2ToolTokensMessage;
+            var tokens = sent[0] as SessionToolTokensMessage;
             Assert.That(tokens, Is.Not.Null, "A token event must not become a StreamToolStep, which would rewrite the step line");
-            Assert.That(tokens.Type, Is.EqualTo(WebView2MessageType.StreamToolTokens));
+            Assert.That(tokens.Type, Is.EqualTo(SessionMessageType.StreamToolTokens));
             Assert.That(tokens.CallId, Is.EqualTo("call-1"));
             Assert.That(tokens.AgentName, Is.EqualTo("Plan critic"));
             Assert.That(tokens.Tokens, Is.EqualTo(1520));
@@ -102,7 +101,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         {
             var sent = ForwardAll(new ToolActivityEvent { Tokens = 40 });
 
-            var tokens = sent[0] as WebView2ToolTokensMessage;
+            var tokens = sent[0] as SessionToolTokensMessage;
             Assert.That(tokens, Is.Not.Null);
             Assert.That(tokens.Tokens, Is.EqualTo(40));
             Assert.That(tokens.TokensPerSecond, Is.EqualTo(0));

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
@@ -53,7 +54,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ExecuteTools_Path_SendsToolCallAndToolEnd_And_Iterates()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             int callCount = 0;
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -105,7 +106,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -116,25 +117,25 @@ namespace LMLocal.Tests.Unit.Internal
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
             // Check that tool call and tool end messages were sent
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.StreamToolCall && (m as WebView2ToolCallMessage)?.FunctionName == "tool1"), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.StreamToolEnd && (m as WebView2ToolCallMessage)?.FunctionName == "tool1"), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.StreamToolCall && (m as SessionToolCallMessage)?.FunctionName == "tool1"), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.StreamToolEnd && (m as SessionToolCallMessage)?.FunctionName == "tool1"), Is.True);
 
             // Check that iteration markers were sent (one per round, final round with IsFinalRound=true)
-            var iterMsgs = messages.OfType<WebView2ChatSessionIteratingMessage>().ToList();
+            var iterMsgs = messages.OfType<SessionIteratingMessage>().ToList();
             Assert.That(iterMsgs.Count, Is.EqualTo(2), "Should send 2 iteration messages: round1 (tools) + final round2 (no tools)");
             Assert.That(iterMsgs[0].IsFinalRound, Is.False, "First round should not be final");
             Assert.That(iterMsgs[1].IsFinalRound, Is.True, "Second (final) round should be marked final");
 
             // Final completion and compaction messages present
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.CompactionStart), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.CompactionEnd), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionStart), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionEnd), Is.True);
         }
 
         [Test]
         public async Task ToolExecution_Error_IsReported_InStreamToolEnd()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             int callCount = 0;
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -185,7 +186,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -195,14 +196,14 @@ namespace LMLocal.Tests.Unit.Internal
 
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            var callMsg = messages.FirstOrDefault(m => m.Type == WebView2MessageType.StreamToolCall) as WebView2ToolCallMessage;
-            var endMsg = messages.FirstOrDefault(m => m.Type == WebView2MessageType.StreamToolEnd) as WebView2ToolCallMessage;
+            var callMsg = messages.FirstOrDefault(m => m.Type == SessionMessageType.StreamToolCall) as SessionToolCallMessage;
+            var endMsg = messages.FirstOrDefault(m => m.Type == SessionMessageType.StreamToolEnd) as SessionToolCallMessage;
             Assert.That(callMsg, Is.Not.Null, $"StreamToolCall should exist. Messages: {messages.Count}, types: {string.Join(", ", messages.Take(10).Select(m => m.Type))}");
             Assert.That(endMsg, Is.Not.Null, $"StreamToolEnd should exist. Messages: {messages.Count}, types: {string.Join(", ", messages.Take(10).Select(m => m.Type))}");
             Assert.That(endMsg.IsError, Is.True);
             Assert.That(endMsg.Message, Is.EqualTo("failed"));
             Assert.That(endMsg.UiData, Is.Null, "a tool without UI data leaves the property empty");
-            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(endMsg), Does.Not.Contain("UiData"),
+            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(WebView2SessionMessageMapper.ToWebView2(endMsg)), Does.Not.Contain("UiData"),
                 "the property is omitted, so the other tools' messages do not change");
         }
 
@@ -218,7 +219,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task DuplicateToolRound_EndsWithError_OnSecondAttempt()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
                     It.IsAny<GenerateStreamContext>(),
@@ -261,7 +262,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -273,7 +274,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .ConfigureAwait(false);
 
             // After the 2nd identical attempt the orchestrator should enter Error state
-            var errorMessages = messages.Where(m => m.Type == WebView2MessageType.ChatSessionError).ToList();
+            var errorMessages = messages.Where(m => m.Type == SessionMessageType.ChatSessionError).ToList();
             Assert.That(errorMessages.Count, Is.EqualTo(1),
                 "Expected exactly one ChatSessionError after a duplicate tool call on the 2nd attempt");
             var errorPayload = errorMessages[0].Payload as string;
@@ -291,7 +292,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ChangingToolCalls_NoLoopDetection_CompletesNormally()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             int callCount = 0;
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -352,7 +353,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -364,9 +365,9 @@ namespace LMLocal.Tests.Unit.Internal
                 .ConfigureAwait(false);
 
             // Session should complete normally — no error
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True,
                 "Expected ChatSessionComplete when tool calls change between rounds");
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.False,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False,
                 "No ChatSessionError expected when tool calls vary between rounds");
         }
 
@@ -379,7 +380,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task SameToolRepeatedButNotConsecutively_CounterResets_CompletesNormally()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             int callCount = 0;
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -442,7 +443,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -454,9 +455,9 @@ namespace LMLocal.Tests.Unit.Internal
                 .ConfigureAwait(false);
 
             // "a.txt" appears twice but never consecutively -> the counter resets each round -> no loop.
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True,
                 "Expected ChatSessionComplete when the identical call is not consecutive");
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.False,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False,
                 "No ChatSessionError expected when calls are not consecutive duplicates");
         }
 
@@ -469,7 +470,7 @@ namespace LMLocal.Tests.Unit.Internal
         public async Task StopDuringToolCall_ClosesSnapshotBatch_WithNonCancelledToken()
         {
             var cts = new CancellationTokenSource();
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
                 It.IsAny<GenerateStreamContext>(),
@@ -518,7 +519,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -544,7 +545,7 @@ namespace LMLocal.Tests.Unit.Internal
                 m => m.CancelBatchAsync(It.IsAny<CancellationToken>()), Times.Never,
                 "cancelling the batch would drop the event/manifest update the Changes panel relies on");
 
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionCancelled), Is.True,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.True,
                 "the session should end in the Cancelled state");
         }
 
@@ -554,7 +555,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task StreamToolEnd_CarriesUiData_FromTheToolResponse()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             int callCount = 0;
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -599,7 +600,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -609,11 +610,11 @@ namespace LMLocal.Tests.Unit.Internal
 
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            var endMsg = messages.FirstOrDefault(m => m.Type == WebView2MessageType.StreamToolEnd) as WebView2ToolCallMessage;
+            var endMsg = messages.FirstOrDefault(m => m.Type == SessionMessageType.StreamToolEnd) as SessionToolCallMessage;
 
             Assert.That(endMsg, Is.Not.Null, "StreamToolEnd must be sent");
             Assert.That(endMsg.UiData, Is.SameAs(uiData));
-            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(endMsg), Does.Contain("UiData"));
+            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(WebView2SessionMessageMapper.ToWebView2(endMsg)), Does.Contain("UiData"));
         }
     }
 }

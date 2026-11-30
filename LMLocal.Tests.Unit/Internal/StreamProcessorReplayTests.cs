@@ -19,7 +19,6 @@ namespace LMLocal.Tests.Unit
     /// arguments (13 074 tokens until it was stopped by hand). The fixture holds the first 1100 SSE packets, rebuilt from
     /// the LM Studio server log by Script\sse-replay.csx: reasoning, the call metadata at packet 162, the first control token
     /// at packet 180 (arguments 62 chars), and arguments past 4000 chars at packet 1014.
-    /// Plan: Docs\broken-tool-call-stream-abort-plan.md.
     /// </summary>
     [TestFixture]
     public class StreamProcessorReplayTests

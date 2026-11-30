@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,7 +26,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var tcs = new TaskCompletionSource<object>();
             // First call to GenerateWithToolsAsync will not complete until we set the TCS
-            orchestratorMock.Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
+            orchestratorMock.Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(() => tcs.Task);
 
             var manager = new SessionManager(orchestratorMock.Object, cacheMock.Object, subAgentsConfigMock.Object, new Mock<IAttentionNotifier>().Object, new Mock<ITodoTool>().Object);
@@ -56,7 +57,7 @@ namespace LMLocal.Tests.Unit.Internal
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var attention = new Mock<IAttentionNotifier>();
@@ -72,8 +73,8 @@ namespace LMLocal.Tests.Unit.Internal
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
-                .Returns<GenerateStreamContext, Func<WebView2ScriptMessage, Task>, CancellationToken>(
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Returns<GenerateStreamContext, Func<SessionMessage, Task>, CancellationToken>(
                     (ctx, onMessage, ct) => Task.FromException(new InvalidOperationException("boom")));
 
             var attention = new Mock<IAttentionNotifier>();
@@ -92,7 +93,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(() => gate.Task);
 
             var attention = new Mock<IAttentionNotifier>();
@@ -117,8 +118,8 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
-                .Returns<GenerateStreamContext, Func<WebView2ScriptMessage, Task>, CancellationToken>(
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Returns<GenerateStreamContext, Func<SessionMessage, Task>, CancellationToken>(
                     (ctx, onMessage, ct) => (string)ctx.Prompt == "first" ? gate.Task : Task.CompletedTask);
 
             var attention = new Mock<IAttentionNotifier>();
@@ -144,7 +145,7 @@ namespace LMLocal.Tests.Unit.Internal
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var config = new Mock<ISubAgentsConfigManager>();
@@ -164,7 +165,7 @@ namespace LMLocal.Tests.Unit.Internal
                 await manager.TryStartSessionAsync(Context("second"), _ => Task.CompletedTask, CancellationToken.None).ConfigureAwait(false),
                 Is.True);
             orchestrator.Verify(
-                o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()),
+                o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -173,7 +174,7 @@ namespace LMLocal.Tests.Unit.Internal
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var todoTool = new Mock<ITodoTool>();

@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -79,7 +80,7 @@ namespace LMLocal.Tests.Unit.Internal
             }.Build();
         }
 
-        private static List<WebView2ScriptMessage> Collect(WebView2ScriptMessage message, List<WebView2ScriptMessage> into)
+        private static List<SessionMessage> Collect(SessionMessage message, List<SessionMessage> into)
         {
             into.Add(message);
             return into;
@@ -92,7 +93,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(h => h.TruncateLastExchangeAsync(true, It.IsAny<string>()))
                 .ReturnsAsync(TruncateLastExchangeOutcome.Replaced);
 
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var orchestrator = CreateOrchestrator();
             var context = new GenerateStreamContext
             {
@@ -116,7 +117,7 @@ namespace LMLocal.Tests.Unit.Internal
                 It.IsAny<Func<RateLimitWaitInfo, Task>>(),
                 It.IsAny<CancellationToken>()), Times.Once);
 
-            Assert.That(messages.Exists(m => m.Type == WebView2MessageType.ChatSessionError), Is.False);
+            Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
         }
 
         [Test]
@@ -151,7 +152,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()))
                 .ReturnsAsync(TruncateLastExchangeOutcome.NothingToReplace);
 
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var orchestrator = CreateOrchestrator();
             var context = new GenerateStreamContext
             {
@@ -175,7 +176,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()))
                 .ReturnsAsync(TruncateLastExchangeOutcome.OutOfSync);
 
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var orchestrator = CreateOrchestrator();
             var context = new GenerateStreamContext
             {
@@ -192,7 +193,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             AssertRefused(messages);
 
-            var error = messages.Find(m => m.Type == WebView2MessageType.ChatSessionError);
+            var error = messages.Find(m => m.Type == SessionMessageType.ChatSessionError);
             Assert.That(error.Payload, Does.Contain("out of sync"),
                 "An out-of-sync prompt must say that nothing was changed");
         }
@@ -202,7 +203,7 @@ namespace LMLocal.Tests.Unit.Internal
         [TestCase("anything")]
         public async Task ReplaceLast_UnknownMode_LeavesTheHistoryAloneAndRunsTheRound(string mode)
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var orchestrator = CreateOrchestrator();
             var context = new GenerateStreamContext
             {
@@ -232,12 +233,12 @@ namespace LMLocal.Tests.Unit.Internal
         /// The UI reads an error that arrives before ChatSessionStart as "the history was not changed" and draws the chat
         /// again from it, so a refusal must never announce a start.
         /// </summary>
-        private static void AssertRefused(List<WebView2ScriptMessage> messages)
+        private static void AssertRefused(List<SessionMessage> messages)
         {
-            var error = messages.Find(m => m.Type == WebView2MessageType.ChatSessionError);
+            var error = messages.Find(m => m.Type == SessionMessageType.ChatSessionError);
             Assert.That(error, Is.Not.Null, "A refusal must be reported");
 
-            Assert.That(messages.Exists(m => m.Type == WebView2MessageType.ChatSessionStart), Is.False,
+            Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionStart), Is.False,
                 "The session must not announce a start when the round never runs");
         }
 

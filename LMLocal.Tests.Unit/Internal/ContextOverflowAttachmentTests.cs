@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -31,7 +32,7 @@ namespace LMLocal.Tests.Unit.Internal
         private Mock<ISubAgentsParallelPolicy> _parallelPolicy;
         private Mock<ISubAgentsParallelRunner> _parallelRunner;
         private Mock<IActiveModelContext> _modelContext;
-        private List<WebView2ScriptMessage> _messages;
+        private List<SessionMessage> _messages;
         private List<ChatMessage> _historyMessages;
 
         [SetUp]
@@ -46,7 +47,7 @@ namespace LMLocal.Tests.Unit.Internal
             _parallelRunner = new Mock<ISubAgentsParallelRunner>();
             _modelContext = new Mock<IActiveModelContext>();
 
-            _messages = new List<WebView2ScriptMessage>();
+            _messages = new List<SessionMessage>();
             _historyMessages = new List<ChatMessage>();
 
             _compactor.Setup(c => c.IsCompactionEnabled()).Returns(true);
@@ -119,7 +120,7 @@ namespace LMLocal.Tests.Unit.Internal
                             await onComplete(result).ConfigureAwait(false);
                     });
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 _messages.Add(msg);
                 await Task.CompletedTask;
@@ -143,7 +144,7 @@ namespace LMLocal.Tests.Unit.Internal
                 Times.Once,
                 "only the compactor can tell whether anything is left to compress, so it must always be asked");
 
-            var error = _messages.Find(m => m.Type == WebView2MessageType.ChatSessionError);
+            var error = _messages.Find(m => m.Type == SessionMessageType.ChatSessionError);
             Assert.That(error, Is.Not.Null);
             Assert.That(error.Payload, Does.Contain("does not fit the model context window"));
         }
@@ -168,7 +169,7 @@ namespace LMLocal.Tests.Unit.Internal
             _compactor.Verify(
                 c => c.CompactForcedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
                 Times.Once);
-            Assert.That(_messages.Exists(m => m.Type == WebView2MessageType.ChatSessionError), Is.False);
+            Assert.That(_messages.Exists(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
         }
 
         [Test]

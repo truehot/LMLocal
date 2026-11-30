@@ -110,6 +110,10 @@ class BridgeMessageDispatcher {
                 this._handler.handleSnapshotFilesChanged(data);
                 break;
 
+            case 'ProjectInstructionsChanged':
+                this._handler.handleProjectInstructionsChanged();
+                break;
+
             case 'RateLimitWait':
                 this._handler.handleRateLimitWait(data);
                 break;

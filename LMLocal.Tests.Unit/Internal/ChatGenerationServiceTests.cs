@@ -159,6 +159,10 @@ namespace LMLocal.Tests.Unit
 
             public void EnsureChatDateLine() { }
 
+            public void EnsureProjectInstructions(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) { }
+
+            public LMLocal.Application.Abstractions.Ports.ProjectInstructions GetProjectInstructionsInfo(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) => null;
+
             public void ReplaceHistoryInMemory(IEnumerable<ChatMessage> messages)
             {
                 throw new NotImplementedException();

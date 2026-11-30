@@ -11,6 +11,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.LanguageServices;
@@ -60,7 +61,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Name = ToolName,
                 Description = "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over search_file_content for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. " +
                     $"Several symbols whose declarations you need: pass them all in 'symbol_names' (up to {MaxSymbolNames}) in ONE call, not one call per symbol; the response has 'symbols', one block per name in request order with its 'symbol_name' and 'definitions' (or its own success=false and error_message). 'symbol_names' returns definitions only: for usages call again with one 'symbol_name'. " +
-                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated.line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol (file, line, line text, symbol kind), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project;otherwise the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name and file_path is not set, 'note' says whose references these are.Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
+                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project; otherwise the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name and file_path is not set, 'note' says whose references these are. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -416,7 +417,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                         SymbolKind = symbol.Kind.ToString(),
                                         FullSignature = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                                         ContainingNamespace = symbol.ContainingNamespace?.ToString() ?? "",
-                                        Modifiers = GetModifiers(symbol)
+                                        Modifiers = GetModifiers(symbol),
+                                        HasBody = HasBody(symbol, syntaxNode)
                                     };
 
                                     if (symbol is IMethodSymbol method)
@@ -670,6 +672,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return reference.SyntaxTree.FilePath + ":" + reference.SyntaxTree.GetLineSpan(reference.Span).StartLinePosition.Line;
         }
 
+        /// <summary>False for an abstract or extern symbol (interface members included) and for a method declaration without a body (the defining part of a partial method).</summary>
+        private static bool HasBody(ISymbol symbol, SyntaxNode declaration)
+        {
+            if (symbol.IsAbstract || symbol.IsExtern)
+                return false;
+            if (declaration is BaseMethodDeclarationSyntax method)
+                return method.Body != null || method.ExpressionBody != null;
+            return true;
+        }
+
         private static string GetModifiers(ISymbol symbol)
         {
             var modifiers = new List<string>();
@@ -821,6 +833,39 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             public string Modifiers { get; set; }
             [JsonProperty("parameters", NullValueHandling = NullValueHandling.Ignore)]
             public List<ParameterInfo> Parameters { get; set; }
+            /// <summary>The declaration has an implementation: picks <see cref="SymbolInfoResponse.Definition"/>. Not sent to the model.</summary>
+            [JsonIgnore]
+            public bool HasBody { get; set; }
+        }
+
+        /// <summary>Lines of one file that use the symbol, in the order of the references.</summary>
+        public class ReferenceFileGroup
+        {
+            [JsonProperty("file_path")]
+            public string FilePath { get; set; }
+            [JsonProperty("lines")]
+            public List<int> Lines { get; set; }
+        }
+
+        /// <summary>Groups references by file in the order of first appearance; a line used twice is listed once.</summary>
+        internal static List<ReferenceFileGroup> GroupByFile(IEnumerable<ReferenceItem> references)
+        {
+            var groups = new List<ReferenceFileGroup>();
+            var byFile = new Dictionary<string, ReferenceFileGroup>(StringComparer.OrdinalIgnoreCase);
+            foreach (var reference in references ?? Enumerable.Empty<ReferenceItem>())
+            {
+                if (reference == null || string.IsNullOrEmpty(reference.FilePath))
+                    continue;
+                if (!byFile.TryGetValue(reference.FilePath, out var group))
+                {
+                    group = new ReferenceFileGroup { FilePath = reference.FilePath, Lines = new List<int>() };
+                    byFile.Add(reference.FilePath, group);
+                    groups.Add(group);
+                }
+                if (!group.Lines.Contains(reference.LineNumber))
+                    group.Lines.Add(reference.LineNumber);
+            }
+            return groups;
         }
 
         public class ReferenceItem
@@ -858,13 +903,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             public string SymbolName { get; set; }
             [JsonProperty("definitions")]
             public List<DefinitionItem> Definitions { get; set; }
+            /// <summary>The first declaration with a body, else the first one: an interface declaration first in the list sent gemma to read it instead of the implementation (A1.30).</summary>
             [JsonProperty("definition", NullValueHandling = NullValueHandling.Ignore)]
-            public DefinitionItem Definition => Definitions?.FirstOrDefault();
+            public DefinitionItem Definition => Definitions?.FirstOrDefault(d => d.HasBody) ?? Definitions?.FirstOrDefault();
             /// <summary>Set when several different symbols share the name and no file_path was given: whose references these are.</summary>
             [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
             public string Note { get; set; }
-            [JsonProperty("references")]
+            /// <summary>References of this page with their line text: for code (marker expansion, IPC); the model gets <see cref="ReferenceGroups"/>.</summary>
+            [JsonIgnore]
             public List<ReferenceItem> References { get; set; }
+            /// <summary>The page's references by file, each line once, without text: copying 98 full entries made the model drop and mangle lines (A1.29).</summary>
+            [JsonProperty("references")]
+            public List<ReferenceFileGroup> ReferenceGroups => GroupByFile(References);
             [JsonProperty("total_references")]
             public int TotalReferences { get; set; }
             /// <summary>Which page this is: "page 2 of 3". Only data.</summary>

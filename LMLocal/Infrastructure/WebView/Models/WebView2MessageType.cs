@@ -111,6 +111,9 @@ namespace LMLocal.Infrastructure.WebView
         RateLimitWait,
 
         /// <summary>Live token usage of a running SubAgent, between StreamToolCall and StreamToolEnd of its call.</summary>
-        StreamToolTokens
+        StreamToolTokens,
+
+        /// <summary>The solution changed: the page asks the host for the project instructions again; no data.</summary>
+        ProjectInstructionsChanged
     }
 }

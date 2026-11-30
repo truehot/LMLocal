@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -26,7 +27,7 @@ namespace LMLocal.Tests.Unit.Internal
         private Mock<ISnapshotManager> _snapshotManagerMock;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicyMock;
         private Mock<ISubAgentsParallelRunner> _parallelRunnerMock;
-        private List<WebView2ScriptMessage> _messages;
+        private List<SessionMessage> _messages;
         private List<bool> _retryFlags;
         private List<bool> _toolRoundFlags;
 
@@ -41,7 +42,7 @@ namespace LMLocal.Tests.Unit.Internal
             _parallelPolicyMock = new Mock<ISubAgentsParallelPolicy>();
             _parallelRunnerMock = new Mock<ISubAgentsParallelRunner>();
 
-            _messages = new List<WebView2ScriptMessage>();
+            _messages = new List<SessionMessage>();
             _retryFlags = new List<bool>();
             _toolRoundFlags = new List<bool>();
 
@@ -120,7 +121,7 @@ namespace LMLocal.Tests.Unit.Internal
 
         private Task RunSessionAsync()
         {
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 _messages.Add(msg);
                 await Task.CompletedTask;
@@ -148,25 +149,25 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(_retryFlags[0], Is.False);
             Assert.That(_retryFlags[1], Is.True, "retry must skip AddUserMessage");
 
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.False);
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True);
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.CompactionStart), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.CompactionStart), Is.True);
 
             // Exactly one compaction happens here: the recovery one. The end-of-session compaction is not reached
             // because NeedsCompaction() stays false, so the log cannot contain a second pair.
-            Assert.That(_messages.Count(m => m.Type == WebView2MessageType.CompactionStart), Is.EqualTo(1),
+            Assert.That(_messages.Count(m => m.Type == SessionMessageType.CompactionStart), Is.EqualTo(1),
                 "only the recovery compaction runs in this scenario");
 
             // The session continues with a retry, so the compaction must end with Continues = true. A plain
             // CompactionEnd would return the UI to idle, let a second session start while the retry is still
             // pending, and make the retry append to the bubble of the failed round.
-            var compactionEnd = _messages.OfType<WebView2CompactionEndMessage>().Single();
+            var compactionEnd = _messages.OfType<SessionCompactionEndMessage>().Single();
             Assert.That(compactionEnd.Continues, Is.True);
 
             // Ordering: the compaction must end before the retry asks for generation, so the first chunk of the
             // retry cannot land in the previous bubble.
             int compactionEndIndex = _messages.IndexOf(compactionEnd);
-            int lastCompactionStart = _messages.FindLastIndex(m => m.Type == WebView2MessageType.CompactionStart);
+            int lastCompactionStart = _messages.FindLastIndex(m => m.Type == SessionMessageType.CompactionStart);
             Assert.That(compactionEndIndex, Is.GreaterThan(lastCompactionStart));
 
             _compactorMock.Verify(c => c.CompactForcedAsync("m", 0, It.IsAny<CancellationToken>()), Times.Once);
@@ -184,7 +185,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             await RunSessionAsync().ConfigureAwait(false);
 
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.True);
             _compactorMock.Verify(c => c.CompactForcedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             Assert.That(_retryFlags.Count, Is.EqualTo(1));
         }
@@ -202,7 +203,7 @@ namespace LMLocal.Tests.Unit.Internal
             // Initial round + MAX_CONTEXT_OVERFLOW_RETRIES (2) retries.
             Assert.That(_retryFlags.Count, Is.EqualTo(3));
             _compactorMock.Verify(c => c.CompactForcedAsync("m", It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.True);
         }
 
         [Test]
@@ -216,7 +217,7 @@ namespace LMLocal.Tests.Unit.Internal
             await RunSessionAsync().ConfigureAwait(false);
 
             Assert.That(_retryFlags.Count, Is.EqualTo(1));
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.True);
         }
 
         [Test]
@@ -229,8 +230,8 @@ namespace LMLocal.Tests.Unit.Internal
 
             await RunSessionAsync().ConfigureAwait(false);
 
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionCancelled), Is.True);
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.False);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
         }
 
         [Test]
@@ -247,7 +248,7 @@ namespace LMLocal.Tests.Unit.Internal
             await RunSessionAsync().ConfigureAwait(false);
 
             _compactorMock.Verify(c => c.CompactForcedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-            Assert.That(_messages.Any(m => m.Type == WebView2MessageType.ChatSessionError), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.True);
             Assert.That(_retryFlags.Count, Is.EqualTo(1));
         }
 

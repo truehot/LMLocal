@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,7 +55,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task Generate_FullSuccessfulPath_SendsCompleteAndCompaction()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             // Setup chat service to call onChunk and onComplete
             // Setup chat service to call onChunk and onComplete
@@ -80,7 +81,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -91,21 +92,21 @@ namespace LMLocal.Tests.Unit.Internal
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
             // Verify message types sequence contains start, stream end, complete and compaction messages
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionStart), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.StreamEnd), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionIterating
-                && ((WebView2ChatSessionIteratingMessage)m).IsFinalRound), Is.True,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionStart), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.StreamEnd), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionIterating
+                && ((SessionIteratingMessage)m).IsFinalRound), Is.True,
                 "No-tools path should send ChatSessionIterating with IsFinalRound=true");
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.CompactionStart), Is.True);
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.CompactionEnd), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionStart), Is.True);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionEnd), Is.True);
         }
 
         // Arrange-Act-Assert: StopSession should trigger cancellation and send ChatSessionCancelled once
         [Test]
         public async Task StopSession_TriggersCancellation_SendsCancelled()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var tcs = new TaskCompletionSource<bool>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -132,7 +133,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -152,14 +153,14 @@ namespace LMLocal.Tests.Unit.Internal
             await runTask.ConfigureAwait(false);
 
             // We expect ChatSessionCancelled to be sent once
-            Assert.That(messages.Count(m => m.Type == WebView2MessageType.ChatSessionCancelled), Is.EqualTo(1));
+            Assert.That(messages.Count(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.EqualTo(1));
         }
 
         // Error during generation should send ChatSessionError once
         [Test]
         public async Task GenerationError_SendsChatSessionError()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
                 It.IsAny<GenerateStreamContext>(),
@@ -179,7 +180,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -189,8 +190,8 @@ namespace LMLocal.Tests.Unit.Internal
 
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(messages.Count(m => m.Type == WebView2MessageType.ChatSessionError), Is.EqualTo(1));
-            var errorMsg = messages.First(m => m.Type == WebView2MessageType.ChatSessionError).Payload as string;
+            Assert.That(messages.Count(m => m.Type == SessionMessageType.ChatSessionError), Is.EqualTo(1));
+            var errorMsg = messages.First(m => m.Type == SessionMessageType.ChatSessionError).Payload as string;
             Assert.That(errorMsg.Contains("LLM error"), Is.True);
         }
 
@@ -198,7 +199,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task CompleteMessage_PropagatesTokenUsage_WithCachedTokens()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
                 It.IsAny<GenerateStreamContext>(),
@@ -235,7 +236,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -245,7 +246,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            var completeMsg = messages.OfType<WebView2SessionCompleteMessage>().Single();
+            var completeMsg = messages.OfType<SessionCompleteMessage>().Single();
             Assert.That(completeMsg.TotalTokens, Is.EqualTo(800));
             Assert.That(completeMsg.PromptTokens, Is.EqualTo(500));
             Assert.That(completeMsg.CompletionTokens, Is.EqualTo(300));
@@ -258,7 +259,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task CompleteMessage_RequestTokensEqualLastRound_WhenSingleRound()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
                 It.IsAny<GenerateStreamContext>(),
@@ -287,7 +288,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -297,7 +298,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             await orchestrator.RunSessionAsync(context, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            var completeMsg = messages.OfType<WebView2SessionCompleteMessage>().Single();
+            var completeMsg = messages.OfType<SessionCompleteMessage>().Single();
             Assert.That(completeMsg.PromptTokens, Is.EqualTo(500));
             Assert.That(completeMsg.CompletionTokens, Is.EqualTo(300));
             Assert.That(completeMsg.RequestPromptTokens, Is.EqualTo(500));
@@ -309,7 +310,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task CompleteMessage_SumsRequestTokensAcrossToolRounds()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var call = 0;
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -380,7 +381,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -392,7 +393,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             Assert.That(call, Is.EqualTo(2), "The tool call must trigger a second generation round");
 
-            var completeMsg = messages.OfType<WebView2SessionCompleteMessage>().Single();
+            var completeMsg = messages.OfType<SessionCompleteMessage>().Single();
 
             // Per-round fields keep describing the LAST round (context snapshot semantics).
             Assert.That(completeMsg.PromptTokens, Is.EqualTo(4200));
@@ -409,7 +410,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task CompleteMessage_SumsCachedTokensAcrossToolRounds()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var call = 0;
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -482,7 +483,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            async Task OnMessage(WebView2ScriptMessage msg)
+            async Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 await Task.CompletedTask;
@@ -494,7 +495,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             Assert.That(call, Is.EqualTo(2), "The tool call must trigger a second generation round");
 
-            var completeMsg = messages.OfType<WebView2SessionCompleteMessage>().Single();
+            var completeMsg = messages.OfType<SessionCompleteMessage>().Single();
 
             // Per-round field keeps describing the LAST round (context snapshot semantics).
             Assert.That(completeMsg.CachedTokens, Is.EqualTo(1200));
@@ -511,7 +512,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task RateLimitWait_IsForwardedToTheMessageSink()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             var gate = new object();
 
             _chatServiceMock.Setup(s => s.GenerateStreamAsync(
@@ -538,7 +539,7 @@ namespace LMLocal.Tests.Unit.Internal
             var orchestrator = CreateOrchestrator();
 
             // The notifier posts from its own consumer, so the list is guarded.
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 lock (gate)
                 {
@@ -551,10 +552,10 @@ namespace LMLocal.Tests.Unit.Internal
             await orchestrator.RunSessionAsync(
                 new GenerateStreamContext { Prompt = "prompt", ModelId = "m" }, OnMessage, CancellationToken.None).ConfigureAwait(false);
 
-            List<WebView2RateLimitWaitMessage> waits;
+            List<SessionRateLimitWaitMessage> waits;
             lock (gate)
             {
-                waits = messages.OfType<WebView2RateLimitWaitMessage>().ToList();
+                waits = messages.OfType<SessionRateLimitWaitMessage>().ToList();
             }
 
             Assert.That(waits, Has.Count.EqualTo(2), "both phases must reach the UI");

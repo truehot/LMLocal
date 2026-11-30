@@ -2,15 +2,15 @@ using System;
 using System.Threading.Tasks;
 using LMLocal.Application.Tool;
 
-namespace LMLocal.Infrastructure.WebView.Messaging
+namespace LMLocal.Application.ChatSession.Messages
 {
-    /// <summary>Bridges tool activity events to WebView2: steps to StreamToolStep, token usage to StreamToolTokens.</summary>
+    /// <summary>Turns tool activity events into session messages: steps to StreamToolStep, token usage to StreamToolTokens.</summary>
     internal sealed class ToolActivityForwarder : IProgress<ToolActivityEvent>
     {
-        private readonly Func<WebView2ScriptMessage, Task> _onMessage;
+        private readonly Func<SessionMessage, Task> _onMessage;
         private readonly string _activityId;
 
-        public ToolActivityForwarder(string activityId, Func<WebView2ScriptMessage, Task> onMessage)
+        public ToolActivityForwarder(string activityId, Func<SessionMessage, Task> onMessage)
         {
             _activityId = activityId;
             _onMessage = onMessage ?? throw new ArgumentNullException(nameof(onMessage));
@@ -23,9 +23,9 @@ namespace LMLocal.Infrastructure.WebView.Messaging
 
             if (e.IsTokenEvent)
             {
-                _ = _onMessage(new WebView2ToolTokensMessage
+                _ = _onMessage(new SessionToolTokensMessage
                 {
-                    Type = WebView2MessageType.StreamToolTokens,
+                    Type = SessionMessageType.StreamToolTokens,
                     CallId = _activityId,
                     AgentName = e.AgentName,
                     Tokens = e.Tokens.Value,
@@ -38,9 +38,9 @@ namespace LMLocal.Infrastructure.WebView.Messaging
             if (string.IsNullOrEmpty(e.ToolName) && string.IsNullOrEmpty(e.Message))
                 return;
 
-            var message = new WebView2ToolCallMessage
+            var message = new SessionToolCallMessage
             {
-                Type = WebView2MessageType.StreamToolStep,
+                Type = SessionMessageType.StreamToolStep,
                 FunctionName = e.ToolName,
                 CallId = _activityId,
                 Message = e.Message ?? e.ToolName,

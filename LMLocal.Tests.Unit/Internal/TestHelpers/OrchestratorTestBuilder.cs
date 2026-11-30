@@ -24,6 +24,7 @@ namespace LMLocal.Tests.Unit
         private Mock<IActiveModelContext> _activeModelContext;
         private Mock<ISettingsManager> _settingsManager;
         private Mock<IUsageRecorder> _usageRecorder;
+        private Mock<IProjectInstructionsProvider> _projectInstructions;
 
         /// <summary>Generation service of the rounds.</summary>
         public Mock<IChatStreamService> ChatService
@@ -91,6 +92,13 @@ namespace LMLocal.Tests.Unit
             set { _usageRecorder = value; }
         }
 
+        /// <summary>Project instructions of the prompt; by default the solution has no instruction file.</summary>
+        public Mock<IProjectInstructionsProvider> ProjectInstructions
+        {
+            get { return _projectInstructions ?? (_projectInstructions = new Mock<IProjectInstructionsProvider>()); }
+            set { _projectInstructions = value; }
+        }
+
         /// <summary>
         /// The orchestrator, built the way the DI container builds it.
         /// </summary>
@@ -104,7 +112,8 @@ namespace LMLocal.Tests.Unit
                 History.Object,
                 new ChatToolRoundRunner(ToolManager.Object, SnapshotManager.Object, ParallelPolicy.Object, parallelRunner),
                 ActiveModelContext.Object,
-                new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object));
+                new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object),
+                ProjectInstructions.Object);
         }
     }
 }

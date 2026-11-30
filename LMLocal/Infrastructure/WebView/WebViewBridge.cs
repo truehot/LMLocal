@@ -4,10 +4,13 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.VisualStudio;
@@ -44,10 +47,10 @@ namespace LMLocal.Infrastructure.WebView
         /// <summary>Accepts (commits) all file changes.</summary>
         Task<bool> AcceptChangesAsync();
 
-        /// <summary>Opens a diff viewer for a single changed file.</summary>
+        /// <summary>Opens a single changed file for review: a compare tab or the review window, per the Review setting.</summary>
         Task<bool> ReviewFileAsync(string filePath);
 
-        /// <summary>Opens diff viewers for all changed files in the JSON list.</summary>
+        /// <summary>Opens all changed files for review: a compare tab per file or the review window, per the Review setting.</summary>
         Task<bool> ReviewAllFilesAsync(string filePathsJson);
 
         /// <summary>Opens all changed files from the JSON list in the editor.</summary>
@@ -69,20 +72,31 @@ namespace LMLocal.Infrastructure.WebView
         private readonly ISessionManager _sessionManager;
         private readonly IChatHistoryService _chatHistoryService;
         private readonly ISnapshotManager _snapshotManager;
+        private readonly IVsDependencies _vsDependencies;
+        private readonly ISettingsManager _settingsManager;
+        private readonly Func<IReviewWindowService> _reviewWindow;
 
         internal WebViewBridge(
             IWebViewScriptExecutor scriptExecutor,
             IGetActiveDocument activeDocumentTool,
             ISessionManager sessionManager,
             IChatHistoryService chatHistoryService,
-            ISnapshotManager snapshotManager)
+            ISnapshotManager snapshotManager,
+            IVsDependencies vsDependencies,
+            ISettingsManager settingsManager,
+            Func<IReviewWindowService> reviewWindow)
         {
+            _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
+            _reviewWindow = reviewWindow ?? throw new ArgumentNullException(nameof(reviewWindow));
             _scriptExecutor = scriptExecutor ?? throw new ArgumentNullException(nameof(scriptExecutor));
             _activeDocumentTool = activeDocumentTool ?? throw new ArgumentNullException(nameof(activeDocumentTool));
             _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
             _chatHistoryService = chatHistoryService ?? throw new ArgumentNullException(nameof(chatHistoryService));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
+            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _snapshotManager.SnapshotChangedAsync += OnSnapshotChangedAsync;
+            _vsDependencies.SolutionOpened += OnSolutionChanged;
+            _vsDependencies.SolutionClosed += OnSolutionChanged;
         }
 
         /// <summary>
@@ -131,9 +145,9 @@ namespace LMLocal.Infrastructure.WebView
                     ReplaceLastPrompt = request.ReplaceLastPrompt
                 };
 
-                async Task OnMessageAsync(WebView2ScriptMessage message)
+                async Task OnMessageAsync(SessionMessage message)
                 {
-                    await _scriptExecutor.PostMessageAsJsonAsync(message).ConfigureAwait(false);
+                    await _scriptExecutor.PostMessageAsJsonAsync(WebView2SessionMessageMapper.ToWebView2(message)).ConfigureAwait(false);
                 }
 
                 if (!await _sessionManager.TryStartSessionAsync(
@@ -241,7 +255,8 @@ namespace LMLocal.Infrastructure.WebView
         }
 
         /// <summary>
-        /// Opens a diff viewer for a single changed file.
+        /// Opens a single changed file for review: a compare tab, or the combined review window with only this file,
+        /// depending on <see cref="AppSettings.ReviewMode"/>.
         /// </summary>
         public async Task<bool> ReviewFileAsync(string filePath)
         {
@@ -249,6 +264,13 @@ namespace LMLocal.Infrastructure.WebView
             {
                 if (string.IsNullOrWhiteSpace(filePath))
                     return false;
+
+                var mode = ReviewModes.Normalize(_settingsManager.Current?.ReviewMode);
+                if (mode != ReviewModes.Separate)
+                {
+                    await _reviewWindow().ShowAsync(mode == ReviewModes.CombinedChanges, filePath).ConfigureAwait(false);
+                    return true;
+                }
 
                 var leftPath = await _snapshotManager.GetSnapshotFilePathAsync(filePath).ConfigureAwait(false);
                 var rightPath = _snapshotManager.GetCurrentFilePath(filePath);
@@ -267,7 +289,8 @@ namespace LMLocal.Infrastructure.WebView
         }
 
         /// <summary>
-        /// Opens diff viewers for all changed files in the JSON list.
+        /// Opens all changed files for review: a compare tab per file from the JSON list, or the combined review window
+        /// with every pending change, depending on <see cref="AppSettings.ReviewMode"/>.
         /// </summary>
         public async Task<bool> ReviewAllFilesAsync(string filePathsJson)
         {
@@ -279,6 +302,13 @@ namespace LMLocal.Infrastructure.WebView
                 var filePaths = JsonConvert.DeserializeObject<string[]>(filePathsJson);
                 if (filePaths == null || filePaths.Length == 0)
                     return false;
+
+                var mode = ReviewModes.Normalize(_settingsManager.Current?.ReviewMode);
+                if (mode != ReviewModes.Separate)
+                {
+                    await _reviewWindow().ShowAsync(mode == ReviewModes.CombinedChanges, null).ConfigureAwait(false);
+                    return true;
+                }
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
@@ -390,6 +420,24 @@ namespace LMLocal.Infrastructure.WebView
                 ChangedFiles = changedFiles.ToList(),
             };
             await _scriptExecutor.PostMessageAsJsonAsync(message).ConfigureAwait(false);
+        }
+
+        /// <summary>Tells the page the solution changed, so it re-reads the project instructions info.</summary>
+        private void OnSolutionChanged()
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _scriptExecutor
+                        .PostMessageAsJsonAsync(new WebView2ScriptMessage { Type = WebView2MessageType.ProjectInstructionsChanged })
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Warn("WebViewBridge: cannot announce the project instructions of the solution", ex);
+                }
+            });
         }
     }
 }

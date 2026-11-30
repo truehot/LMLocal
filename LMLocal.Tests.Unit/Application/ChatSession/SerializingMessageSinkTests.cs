@@ -1,13 +1,12 @@
-﻿using System;
+﻿using LMLocal.Application.ChatSession.Messages;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using LMLocal.Infrastructure.WebView;
-using LMLocal.Infrastructure.WebView.Messaging;
 using NUnit.Framework;
 
-namespace LMLocal.Tests.Unit.Infrastructure.WebView
+namespace LMLocal.Tests.Unit.Application.ChatSession
 {
     [TestFixture]
     public class SerializingMessageSinkTests
@@ -38,7 +37,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             });
 
             var tasks = Enumerable.Range(0, 20)
-                .Select(i => sink.SendAsync(new WebView2ScriptMessage { Type = WebView2MessageType.StreamContent, Payload = i.ToString() }))
+                .Select(i => sink.SendAsync(new SessionMessage { Type = SessionMessageType.StreamContent, Payload = i.ToString() }))
                 .ToArray();
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -62,7 +61,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             });
 
             var tasks = Enumerable.Range(0, 10)
-                .Select(i => sink.SendAsync(new WebView2ScriptMessage { Type = WebView2MessageType.StreamContent, Payload = i.ToString() }))
+                .Select(i => sink.SendAsync(new SessionMessage { Type = SessionMessageType.StreamContent, Payload = i.ToString() }))
                 .ToArray();
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -76,7 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             var sink = new SerializingMessageSink(m => throw new InvalidOperationException("inner"));
 
             Assert.ThrowsAsync<InvalidOperationException>(() =>
-                sink.SendAsync(new WebView2ScriptMessage { Type = WebView2MessageType.StreamContent }));
+                sink.SendAsync(new SessionMessage { Type = SessionMessageType.StreamContent }));
         }
 
         [Test]

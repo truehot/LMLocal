@@ -392,6 +392,8 @@ namespace LMLocal.Infrastructure.Settings
             }
 
             settings.ToolCallsDisplay = NormalizeToolCallsDisplay(settings.ToolCallsDisplay, settings.CollapseToolCalls);
+            settings.ProjectInstructions = ProjectInstructionsMode.Normalize(settings.ProjectInstructions);
+            settings.ReviewMode = ReviewModes.Normalize(settings.ReviewMode);
 
             settings.CollapseToolCalls = !string.Equals(settings.ToolCallsDisplay, ToolCallsDisplayFlat, StringComparison.Ordinal);
         }

@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -122,7 +123,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ParallelGroup_RunsConcurrently_AndPreservesResultOrder()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
             int active = 0;
             int max = 0;
 
@@ -141,7 +142,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -158,15 +159,15 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(_secondRoundResults.Select(r => r.ToolCallId).ToArray(), Is.EqualTo(new[] { "c1", "c2" }),
                 "Tool results must be handed back to the model in the original call order.");
 
-            var toolCalls = messages.OfType<WebView2ToolCallMessage>()
-                .Where(m => m.Type == WebView2MessageType.StreamToolCall)
+            var toolCalls = messages.OfType<SessionToolCallMessage>()
+                .Where(m => m.Type == SessionMessageType.StreamToolCall)
                 .ToList();
             Assert.That(toolCalls.Count, Is.EqualTo(2));
             Assert.That(toolCalls.Select(m => m.CallId).Where(id => !string.IsNullOrEmpty(id)).Distinct().Count(), Is.EqualTo(2),
                 "Each tool card must receive its own non-empty UI call id (provider ids may repeat).");
 
-            var toolEnds = messages.OfType<WebView2ToolCallMessage>()
-                .Where(m => m.Type == WebView2MessageType.StreamToolEnd)
+            var toolEnds = messages.OfType<SessionToolCallMessage>()
+                .Where(m => m.Type == SessionMessageType.StreamToolEnd)
                 .ToList();
             Assert.That(toolEnds.Count, Is.EqualTo(2));
         }
@@ -174,7 +175,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ParallelGroup_OneAgentFails_GroupStillCompletes()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             SetupTwoAgentRound();
 
@@ -190,7 +191,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -206,11 +207,11 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(_secondRoundResults[0].Error, Is.Null.Or.Empty);
             Assert.That(_secondRoundResults[1].Error, Is.EqualTo("boom"));
 
-            Assert.That(messages.Any(m => m.Type == WebView2MessageType.ChatSessionComplete), Is.True,
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete), Is.True,
                 "A single failing agent must not abort the session.");
 
-            var endMsgs = messages.OfType<WebView2ToolCallMessage>()
-                .Where(m => m.Type == WebView2MessageType.StreamToolEnd)
+            var endMsgs = messages.OfType<SessionToolCallMessage>()
+                .Where(m => m.Type == SessionMessageType.StreamToolEnd)
                 .ToList();
             Assert.That(endMsgs.Count(m => m.IsError), Is.EqualTo(1));
         }
@@ -218,7 +219,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ParallelGroup_EmitsStartProgressAndEnd_HeaderMessages()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             SetupTwoAgentRound();
 
@@ -229,7 +230,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -240,11 +241,11 @@ namespace LMLocal.Tests.Unit.Internal
                 OnMessage,
                 CancellationToken.None).ConfigureAwait(false);
 
-            var groups = messages.OfType<WebView2ToolGroupMessage>().ToList();
+            var groups = messages.OfType<SessionToolGroupMessage>().ToList();
 
-            var starts = groups.Where(g => g.Type == WebView2MessageType.StreamToolGroupStart).ToList();
-            var progress = groups.Where(g => g.Type == WebView2MessageType.StreamToolGroupProgress).ToList();
-            var ends = groups.Where(g => g.Type == WebView2MessageType.StreamToolGroupEnd).ToList();
+            var starts = groups.Where(g => g.Type == SessionMessageType.StreamToolGroupStart).ToList();
+            var progress = groups.Where(g => g.Type == SessionMessageType.StreamToolGroupProgress).ToList();
+            var ends = groups.Where(g => g.Type == SessionMessageType.StreamToolGroupEnd).ToList();
 
             Assert.That(starts.Count, Is.EqualTo(1), "Exactly one group start for the fan-out round.");
             Assert.That(progress.Count, Is.EqualTo(2), "One progress message per finished agent.");
@@ -275,7 +276,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task ParallelGroup_IdenticalProviderCallIds_ProduceDistinctUiCallIds()
         {
-            var messages = new List<WebView2ScriptMessage>();
+            var messages = new List<SessionMessage>();
 
             _parallelPolicyMock.Setup(p => p.IsParallelEnabled(It.IsAny<string>())).Returns(true);
 
@@ -323,7 +324,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = CreateOrchestrator();
 
-            Task OnMessage(WebView2ScriptMessage msg)
+            Task OnMessage(SessionMessage msg)
             {
                 messages.Add(msg);
                 return Task.CompletedTask;
@@ -334,11 +335,11 @@ namespace LMLocal.Tests.Unit.Internal
                 OnMessage,
                 CancellationToken.None).ConfigureAwait(false);
 
-            var callMsgs = messages.OfType<WebView2ToolCallMessage>()
-                .Where(m => m.Type == WebView2MessageType.StreamToolCall)
+            var callMsgs = messages.OfType<SessionToolCallMessage>()
+                .Where(m => m.Type == SessionMessageType.StreamToolCall)
                 .ToList();
-            var endMsgs = messages.OfType<WebView2ToolCallMessage>()
-                .Where(m => m.Type == WebView2MessageType.StreamToolEnd)
+            var endMsgs = messages.OfType<SessionToolCallMessage>()
+                .Where(m => m.Type == SessionMessageType.StreamToolEnd)
                 .ToList();
 
             Assert.That(callMsgs.Count, Is.EqualTo(2));

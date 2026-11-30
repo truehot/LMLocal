@@ -1,3 +1,4 @@
+using LMLocal.Application.ChatSession.Messages;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -27,8 +28,8 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
-                .Returns<GenerateStreamContext, System.Func<WebView2ScriptMessage, Task>, CancellationToken>(async (ctx, onMessage, ct) =>
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Returns<GenerateStreamContext, System.Func<SessionMessage, Task>, CancellationToken>(async (ctx, onMessage, ct) =>
                 {
                     int run = Interlocked.Increment(ref runs);
                     if (run == 1)
@@ -67,8 +68,8 @@ namespace LMLocal.Tests.Unit.Internal
 
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
-                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<WebView2ScriptMessage, Task>>(), It.IsAny<CancellationToken>()))
-                .Returns<GenerateStreamContext, System.Func<WebView2ScriptMessage, Task>, CancellationToken>(async (ctx, onMessage, ct) =>
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Returns<GenerateStreamContext, System.Func<SessionMessage, Task>, CancellationToken>(async (ctx, onMessage, ct) =>
                 {
                     if ((string)ctx.Prompt == "first")
                         await unwinding.Task.ConfigureAwait(false);

@@ -88,6 +88,8 @@
   <ItemGroup>
     <Compile Include="Application\Changes\UnifiedDiffBuilderTests.cs" />
     <Compile Include="Application\ChatSessionSummaryBuilderTests.cs" />
+    <Compile Include="Application\ChatSession\SerializingMessageSinkTests.cs" />
+    <Compile Include="Application\ChatSession\ToolActivityForwarderTests.cs" />
     <Compile Include="Application\Chat\CurrentDateLineTests.cs" />
     <Compile Include="Application\SubAgents\FileContentRendererTests.cs" />
     <Compile Include="Application\SubAgents\FileRefMarkerTests.cs" />
@@ -167,6 +169,7 @@
     <Compile Include="Infrastructure\OpenApiAdapterHighPriorityTests.cs" />
     <Compile Include="Infrastructure\PathHelperTests.cs" />
     <Compile Include="Infrastructure\PathResolverTests.cs" />
+    <Compile Include="Infrastructure\ProjectInstructionsProviderTests.cs" />
     <Compile Include="Infrastructure\ProviderErrorFixtureTests.cs" />
     <Compile Include="Infrastructure\ProviderPolicyTests.cs" />
     <Compile Include="Infrastructure\ProviderResolverTests.cs" />
@@ -176,7 +179,9 @@
     <Compile Include="Infrastructure\ServerCertificateValidatorTests.cs" />
     <Compile Include="Infrastructure\ServiceLifetimeTests.cs" />
     <Compile Include="Infrastructure\SettingsControllerTests.cs" />
+    <Compile Include="Infrastructure\SettingsManagerProjectInstructionsTests.cs" />
     <Compile Include="Infrastructure\SettingsManagerTests.cs" />
+    <Compile Include="Infrastructure\SettingsReviewModeTests.cs" />
     <Compile Include="Infrastructure\SettingsThemeNormalizationTests.cs" />
     <Compile Include="Infrastructure\SettingsToolCallsDisplayTests.cs" />
     <Compile Include="Infrastructure\SubAgentsControllerTests.cs" />
@@ -273,14 +278,15 @@
     <Compile Include="Infrastructure\Vs\SearchScopeResolverTests.cs" />
     <Compile Include="Infrastructure\Vs\MissingFileHintTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoPagingTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoDefinitionTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoReferenceGroupsTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoJsPagingTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\FindFilesPagingTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchFileContentPagingTests.cs" />
     <Compile Include="Infrastructure\Vs\FileProjectSettingsTests.cs" />
     <Compile Include="Infrastructure\WebView\FileLinksControllerTests.cs" />
-    <Compile Include="Infrastructure\WebView\SerializingMessageSinkTests.cs" />
-    <Compile Include="Infrastructure\WebView\ToolActivityForwarderTests.cs" />
     <Compile Include="Infrastructure\WebView\WebView2NavigationGuardTests.cs" />
+    <Compile Include="Infrastructure\WebView\WebView2SessionMessageMapperTests.cs" />
     <Compile Include="Infrastructure\WebView\WebViewEnvironmentProviderTests.cs" />
     <Compile Include="Infrastructure\WebView\WebViewHostObjectRegistrarTests.cs" />
     <Compile Include="Infrastructure\WebView\WebViewInitializerTests.cs" />
@@ -295,6 +301,7 @@
     <Compile Include="Internal\ChatHistoryManagerChatDateLineTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerClearTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerFailedRoundTests.cs" />
+    <Compile Include="Internal\ChatHistoryManagerProjectInstructionsTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerTests.cs" />
     <Compile Include="Internal\ChatHistoryServiceTests.cs" />
     <Compile Include="Internal\ChatMessagePlaceholdersTests.cs" />

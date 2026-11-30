@@ -256,6 +256,43 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(nudge, Does.EndWith("Then give the complete final answer again."));
         }
 
+        // ---- Empty final answer --------------------------------------------------------------
+
+        [Test]
+        public void EmptyAnswer_RecoversOnce_ThenFails()
+        {
+            var policy = Policy();
+
+            var first = policy.EvaluateEmptyAnswer(1);
+            var second = policy.EvaluateEmptyAnswer(2);
+
+            Assert.That(first.Action, Is.EqualTo(RecoveryAction.Recover));
+            Assert.That(first.Nudge, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerNudge));
+            Assert.That(first.Note, Is.EqualTo("SubAgent recovered from an empty answer (attempt 1 of 1)."));
+            Assert.That(first.DisableTools, Is.False);
+            Assert.That(second.Action, Is.EqualTo(RecoveryAction.Fail));
+            Assert.That(second.Error, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerError));
+        }
+
+        [Test]
+        public void EmptyAnswer_InLastRound_Fails()
+        {
+            var decision = Policy(maxRounds: 3).EvaluateEmptyAnswer(2);
+
+            Assert.That(decision.Action, Is.EqualTo(RecoveryAction.Fail));
+            Assert.That(decision.Error, Is.EqualTo(SubAgentRecoveryPolicy.EmptyAnswerError));
+        }
+
+        [Test]
+        public void EmptyAnswer_DoesNotUseOtherAttempts()
+        {
+            var policy = Policy();
+
+            Assert.That(policy.EvaluateEmptyAnswer(0).Action, Is.EqualTo(RecoveryAction.Recover));
+            Assert.That(policy.EvaluateAnswer(new[] { "@a.cs:1" }, 1).Action, Is.EqualTo(RecoveryAction.Recover));
+            Assert.That(policy.Evaluate(Aborted(), 2).Note, Is.EqualTo("SubAgent recovered from a malformed tool call (attempt 1 of 2)."));
+        }
+
         [Test]
         public void Malformed_IsCheckedBeforeRepeat_AndCountersAreSeparate()
         {

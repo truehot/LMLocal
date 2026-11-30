@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -190,6 +191,7 @@ namespace LMLocal.Application.SubAgents
                 chatSessionId = persistence.CurrentSessionId;
 
                 List<ToolResultMessage> toolResultsForRound = null;
+                List<ToolResultMessage> lastToolResults = null;
 
                 bool isToolRound = false;
                 bool finalAnswerRound = false;
@@ -303,7 +305,7 @@ namespace LMLocal.Application.SubAgents
 
                                 if (decision.Action == RecoveryAction.Recover)
                                 {
-                                    CloseTurnForRecovery(history);
+                                    CloseTurnForRecovery(history, SubAgentRecoveryPolicy.DiscardedTurnPlaceholder);
                                     AddRecovery(response, request, round, decision.Note);
 
                                     toolResultsForRound = null;
@@ -316,6 +318,7 @@ namespace LMLocal.Application.SubAgents
                                 toolResultsForRound = await toolExecutor
                                     .ExecuteAsync(streamResult.ToolCalls, overallCts.Token, AvailableForTools)
                                     .ConfigureAwait(false);
+                                lastToolResults = toolResultsForRound;
 
                                 var remainingForTools = AvailableForTools();
                                 if (!finalAnswerRound && remainingForTools.HasValue && remainingForTools.Value <= TimeSpan.Zero)
@@ -331,6 +334,25 @@ namespace LMLocal.Application.SubAgents
                                 continue;
 
                             case StreamRoundOutcome.Completed:
+                                if (string.IsNullOrWhiteSpace(streamResult.ContentResponse))
+                                {
+                                    var emptyDecision = recovery.EvaluateEmptyAnswer(round);
+                                    if (emptyDecision.Action == RecoveryAction.Fail)
+                                    {
+                                        return FailRun(
+                                            response, request, DescribeEmptyAnswer(emptyDecision.Error, lastToolResults), round,
+                                            UsageOutcome.Error, SubAgentFailureKind.Agent);
+                                    }
+
+                                    CloseTurnForRecovery(history, SubAgentRecoveryPolicy.EmptyAnswerPlaceholder);
+                                    AddRecovery(response, request, round, emptyDecision.Note);
+
+                                    toolResultsForRound = null;
+                                    isToolRound = false;
+                                    promptForRound = emptyDecision.Nudge;
+                                    continue;
+                                }
+
                                 var expanded = await evidence.ExpandAsync(streamResult.ContentResponse, _fileSystem, overallCts.Token).ConfigureAwait(false);
 
                                 var answerDecision = recovery.EvaluateAnswer(expanded?.UnresolvedRefs, round);
@@ -508,10 +530,36 @@ namespace LMLocal.Application.SubAgents
         /// <summary>
         /// Closes the current tool turn on the SAME history, so everything already collected stays in context.
         /// </summary>
-        private void CloseTurnForRecovery(IChatHistoryManager history)
+        private void CloseTurnForRecovery(IChatHistoryManager history, string placeholder)
         {
             history.DiscardPendingAssistant();
-            history.AddAssistantMessage(SubAgentRecoveryPolicy.DiscardedTurnPlaceholder, null);
+            history.AddAssistantMessage(placeholder, null);
+        }
+
+        /// <summary>Most characters of tool results appended to the error of an empty answer.</summary>
+        internal const int EmptyAnswerToolResultsLimit = 4000;
+
+        /// <summary>
+        /// The error of a run whose answer stayed empty, followed by the results of its last tool round so the caller still sees them.
+        /// </summary>
+        internal static string DescribeEmptyAnswer(string error, IReadOnlyList<ToolResultMessage> lastToolResults)
+        {
+            if (lastToolResults == null || lastToolResults.Count == 0)
+                return error;
+
+            var sb = new StringBuilder(error).Append(" Last tool results:");
+            foreach (var result in lastToolResults)
+            {
+                string content = ToolMessageFactory.ToContent(result.Result);
+                if (string.IsNullOrEmpty(content))
+                    content = result.Error ?? string.Empty;
+                sb.Append('\n').Append(result.ToolName).Append(": ").Append(content);
+            }
+
+            string text = sb.ToString();
+            return text.Length <= error.Length + EmptyAnswerToolResultsLimit
+                ? text
+                : text.Substring(0, error.Length + EmptyAnswerToolResultsLimit) + "…";
         }
 
         // Keep the reason and the numbers inside the first ~100 chars: the UI truncates tool errors at 120.

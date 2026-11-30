@@ -7,7 +7,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.SubAgents;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
-using LMLocal.Infrastructure.WebView;
+using LMLocal.Application.ChatSession.Messages;
 
 namespace LMLocal.Application.ChatSession
 {
@@ -22,7 +22,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         Task<bool> TryStartSessionAsync(
             GenerateStreamContext context,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken cancellationToken);
 
         /// <summary>
@@ -79,7 +79,7 @@ namespace LMLocal.Application.ChatSession
 
         public async Task<bool> TryStartSessionAsync(
             GenerateStreamContext context,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken cancellationToken)
         {
             if (!await WaitForSessionLockAsync(cancellationToken).ConfigureAwait(false))
@@ -91,9 +91,9 @@ namespace LMLocal.Application.ChatSession
 
                 if (onMessage != null)
                 {
-                    await onMessage(new WebView2ScriptMessage
+                    await onMessage(new SessionMessage
                     {
-                        Type = WebView2MessageType.ChatSessionError,
+                        Type = SessionMessageType.ChatSessionError,
                         Payload = "Previous session is still finishing. Try again in a moment."
                     }).ConfigureAwait(false);
                 }

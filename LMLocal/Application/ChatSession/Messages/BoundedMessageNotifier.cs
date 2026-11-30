@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
 
-namespace LMLocal.Infrastructure.WebView.Messaging
+namespace LMLocal.Application.ChatSession.Messages
 {
     /// <summary>
     /// Fire-and-forget delivery channel for low-volume notifications that must never stall generation.
@@ -16,14 +16,14 @@ namespace LMLocal.Infrastructure.WebView.Messaging
 
         private static readonly TimeSpan PostTimeout = TimeSpan.FromMilliseconds(1500);
 
-        private readonly Func<WebView2ScriptMessage, Task> _post;
-        private readonly BlockingCollection<WebView2ScriptMessage> _queue =
-            new BlockingCollection<WebView2ScriptMessage>(new ConcurrentQueue<WebView2ScriptMessage>(), Capacity);
+        private readonly Func<SessionMessage, Task> _post;
+        private readonly BlockingCollection<SessionMessage> _queue =
+            new BlockingCollection<SessionMessage>(new ConcurrentQueue<SessionMessage>(), Capacity);
         private readonly CancellationTokenSource _consumerCts = new CancellationTokenSource();
 
         private int _completed;
 
-        public BoundedMessageNotifier(Func<WebView2ScriptMessage, Task> post)
+        public BoundedMessageNotifier(Func<SessionMessage, Task> post)
         {
             _post = post ?? throw new ArgumentNullException(nameof(post));
         }
@@ -56,7 +56,7 @@ namespace LMLocal.Infrastructure.WebView.Messaging
         /// <summary>
         /// Enqueues a notification.
         /// </summary>
-        public void Notify(WebView2ScriptMessage message)
+        public void Notify(SessionMessage message)
         {
             if (message == null)
                 return;
@@ -93,7 +93,7 @@ namespace LMLocal.Infrastructure.WebView.Messaging
             }
         }
 
-        private async Task PostWithTimeoutAsync(WebView2ScriptMessage message, CancellationToken cancellationToken)
+        private async Task PostWithTimeoutAsync(SessionMessage message, CancellationToken cancellationToken)
         {
             Task posted;
             try

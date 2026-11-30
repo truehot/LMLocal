@@ -94,5 +94,26 @@ namespace LMLocal.Tests.Unit.Internal
         {
             Assert.That(ToolMessageFactory.ToContent("plain text"), Is.EqualTo("plain text"));
         }
+
+        [Test]
+        public void EstimateResult_ForString_UsesDenseWeight()
+        {
+            Assert.That(ToolResultTokenEstimator.EstimateResult(new string('a', 300)), Is.EqualTo(100));
+        }
+
+        [Test]
+        public void EstimateResult_WhenNull_IsZero()
+        {
+            Assert.That(ToolResultTokenEstimator.EstimateResult(null), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void EstimateResult_ForNonString_CountsSerializedJson()
+        {
+            var expected = new StreamedTokenEstimator(3, StreamedTokenEstimator.DefaultNonAsciiCharsPerToken);
+            expected.Add(ToolMessageFactory.ToContent(new { Success = true }));
+
+            Assert.That(ToolResultTokenEstimator.EstimateResult(new { Success = true }), Is.EqualTo(expected.EstimatedTokens));
+        }
     }
 }

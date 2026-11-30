@@ -79,7 +79,42 @@ namespace LMLocal.Tests.Architecture
                 .ShouldNot().HaveDependencyOn(Infrastructure)
                 .GetResult();
 
-            AssertRatchet(result, LayeringAllowlist.ApplicationToInfrastructure, "Application -> Infrastructure");
+            AssertRatchet(result, LayeringAllowlist.ApplicationToInfrastructure.Keys, "Application -> Infrastructure");
+        }
+
+        /// <summary>Allowlisted types may not pick up Infrastructure types beyond their list, and every listed one must still be used.</summary>
+        [Test]
+        public void Application_AllowlistedTypes_UseOnlyListedInfrastructureTypes()
+        {
+            var problems = new List<string>();
+
+            using (var module = ModuleDefinition.ReadModule(AssemblyPath))
+            {
+                var applicationTypes = module.Types
+                    .Where(t => t.Namespace == Application || t.Namespace.StartsWith(Application + "."))
+                    .ToDictionary(t => t.FullName);
+
+                foreach (var entry in LayeringAllowlist.ApplicationToInfrastructure.OrderBy(e => e.Key))
+                {
+                    TypeDefinition type;
+                    if (!applicationTypes.TryGetValue(entry.Key, out type))
+                    {
+                        problems.Add(entry.Key + ": type not found in " + Application);
+                        continue;
+                    }
+
+                    var used = new HashSet<string>(
+                        TypeReferenceCollector.Collect(type).Where(n => n.StartsWith(Infrastructure + ".")));
+                    var allowed = new HashSet<string>(entry.Value);
+
+                    foreach (var added in used.Where(n => !allowed.Contains(n)).OrderBy(n => n))
+                        problems.Add(entry.Key + ": new dependency " + added);
+                    foreach (var unused in allowed.Where(n => !used.Contains(n)).OrderBy(n => n))
+                        problems.Add(entry.Key + ": no longer uses " + unused + " - remove it from LayeringAllowlist");
+                }
+            }
+
+            Assert.That(problems, Is.Empty, "Application -> Infrastructure, per type:\n  " + string.Join("\n  ", problems));
         }
 
         /// <summary>Strict: the allowlist above must not hide DI-container use in Application.</summary>

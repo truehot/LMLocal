@@ -1,8 +1,7 @@
+using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using LMLocal.Infrastructure.WebView;
-using LMLocal.Infrastructure.WebView.Messaging;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Internal
@@ -14,9 +13,9 @@ namespace LMLocal.Tests.Unit.Internal
     [TestFixture]
     public class BoundedMessageNotifierTests
     {
-        private static WebView2ScriptMessage Message(string payload)
+        private static SessionMessage Message(string payload)
         {
-            return new WebView2ScriptMessage { Type = WebView2MessageType.RateLimitWait, Payload = payload };
+            return new SessionMessage { Type = SessionMessageType.RateLimitWait, Payload = payload };
         }
 
         /// <summary>Starts the loop the same way the orchestrator does: as background work of the caller.</summary>
@@ -104,7 +103,7 @@ namespace LMLocal.Tests.Unit.Internal
         [Test]
         public async Task Run_HandsTheMessageToThePost()
         {
-            WebView2ScriptMessage received = null;
+            SessionMessage received = null;
             var notifier = new BoundedMessageNotifier(message =>
             {
                 received = message;

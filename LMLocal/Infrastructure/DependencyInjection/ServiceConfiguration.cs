@@ -183,6 +183,10 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IUsageReader>(sp => sp.GetRequiredService<UsageStore>());
             services.AddSingleton<IUsageRecorder>(sp => sp.GetRequiredService<UsageStore>());
             services.AddSingleton<IUsageStatsService, UsageStatsService>();
+            services.AddSingleton<IProjectInstructionsProvider>(sp => new ProjectInstructionsProvider(
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IFileSystem>()));
             services.AddSingleton<IToolCallArgumentsGuardFactory, ToolCallArgumentsGuardFactory>();
             services.AddTransient<IStreamProcessorFactory, StreamProcessorFactory>();
 
@@ -216,6 +220,8 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IAutocompletionsService, AutocompletionsService>();
             services.AddSingleton<IModelsListService, ModelsListService>();
 
+            // Package-owned UI service, resolved lazily: it is initialized by the package, not by the container.
+            services.AddSingleton<Func<IReviewWindowService>>(sp => () => ReviewWindowService.Instance);
             services.AddSingleton<IWebViewBridgeFactory, WebViewBridgeFactory>();
             services.AddSingleton<ICoreWebView2EnvironmentFactory, DefaultCoreWebView2EnvironmentFactory>();
             services.AddSingleton<IWebViewEnvironmentProvider, WebViewEnvironmentProvider>();
@@ -257,7 +263,9 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 sp.GetRequiredService<IDebuggerContextService>(),
                 sp.GetRequiredService<IVsDependencies>(),
                 sp.GetRequiredService<IPathResolver>(),
-                () => ChatInjectionService.Instance));
+                () => ChatInjectionService.Instance,
+                sp.GetRequiredService<IChatHistoryManager>(),
+                sp.GetRequiredService<IProjectInstructionsProvider>()));
         }
 
         /// <summary>

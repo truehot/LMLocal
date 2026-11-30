@@ -135,6 +135,7 @@ namespace LMLocal.Tests.E2E.VSIX
         {
             public string Id;
             public string AgentId;
+            public string Model;
             public string Prompt;
             public string Verdict;
             public string Content;
@@ -381,7 +382,7 @@ line six - foxtrot";
             const string a113File = @"LMLocal\GettingStarted.txt";
             list.Add(ScVerbatim("A1.13", Explorer,
                 "Read lines 1-12 of LMLocal\\GettingStarted.txt and return them verbatim.",
-                Ev(a113File, "LM Local", 12), Ev(a113File, "Visual Studio", 12)));
+                Ev(a113File, "LM Local", 12), Ev(a113File, "Jan (local)", 12)));
 
 
             var a114 = Sc("A1.14", Explorer,
@@ -996,7 +997,6 @@ line six - foxtrot";
         //
         // Building LMLocal.sln inside the experimental instance would rebuild the extension that runs in it,
         // so build_subagent is benchmarked on Fixtures\BuildFixture\BuildFixture.sln instead.
-        // Plan: Docs\build-subagent-fixture-benchmark-plan.md.
         // ---------------------------------------------------------------------
 
         private const string Builder = "build_subagent";
@@ -1317,6 +1317,7 @@ line six - foxtrot";
                 return result;
             }
 
+            result.Model = r.Model;
             result.ToolsUsed = r.ToolsUsed ?? new List<string>();
             result.Rounds = r.Rounds;
             result.Content = Truncate(content);
@@ -2418,6 +2419,7 @@ line six - foxtrot";
                 {
                     ["id"] = r.Id,
                     ["agent"] = r.AgentId,
+                    ["model"] = r.Model,
                     ["prompt"] = r.Prompt,
                     ["verdict"] = r.Verdict,
                     ["content"] = r.Content,
@@ -2437,6 +2439,8 @@ line six - foxtrot";
             var report = new JObject
             {
                 ["date"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+                // Distinct models across results: agents may run on different models.
+                ["models"] = new JArray(results.Select(r => r.Model).Where(m => !string.IsNullOrWhiteSpace(m)).Distinct().ToArray()),
                 ["summary"] = summary,
                 ["results"] = items
             };

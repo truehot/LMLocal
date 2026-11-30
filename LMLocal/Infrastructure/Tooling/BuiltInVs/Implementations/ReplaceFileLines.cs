@@ -34,7 +34,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "replace_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        /// <summary>Several edits of one file in one call; Docs\multi-replace-file-lines-plan.md.</summary>
+        /// <summary>Several edits of one file in one call.</summary>
         internal const string EditsParameter = "edits";
 
         internal const int MaxEdits = 20;

@@ -177,7 +177,7 @@ export class UsageStatsDialog {
         const loggingEnabled = this.data?.loggingEnabled !== false;
         const message = loggingEnabled
             ? 'No usage recorded for this period.'
-            : 'Usage is recorded only when "Save chat history & stats" is enabled in Settings.';
+            : 'Usage is recorded only when "Save chat history & stats" is enabled in Settings > Chat.';
 
         this.el.container.innerHTML = `
             <div class="empty-placeholder">

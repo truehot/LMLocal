@@ -5,6 +5,8 @@ import { resolveToolCallsDisplay } from '@app/lib/tool.calls.display.js';
 import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
 
+const DEFAULT_TAB = 'connection';
+
 export class SettingsDialog {
     constructor() {
         this.onLoad = createCallback();
@@ -20,6 +22,8 @@ export class SettingsDialog {
         this._certTestBtnClickHandler = null;
         this._certTestBtnTimeout = null;
         this._certTestGeneration = 0;
+        this._tabClickHandler = null;
+        this._dependencyChangeHandler = null;
     }
 
     _getElements() {
@@ -29,6 +33,7 @@ export class SettingsDialog {
         return {
             dialog,
             body: dialog.querySelector('.modal-body'),
+            sidebar: dialog.querySelector('.settings-sidebar'),
             form: dialog.querySelector('form'),
             confirmBtn: dialog.querySelector('#settings-dialog-confirm'),
             cancelBtn: dialog.querySelector('#settings-dialog-cancel'),
@@ -42,9 +47,53 @@ export class SettingsDialog {
         };
     }
 
-    _attachEvents() {
-        const { toggleBtn, providerSelect, testBtn, certTestBtn } = this.el;
+    _selectTab(name) {
+        const { sidebar, body } = this.el;
+        if (!sidebar || !body) return;
 
+        sidebar.querySelectorAll('.tab-btn').forEach(btn => {
+            const isActive = btn.getAttribute('data-tab') === name;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+
+        body.querySelectorAll('.tab-content').forEach(section => {
+            section.classList.toggle('active', section.getAttribute('data-tab') === name);
+        });
+
+        body.scrollTop = 0;
+    }
+
+    _applyDependencies() {
+        const { form } = this.el;
+        if (!form) return;
+
+        form.querySelectorAll('[data-depends-on]').forEach(group => {
+            const parentKey = group.getAttribute('data-depends-on');
+            const parent = parentKey ? form.querySelector(`[data-setting="${parentKey}"]`) : null;
+            const input = group.querySelector('[data-setting]');
+            const parentEnabled = Boolean(parent && parent.checked);
+
+            if (input) {
+                input.disabled = !parentEnabled;
+                if (!parentEnabled && group.hasAttribute('data-reset-when-disabled')) {
+                    input.checked = false;
+                }
+            }
+
+            group.classList.toggle('is-disabled', !parentEnabled);
+        });
+    }
+
+    _attachEvents() {
+        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form } = this.el;
+
+        if (sidebar && this._tabClickHandler) {
+            sidebar.addEventListener('click', this._tabClickHandler);
+        }
+        if (form && this._dependencyChangeHandler) {
+            form.addEventListener('change', this._dependencyChangeHandler);
+        }
         if (toggleBtn && this._toggleHandler) {
             toggleBtn.addEventListener('click', this._toggleHandler);
         }
@@ -60,8 +109,14 @@ export class SettingsDialog {
     }
 
     _detachEvents() {
-        const { toggleBtn, providerSelect, testBtn, certTestBtn } = this.el;
+        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form } = this.el;
 
+        if (sidebar && this._tabClickHandler) {
+            sidebar.removeEventListener('click', this._tabClickHandler);
+        }
+        if (form && this._dependencyChangeHandler) {
+            form.removeEventListener('change', this._dependencyChangeHandler);
+        }
         if (toggleBtn && this._toggleHandler) {
             toggleBtn.removeEventListener('click', this._toggleHandler);
         }
@@ -97,6 +152,8 @@ export class SettingsDialog {
         this._providerChangeHandler = null;
         this._testBtnClickHandler = null;
         this._certTestBtnClickHandler = null;
+        this._tabClickHandler = null;
+        this._dependencyChangeHandler = null;
     }
 
     _resetTestButton() {
@@ -185,6 +242,22 @@ export class SettingsDialog {
         catch (e) {
             console.error('Failed to populate settings dialog', e);
         }
+
+        this._applyDependencies();
+
+        this._tabClickHandler = (e) => {
+            const btn = e.target.closest('.tab-btn');
+            const name = btn ? btn.getAttribute('data-tab') : null;
+            if (name) this._selectTab(name);
+        };
+
+        this._dependencyChangeHandler = (e) => {
+            const target = e.target;
+            const key = target && target.getAttribute ? target.getAttribute('data-setting') : null;
+            if (!key || !this.el.form) return;
+            if (!this.el.form.querySelector(`[data-depends-on="${key}"]`)) return;
+            this._applyDependencies();
+        };
 
         this._toggleHandler = () => {
             const isPassword = apiKeyInput.type === 'password';
@@ -315,6 +388,8 @@ export class SettingsDialog {
             }
         };
 
+        this._selectTab(DEFAULT_TAB);
+
         this._attachEvents();
 
         return new Promise((resolve) => {
@@ -324,8 +399,10 @@ export class SettingsDialog {
                 if (resolved) return;
                 try {
                     if (form && !form.checkValidity()) {
-                        if (typeof form.reportValidity === 'function') form.reportValidity();
                         const firstInvalid = form.querySelector(':invalid');
+                        const invalidTab = firstInvalid ? firstInvalid.closest('.tab-content') : null;
+                        if (invalidTab) this._selectTab(invalidTab.getAttribute('data-tab'));
+                        if (typeof form.reportValidity === 'function') form.reportValidity();
                         if (firstInvalid) firstInvalid.focus();
                         return;
                     }

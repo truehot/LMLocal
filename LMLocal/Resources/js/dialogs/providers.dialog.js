@@ -1,4 +1,5 @@
 import { Icons, UIText } from '@app/constants/app.globals.js';
+import { fillBaseUrlSuggestions, loadBaseUrlSuggestions, resolveBaseUrlOnTypeChange } from '@app/lib/base-url-suggestions.js';
 import { createCallback } from '@app/lib/callback.js';
 import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
@@ -12,8 +13,12 @@ export class ProvidersDialog {
         this.onTestConnection = createCallback();
         this._providers = [];
         this._providerTypes = [];
+        this._defaultProviders = [];
+        this._baseUrlSuggestions = null;
+        this._prevProviderType = null;
         this._toggleHandler = null;
         this._addBtnClickHandler = null;
+        this._typeChangeHandler = null;
         this._testBtnClickHandler = null;
         this._testBtnTimeout = null;
         this._testGeneration = 0;
@@ -51,6 +56,7 @@ export class ProvidersDialog {
             nameInput: dialog.querySelector('[data-setting="name"]'),
             typeSelect: dialog.querySelector('[data-setting="providerType"]'),
             urlInput: dialog.querySelector('[data-setting="customBaseUrl"]'),
+            baseUrlList: dialog.querySelector('#provider-base-url-suggestions'),
             keyInput: dialog.querySelector('[data-setting="customApiKey"]'),
             formCancelBtn: dialog.querySelector('#provider-form-cancel'),
             testBtn: dialog.querySelector('.test-connection-btn'),
@@ -63,8 +69,11 @@ export class ProvidersDialog {
     }
 
     _attachEvents() {
-        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn } = this.el;
+        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn, typeSelect } = this.el;
 
+        if (typeSelect && this._typeChangeHandler) {
+            typeSelect.addEventListener('change', this._typeChangeHandler);
+        }
         if (addBtn && this._addBtnClickHandler) {
             addBtn.addEventListener('click', this._addBtnClickHandler);
         }
@@ -84,8 +93,11 @@ export class ProvidersDialog {
 
     _detachEvents() {
         if (!this.el) return;
-        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn } = this.el;
+        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn, typeSelect } = this.el;
 
+        if (typeSelect && this._typeChangeHandler) {
+            typeSelect.removeEventListener('change', this._typeChangeHandler);
+        }
         if (addBtn && this._addBtnClickHandler) {
             addBtn.removeEventListener('click', this._addBtnClickHandler);
         }
@@ -138,9 +150,13 @@ export class ProvidersDialog {
         this._testGeneration += 1;
         this._providers = [];
         this._providerTypes = [];
+        this._defaultProviders = [];
+        this._baseUrlSuggestions = null;
+        this._prevProviderType = null;
         this._toggleHandler = null;
         this._addBtnClickHandler = null;
         this._testBtnClickHandler = null;
+        this._typeChangeHandler = null;
         this._filterInputHandler = null;
         this._sortClickHandler = null;
         this.el = null;
@@ -265,7 +281,7 @@ export class ProvidersDialog {
 
     _showForm(provider = null) {
         const el = this._getElements();
-        const { listView, listActions, formView, formActions, idInput, nameInput, typeSelect, urlInput, keyInput } = el;
+        const { listView, listActions, formView, formActions, idInput, nameInput, typeSelect, urlInput, baseUrlList, keyInput } = el;
 
         if (!listView || !formView || !idInput) {
             console.error('Required elements not found for form view');
@@ -293,6 +309,10 @@ export class ProvidersDialog {
             urlInput.value = '';
             keyInput.value = '';
         }
+
+        const currentType = typeSelect.value;
+        fillBaseUrlSuggestions(baseUrlList, currentType, this._baseUrlSuggestions);
+        this._prevProviderType = currentType;
 
         nameInput.focus();
     }
@@ -363,18 +383,24 @@ export class ProvidersDialog {
                 const config = result.data;
                 this._providers = config.providers || [];
                 this._providerTypes = config.providerTypes || [];
+                this._defaultProviders = config.defaultProviders || [];
             } else if (result && result.providers) {
                 this._providers = result.providers;
                 this._providerTypes = result.providerTypes || [];
+                this._defaultProviders = result.defaultProviders || [];
             } else {
                 this._providers = [];
                 this._providerTypes = [];
+                this._defaultProviders = [];
             }
         } catch (e) {
             console.error('Failed to load providers', e);
             this._providers = [];
             this._providerTypes = [];
+            this._defaultProviders = [];
         }
+
+        this._baseUrlSuggestions = await loadBaseUrlSuggestions();
 
         this._toggleHandler = () => {
             const { keyInput, passwordToggle } = this.el;
@@ -387,6 +413,17 @@ export class ProvidersDialog {
         };
 
         this._addBtnClickHandler = () => { this._showForm(); };
+
+        this._typeChangeHandler = () => {
+            const { typeSelect, urlInput, baseUrlList } = this.el || {};
+            if (!typeSelect || !urlInput) return;
+
+            const newType = typeSelect.value;
+            urlInput.value = resolveBaseUrlOnTypeChange(urlInput.value, this._prevProviderType, newType, this._defaultProviders, this._baseUrlSuggestions);
+            fillBaseUrlSuggestions(baseUrlList, newType, this._baseUrlSuggestions);
+            this._prevProviderType = newType;
+            this._resetTestButton();
+        };
 
         this._testBtnClickHandler = async (e) => {
             e.preventDefault();

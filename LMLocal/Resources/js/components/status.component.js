@@ -27,6 +27,7 @@ class StatusComponent {
         this._currentInstructionsState = null;
         this._lastSignature = null;
         this._tipAnchors = [];
+        this._projectInstructionsInfo = null;
     }
 
     _getElements() {
@@ -369,6 +370,7 @@ class StatusComponent {
         this._settingsState = null;
         this._currentInstructionsState = null;
         this._lastSignature = null;
+        this._projectInstructionsInfo = null;
     }
 
     updateAppState(appState, prevAppState) {
@@ -451,6 +453,9 @@ class StatusComponent {
                 .replace('{temperature}', tab.temperature)
             : UIText.STATUS_TOOLTIP_INSTRUCTIONS_DISABLED);
 
+        const projectInstructions = this._projectInstructionsLine();
+        if (projectInstructions) lines.push(projectInstructions);
+
         const tools = this._toolsSegment();
         if (tools === UIText.STATUS_TOOLS_READ_WRITE) {
             lines.push(UIText.STATUS_TOOLTIP_TOOLS_READ_WRITE);
@@ -516,6 +521,37 @@ class StatusComponent {
     updateInstructionsState(instructionsState, prevInstructionsState) {
         this._currentInstructionsState = instructionsState;
         this._renderToolsMode();
+    }
+
+    /** Project instructions info, shown as a line of the tools mode tip. */
+    setProjectInstructions(info) {
+        this._projectInstructionsInfo = info || null;
+
+        // _renderToolsMode skips unchanged segments, so the tip is refreshed here.
+        if (this.elements.toolsModeStatus) {
+            toolbarComponent.setTipText(this.elements.toolsModeStatus, this._composeTooltip());
+        }
+    }
+
+    /** Tip line with the file name and its size, truncation or read error; null without a file. */
+    _projectInstructionsLine() {
+        const info = this._projectInstructionsInfo;
+        if (!info || !info.fileName) return null;
+
+        let detail;
+        if (info.error) {
+            detail = UIText.STATUS_TOOLTIP_PROJECT_INSTRUCTIONS_ERROR.replace('{error}', info.error);
+        } else if (info.truncated) {
+            detail = UIText.STATUS_TOOLTIP_PROJECT_INSTRUCTIONS_TRUNCATED
+                .replace('{used}', String(info.used ?? 0))
+                .replace('{size}', String(info.size ?? 0));
+        } else {
+            detail = UIText.STATUS_TOOLTIP_PROJECT_INSTRUCTIONS_SIZE.replace('{size}', String(info.size ?? 0));
+        }
+
+        return UIText.STATUS_TOOLTIP_PROJECT_INSTRUCTIONS
+            .replace('{name}', info.fileName)
+            .replace('{detail}', detail);
     }
 }
 

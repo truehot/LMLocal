@@ -5,16 +5,15 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.Tool;
 using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using LMLocal.Infrastructure.WebView;
-using LMLocal.Infrastructure.WebView.Messaging;
 
 namespace LMLocal.Application.ChatSession
 {
@@ -22,7 +21,7 @@ namespace LMLocal.Application.ChatSession
     /// <summary>
     /// Orchestrates complete chat session lifecycle with tool execution support.
     /// Manages multiple LLM generation rounds when tools are invoked.
-    /// Controls session boundaries (start/complete/error) and sends all WebView2 messages.
+    /// Controls session boundaries (start/complete/error) and sends all session messages.
     /// 
     /// State flow:
     /// Initial → [Generating → ProcessingResult → ExecutingTools]* → Completing → CompactingHistory → Terminated
@@ -37,7 +36,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         Task RunSessionAsync(
             GenerateStreamContext context,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken cancellationToken);
 
         /// <summary>
@@ -54,6 +53,7 @@ namespace LMLocal.Application.ChatSession
         private readonly ChatToolRoundRunner _toolRoundRunner;
         private readonly IActiveModelContext _activeModelContext;
         private readonly ChatUsageWriter _usageWriter;
+        private readonly IProjectInstructionsProvider _projectInstructions;
         private readonly object _resetLock = new object();
 
         private const int MAX_TOOL_ITERATIONS = 9999;
@@ -68,7 +68,7 @@ namespace LMLocal.Application.ChatSession
             ChatSessionOrchestrator instance,
             SessionStateContext context,
             GenerateStreamContext generateContext,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct);
 
         /// <summary>
@@ -95,7 +95,8 @@ namespace LMLocal.Application.ChatSession
             IChatHistoryManager history,
             ChatToolRoundRunner toolRoundRunner,
             IActiveModelContext activeModelContext,
-            ChatUsageWriter usageWriter)
+            ChatUsageWriter usageWriter,
+            IProjectInstructionsProvider projectInstructions)
         {
             _chatService = chatService ?? throw new ArgumentNullException(nameof(chatService));
             _compactor = compactor ?? throw new ArgumentNullException(nameof(compactor));
@@ -103,11 +104,12 @@ namespace LMLocal.Application.ChatSession
             _toolRoundRunner = toolRoundRunner ?? throw new ArgumentNullException(nameof(toolRoundRunner));
             _activeModelContext = activeModelContext ?? throw new ArgumentNullException(nameof(activeModelContext));
             _usageWriter = usageWriter ?? throw new ArgumentNullException(nameof(usageWriter));
+            _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));
         }
 
         public async Task RunSessionAsync(
             GenerateStreamContext context,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken cancellationToken)
         {
             if (onMessage == null) throw new ArgumentNullException(nameof(onMessage));
@@ -136,6 +138,7 @@ namespace LMLocal.Application.ChatSession
             };
 
             _history.EnsureChatDateLine();
+            _history.EnsureProjectInstructions(_projectInstructions);
 
             var requestStopwatch = Stopwatch.StartNew();
             var terminalState = ChatSessionState.Terminated;
@@ -160,9 +163,9 @@ namespace LMLocal.Application.ChatSession
                         {
                             InternalLogger.Info($"ChatSessionOrchestrator: The last exchange was not replaced ({outcome}).");
 
-                            await messageSink.SendAsync(new WebView2ScriptMessage
+                            await messageSink.SendAsync(new SessionMessage
                             {
-                                Type = WebView2MessageType.ChatSessionError,
+                                Type = SessionMessageType.ChatSessionError,
                                 Payload = outcome == TruncateLastExchangeOutcome.OutOfSync
                                     ? "The chat is out of sync with the history. Nothing was changed."
                                     : "The last prompt cannot be asked again. Nothing was changed."
@@ -261,11 +264,11 @@ namespace LMLocal.Application.ChatSession
         /// <summary>
         /// Initial state: Sends ChatSessionStart message and transitions to Generating.
         /// </summary>
-        private async Task<ChatSessionState> HandleInitialStateAsync(Func<WebView2ScriptMessage, Task> onMessage)
+        private async Task<ChatSessionState> HandleInitialStateAsync(Func<SessionMessage, Task> onMessage)
         {
-            await onMessage(new WebView2ScriptMessage
+            await onMessage(new SessionMessage
             {
-                Type = WebView2MessageType.ChatSessionStart,
+                Type = SessionMessageType.ChatSessionStart,
                 Payload = null
             }).ConfigureAwait(false);
 
@@ -278,7 +281,7 @@ namespace LMLocal.Application.ChatSession
         private async Task<ChatSessionState> HandleGeneratingStateAsync(
             SessionStateContext context,
             GenerateStreamContext generateContext,
-            Func<WebView2ScriptMessage, Task> onMessage)
+            Func<SessionMessage, Task> onMessage)
         {
             await _chatService.GenerateStreamAsync(
                 generateContext,
@@ -305,7 +308,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         private static Task OnRateLimitWaitAsync(BoundedMessageNotifier notifier, RateLimitWaitInfo info)
         {
-            notifier.Notify(new WebView2RateLimitWaitMessage
+            notifier.Notify(new SessionRateLimitWaitMessage
             {
                 WaitId = info.WaitId,
                 Attempt = info.Attempt,
@@ -340,12 +343,12 @@ namespace LMLocal.Application.ChatSession
         private async Task<ChatSessionState> HandleProcessingResultStateAsync(
             SessionStateContext context,
             GenerateStreamContext generateContext,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
-            await onMessage(new WebView2ScriptMessage
+            await onMessage(new SessionMessage
             {
-                Type = WebView2MessageType.StreamEnd,
+                Type = SessionMessageType.StreamEnd,
                 Payload = null
             }).ConfigureAwait(false);
 
@@ -386,9 +389,9 @@ namespace LMLocal.Application.ChatSession
                 context.ConsecutiveToolIterationCount = 0;
                 context.ConsecutiveDuplicateToolRounds = 0;
 
-                await onMessage(new WebView2ChatSessionIteratingMessage
+                await onMessage(new SessionIteratingMessage
                 {
-                    Type = WebView2MessageType.ChatSessionIterating,
+                    Type = SessionMessageType.ChatSessionIterating,
                     RoundNumber = context.RoundNumber,
                     ToolCount = 0,
                     IsFinalRound = true
@@ -406,7 +409,7 @@ namespace LMLocal.Application.ChatSession
         private async Task<ChatSessionState?> HandleContextOverflowAsync(
             SessionStateContext context,
             GenerateStreamContext generateContext,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
             if (!ContextOverflowDetector.IsContextOverflow(
@@ -439,9 +442,9 @@ namespace LMLocal.Application.ChatSession
 
             _history.DiscardLastAssistantFromFailedRound();
 
-            await onMessage(new WebView2ScriptMessage
+            await onMessage(new SessionMessage
             {
-                Type = WebView2MessageType.CompactionStart,
+                Type = SessionMessageType.CompactionStart,
                 Payload = null
             }).ConfigureAwait(false);
 
@@ -481,9 +484,9 @@ namespace LMLocal.Application.ChatSession
             context.ConsecutiveToolIterationCount = 0;
             generateContext.IsContextOverflowRetry = true;
 
-            await onMessage(new WebView2CompactionEndMessage
+            await onMessage(new SessionCompactionEndMessage
             {
-                Type = WebView2MessageType.CompactionEnd,
+                Type = SessionMessageType.CompactionEnd,
                 Payload = null,
                 Continues = true
             }).ConfigureAwait(false);
@@ -497,7 +500,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         private async Task<ChatSessionState> HandleExecutingToolsStateAsync(
             SessionStateContext context,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
             if (context.LastResult?.ToolCalls == null || context.LastResult.ToolCalls.Count == 0)
@@ -560,9 +563,9 @@ namespace LMLocal.Application.ChatSession
                 InternalLogger.Info($"ChatSessionOrchestrator: Reached max consecutive tool iterations ({MAX_TOOL_ITERATIONS}). Ending session to prevent infinite loop.");
                 context.ConsecutiveToolIterationCount = 0;
 
-                await onMessage(new WebView2ChatSessionIteratingMessage
+                await onMessage(new SessionIteratingMessage
                 {
-                    Type = WebView2MessageType.ChatSessionIterating,
+                    Type = SessionMessageType.ChatSessionIterating,
                     RoundNumber = context.RoundNumber,
                     ToolCount = 0,
                     IsFinalRound = true
@@ -578,9 +581,9 @@ namespace LMLocal.Application.ChatSession
                 int completedToolCount = context.LastResult?.ToolCalls?.Count ?? 0;
                 int estimatedToolResultTokens = ToolResultTokenEstimator.Estimate(context.ToolResultsForNextRound);
 
-                await onMessage(new WebView2ChatSessionIteratingMessage
+                await onMessage(new SessionIteratingMessage
                 {
-                    Type = WebView2MessageType.ChatSessionIterating,
+                    Type = SessionMessageType.ChatSessionIterating,
                     RoundNumber = context.RoundNumber,
                     ToolCount = completedToolCount,
                     IsFinalRound = false,
@@ -599,7 +602,7 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         private async Task<ChatSessionState> HandleCompletingStateAsync(
             SessionStateContext context,
-            Func<WebView2ScriptMessage, Task> onMessage)
+            Func<SessionMessage, Task> onMessage)
         {
             if (context.AllResults.Count > 0)
             {
@@ -614,9 +617,9 @@ namespace LMLocal.Application.ChatSession
                     int? Completion = usage.Completion;
                     int? Cached = usage.Cached;
 
-                    var completeMsg = new WebView2SessionCompleteMessage
+                    var completeMsg = new SessionCompleteMessage
                     {
-                        Type = WebView2MessageType.ChatSessionComplete,
+                        Type = SessionMessageType.ChatSessionComplete,
                         FinishReason = finalResult.FinishReason,
                         TotalTokens = finalResult.TokenUsage?.TotalTokens,
                         PromptTokens = finalResult.TokenUsage?.PromptTokens,
@@ -736,16 +739,16 @@ namespace LMLocal.Application.ChatSession
         /// </summary>
         private async Task<ChatSessionState> HandleErrorStateAsync(
             SessionStateContext context,
-            Func<WebView2ScriptMessage, Task> onMessage)
+            Func<SessionMessage, Task> onMessage)
         {
 
             var errorMsg = context.LastException != null
                 ? ExceptionFormatter.Format(context.LastException)
                 : context.LastResult?.ErrorMessage;
 
-            await onMessage(new WebView2ScriptMessage
+            await onMessage(new SessionMessage
             {
-                Type = WebView2MessageType.ChatSessionError,
+                Type = SessionMessageType.ChatSessionError,
                 Payload = errorMsg
             }).ConfigureAwait(false);
 
@@ -758,7 +761,7 @@ namespace LMLocal.Application.ChatSession
         private async Task<ChatSessionState> HandleCompactingHistoryStateAsync(
             SessionStateContext context,
             GenerateStreamContext generateContext,
-            Func<WebView2ScriptMessage, Task> onMessage,
+            Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
             if (!_compactor.NeedsCompaction())
@@ -768,9 +771,9 @@ namespace LMLocal.Application.ChatSession
 
             try
             {
-                await onMessage(new WebView2ScriptMessage
+                await onMessage(new SessionMessage
                 {
-                    Type = WebView2MessageType.CompactionStart,
+                    Type = SessionMessageType.CompactionStart,
                     Payload = null
                 }).ConfigureAwait(false);
 
@@ -786,9 +789,9 @@ namespace LMLocal.Application.ChatSession
             }
             finally
             {
-                await onMessage(new WebView2CompactionEndMessage
+                await onMessage(new SessionCompactionEndMessage
                 {
-                    Type = WebView2MessageType.CompactionEnd,
+                    Type = SessionMessageType.CompactionEnd,
                     Payload = null,
                     Continues = false
                 }).ConfigureAwait(false);
@@ -798,11 +801,11 @@ namespace LMLocal.Application.ChatSession
         }
 
         private async Task<ChatSessionState> HandleCancelledStateAsync(
-            Func<WebView2ScriptMessage, Task> onMessage)
+            Func<SessionMessage, Task> onMessage)
         {
-            await onMessage(new WebView2ScriptMessage
+            await onMessage(new SessionMessage
             {
-                Type = WebView2MessageType.ChatSessionCancelled,
+                Type = SessionMessageType.ChatSessionCancelled,
                 Payload = "Generation stopped by user"
             }).ConfigureAwait(false);
 
@@ -812,11 +815,11 @@ namespace LMLocal.Application.ChatSession
         private async Task OnChunkReceivedAsync(
             TextStreamChunk chunk,
             TokenGenerationStats stats,
-            Func<WebView2ScriptMessage, Task> onMessage)
+            Func<SessionMessage, Task> onMessage)
         {
-            var msg = new WebView2ScriptMessageWithCount
+            var msg = new SessionStreamMessage
             {
-                Type = chunk.Kind == ChunkKind.Reasoning ? WebView2MessageType.StreamThought : WebView2MessageType.StreamContent,
+                Type = chunk.Kind == ChunkKind.Reasoning ? SessionMessageType.StreamThought : SessionMessageType.StreamContent,
                 Payload = chunk.Text,
                 Count = stats.TotalTokens,
                 TokensPerSecond = stats.TokensPerSecond
