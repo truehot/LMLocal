@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Security.Authentication;
 using System.Threading;
@@ -23,7 +24,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
-                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync("{}");
             return adapter;
         }
@@ -51,7 +52,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Success, Is.False);
             Assert.That(result.Error, Does.Contain("Base URL"));
             adapter.Verify(a => a.ListModelsRawAsync(
-                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()),
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Never);
         }
 
@@ -65,7 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(result.Success, Is.True);
             adapter.Verify(a => a.ListModelsRawAsync(
-                "/v1/models", "http://localhost:1234", "key", It.IsAny<CancellationToken>(), It.IsAny<string>()),
+                "/v1/models", "http://localhost:1234", "key", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -80,7 +81,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(result.Success, Is.True);
             adapter.Verify(a => a.ListModelsRawAsync(
-                "/v1/models", "https://localhost:8443", "", It.IsAny<CancellationToken>(), certPath),
+                "/v1/models", "https://localhost:8443", "", It.IsAny<CancellationToken>(), certPath, It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -93,7 +94,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             await service.TestAsync("openai", "https://api.openai.com/", "sk", null, CancellationToken.None);
 
             adapter.Verify(a => a.ListModelsRawAsync(
-                "/v1/models", "https://api.openai.com", "sk", It.IsAny<CancellationToken>(), It.IsAny<string>()),
+                "/v1/models", "https://api.openai.com", "sk", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -106,7 +107,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             await service.TestAsync("lmstudio", "http://localhost:1234", "", null, CancellationToken.None);
 
             adapter.Verify(a => a.ListModelsRawAsync(
-                "/api/v1/models", "http://localhost:1234", "", It.IsAny<CancellationToken>(), It.IsAny<string>()),
+                "/api/v1/models", "http://localhost:1234", "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -119,7 +120,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             await service.TestAsync("deepseek", "https://api.deepseek.com", "", null, CancellationToken.None);
 
             adapter.Verify(a => a.ListModelsRawAsync(
-                "/models", "https://api.deepseek.com", "", It.IsAny<CancellationToken>(), It.IsAny<string>()),
+                "/models", "https://api.deepseek.com", "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -128,7 +129,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
-                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new HttpRequestException("connection refused"));
             var service = CreateService(adapter);
 
@@ -144,7 +145,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var auth = new AuthenticationException("The remote certificate is invalid according to the validation procedure.");
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
-                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new HttpRequestException("SSL connection could not be established.", auth));
             var service = CreateService(adapter);
 
@@ -160,7 +161,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
-                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                .Setup(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new TaskCanceledException());
             var service = CreateService(adapter);
 

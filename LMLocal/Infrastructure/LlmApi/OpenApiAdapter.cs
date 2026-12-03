@@ -13,6 +13,7 @@ using LMLocal.Infrastructure.HttpWrapper;
 using LMLocal.Infrastructure.LlmApi.Provider;
 using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.LlmApi.Responses;
+using LMLocal.Infrastructure.Providers;
 using LMLocal.Infrastructure.Tooling;
 using Newtonsoft.Json;
 
@@ -24,9 +25,9 @@ namespace LMLocal.Infrastructure.LlmApi
     internal interface IOpenApiAdapter
     {
         /// <summary>
-        /// Retrieves raw JSON response for models list from a specific backend with explicit credentials.
+        /// Retrieves raw JSON response for models list from a specific backend with explicit credentials; null headers mean the headers of the profile that serves the base URL.
         /// </summary>
-        Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null);
+        Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null);
 
         /// <summary>
         /// Sends a chat request and returns the full response content.
@@ -61,18 +62,109 @@ namespace LMLocal.Infrastructure.LlmApi
         private readonly ISettingsManager _settingsManager;
         private readonly IApiRequestBuilder _requestBuilder;
         private readonly ITemporaryHttpClientFactory _temporaryHttpClientFactory;
+        private readonly IProvidersConfigManager _providersConfigManager;
+        private readonly IChatPersistenceService _chatPersistenceService;
         private const string DefaultBaseUrl = "http://localhost:1234";
 
+        /// <summary>
+        /// Creates an adapter that sends only the built-in request headers.
+        /// </summary>
         public OpenApiAdapter(
             IHttpClientWrapper httpClientWrapper,
             ISettingsManager settingsManager,
             IApiRequestBuilder requestBuilder,
             ITemporaryHttpClientFactory temporaryHttpClientFactory)
+            : this(httpClientWrapper, settingsManager, requestBuilder, temporaryHttpClientFactory, null, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates an adapter that adds the HTTP headers of the selected provider profile to the requests it sends.
+        /// </summary>
+        public OpenApiAdapter(
+            IHttpClientWrapper httpClientWrapper,
+            ISettingsManager settingsManager,
+            IApiRequestBuilder requestBuilder,
+            ITemporaryHttpClientFactory temporaryHttpClientFactory,
+            IProvidersConfigManager providersConfigManager,
+            IChatPersistenceService chatPersistenceService)
         {
             _httpClientWrapper = httpClientWrapper ?? throw new ArgumentNullException(nameof(httpClientWrapper));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _requestBuilder = requestBuilder ?? throw new ArgumentNullException(nameof(requestBuilder));
             _temporaryHttpClientFactory = temporaryHttpClientFactory ?? throw new ArgumentNullException(nameof(temporaryHttpClientFactory));
+            _providersConfigManager = providersConfigManager;
+            _chatPersistenceService = chatPersistenceService;
+        }
+
+        /// <summary>
+        /// Builds the request headers of a provider profile, replacing {chat_id} with the ID of the current chat.
+        /// </summary>
+        private List<KeyValuePair<string, string>> BuildProviderHeaders(IReadOnlyDictionary<string, string> headers)
+        {
+            return ProviderHeadersBuilder.Build(headers, _chatPersistenceService?.CurrentSessionId);
+        }
+
+        /// <summary>
+        /// Reads the raw headers of the profile the selector picks; null when there is no such profile or the configuration cannot be read.
+        /// </summary>
+        private async Task<IReadOnlyDictionary<string, string>> GetProviderHeadersAsync(Func<ProvidersConfigFile, CustomProvider> select, CancellationToken cancellationToken)
+        {
+            if (_providersConfigManager == null || select == null)
+                return null;
+
+            try
+            {
+                var config = await _providersConfigManager.GetAsync(cancellationToken).ConfigureAwait(false);
+                return select(config)?.Headers;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("OpenApiAdapter: provider headers are unavailable", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Reads the raw headers of the provider profile selected in the settings.
+        /// </summary>
+        private Task<IReadOnlyDictionary<string, string>> GetActiveProviderHeadersAsync(CancellationToken cancellationToken)
+        {
+            return GetProviderHeadersAsync(
+                config => ProviderHeadersBuilder.FindActiveProvider(config, _settingsManager.Current),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the raw headers of the profile that serves an explicit base URL, so another profile's headers never reach it.
+        /// </summary>
+        private Task<IReadOnlyDictionary<string, string>> GetBaseUrlProviderHeadersAsync(string baseUrl, string apiKey, CancellationToken cancellationToken)
+        {
+            return GetProviderHeadersAsync(
+                config => ProviderHeadersBuilder.FindConnectionProvider(config, _settingsManager.Current, baseUrl, apiKey),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the raw headers of the profile that serves the given connection.
+        /// </summary>
+        private Task<IReadOnlyDictionary<string, string>> GetConnectionProviderHeadersAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken)
+        {
+            return GetProviderHeadersAsync(
+                config => ProviderHeadersBuilder.FindProvider(config, providerType, baseUrl, apiKey),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Adds the headers of the provider profile next to the built-in ones.
+        /// </summary>
+        private static void ApplyProviderHeaders(HttpRequestMessage request, List<KeyValuePair<string, string>> headers)
+        {
+            if (request == null || headers == null)
+                return;
+
+            foreach (var header in headers)
+                request.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
 
         private string GetBaseUrl()
@@ -89,7 +181,7 @@ namespace LMLocal.Infrastructure.LlmApi
             return ProviderResolver.GetChatCompletionsEndpoint(provider);
         }
 
-        public async Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null)
+        public async Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null)
         {
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
@@ -105,15 +197,18 @@ namespace LMLocal.Infrastructure.LlmApi
 
             string url = baseUrl + endpoint;
 
+            var rawHeaders = headers ?? await GetBaseUrlProviderHeadersAsync(baseUrl, apiKey, cancellationToken).ConfigureAwait(false);
+            var requestHeaders = BuildProviderHeaders(rawHeaders);
+
             if (string.IsNullOrWhiteSpace(certificatePath))
             {
-                return await ListModelsRawCoreAsync(_httpClientWrapper.SendAsync, url, apiKey, cancellationToken).ConfigureAwait(false);
+                return await ListModelsRawCoreAsync(_httpClientWrapper.SendAsync, url, apiKey, requestHeaders, cancellationToken).ConfigureAwait(false);
             }
 
             HttpClient temporaryClient = _temporaryHttpClientFactory.Create(certificatePath);
             try
             {
-                return await ListModelsRawCoreAsync(temporaryClient.SendAsync, url, apiKey, cancellationToken).ConfigureAwait(false);
+                return await ListModelsRawCoreAsync(temporaryClient.SendAsync, url, apiKey, requestHeaders, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -125,6 +220,7 @@ namespace LMLocal.Infrastructure.LlmApi
             Func<HttpRequestMessage, HttpCompletionOption, CancellationToken, Task<HttpResponseMessage>> sendAsync,
             string url,
             string apiKey,
+            List<KeyValuePair<string, string>> headers,
             CancellationToken cancellationToken)
         {
             try
@@ -135,6 +231,7 @@ namespace LMLocal.Infrastructure.LlmApi
                         request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
                     if (!string.IsNullOrEmpty(apiKey))
                         request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                    ApplyProviderHeaders(request, headers);
 
 
                     using (var response = await sendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
@@ -168,12 +265,14 @@ namespace LMLocal.Infrastructure.LlmApi
             CancellationToken cancellationToken)
         {
             var openAiRequest = _requestBuilder.BuildRequest(messageContext, modelContext, stream: true);
+            var headers = BuildProviderHeaders(await GetActiveProviderHeadersAsync(cancellationToken).ConfigureAwait(false));
 
             return await SendChatStreamingCoreAsync(
                 openAiRequest,
                 GetBaseUrl(),
                 GetChatCompletionsEndpoint(),
                 _settingsManager.Current?.ApiKey,
+                headers,
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -194,7 +293,7 @@ namespace LMLocal.Infrastructure.LlmApi
             var providerType = ResolveProviderType(provider?.ProviderType);
             var endpoint = ProviderResolver.GetChatCompletionsEndpoint(providerType);
 
-            return await SendChatStreamingCoreAsync(openAiRequest, baseUrl, endpoint, apiKey, cancellationToken).ConfigureAwait(false);
+            return await SendChatStreamingCoreAsync(openAiRequest, baseUrl, endpoint, apiKey, null, cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<StreamingResponse> SendChatStreamingCoreAsync(
@@ -202,6 +301,7 @@ namespace LMLocal.Infrastructure.LlmApi
             string baseUrl,
             string endpoint,
             string apiKey,
+            List<KeyValuePair<string, string>> headers,
             CancellationToken cancellationToken)
         {
             var content = new StringContent(openAiRequest.ToJson(), Encoding.UTF8, "application/json");
@@ -217,6 +317,7 @@ namespace LMLocal.Infrastructure.LlmApi
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
                 if (!string.IsNullOrEmpty(apiKey))
                     request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                ApplyProviderHeaders(request, headers);
 
                 response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
 
@@ -249,18 +350,21 @@ namespace LMLocal.Infrastructure.LlmApi
             }
         }
 
-        public Task<SendChatResponse> SendChatAsync(
+        public async Task<SendChatResponse> SendChatAsync(
             MessageContext messageContext,
             ModelContext modelContext,
             CancellationToken cancellationToken)
         {
             var openAiRequest = _requestBuilder.BuildRequest(messageContext, modelContext, stream: false, useTools: false);
-            return SendChatCoreAsync(
+            var headers = BuildProviderHeaders(await GetActiveProviderHeadersAsync(cancellationToken).ConfigureAwait(false));
+
+            return await SendChatCoreAsync(
                 openAiRequest,
                 GetBaseUrl(),
                 GetChatCompletionsEndpoint(),
                 _settingsManager.Current?.ApiKey,
-                cancellationToken);
+                headers,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -280,7 +384,7 @@ namespace LMLocal.Infrastructure.LlmApi
             var providerType = ResolveProviderType(provider?.ProviderType);
             var endpoint = ProviderResolver.GetChatCompletionsEndpoint(providerType);
 
-            return SendChatCoreAsync(openAiRequest, baseUrl, endpoint, apiKey, cancellationToken);
+            return SendChatCoreAsync(openAiRequest, baseUrl, endpoint, apiKey, null, cancellationToken);
         }
 
         private async Task<SendChatResponse> SendChatCoreAsync(
@@ -288,6 +392,7 @@ namespace LMLocal.Infrastructure.LlmApi
             string baseUrl,
             string endpoint,
             string apiKey,
+            List<KeyValuePair<string, string>> headers,
             CancellationToken cancellationToken)
         {
             using (var content = new StringContent(openAiRequest.ToJson(), Encoding.UTF8, "application/json"))
@@ -297,6 +402,7 @@ namespace LMLocal.Infrastructure.LlmApi
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
                 if (!string.IsNullOrEmpty(apiKey))
                     request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                ApplyProviderHeaders(request, headers);
 
                 using (var response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
                 {
@@ -377,12 +483,16 @@ namespace LMLocal.Infrastructure.LlmApi
 
             var url = string.IsNullOrWhiteSpace(context.BaseUrl) ? DefaultBaseUrl : context.BaseUrl.TrimEnd('/');
 
+            var rawHeaders = context.Headers ?? await GetConnectionProviderHeadersAsync(context.ProviderType, url, context.ApiKey, cancellationToken).ConfigureAwait(false);
+            var headers = BuildProviderHeaders(rawHeaders);
+
             using (var request = new HttpRequestMessage(HttpMethod.Post, url + endpoint) { Content = content })
             {
                 if (!string.IsNullOrEmpty(_settingsManager.UserAgent))
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
                 if (!string.IsNullOrEmpty(context.ApiKey))
                     request.Headers.Add("Authorization", $"Bearer {context.ApiKey}");
+                ApplyProviderHeaders(request, headers);
 
                 using (var response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false))
                 {

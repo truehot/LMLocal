@@ -218,6 +218,10 @@ class AppController {
             chatController.markAsFinalRound();
         });
 
+        bridgeMessageHandler.onToolApproval.on((approval) => {
+            chatController.showToolApproval(approval);
+        });
+
         bridgeMessageHandler.onReplaceRefused.on(async (refused, errorMessage) => {
             await this._resyncAfterRefusedReplace(refused, errorMessage);
         });
@@ -265,6 +269,10 @@ class AppController {
         chatController.onEditLastPrompt.on(async (text) => {
             if (!appSelectors.canSend(appStore.getState().status)) return false;
             return inputComponent.startEditLastPrompt(text);
+        });
+
+        chatController.onToolApprovalDecision.on(async (callId, decision) => {
+            return await appDataService.resolveToolApprovalAsync(callId, decision);
         });
 
         inputComponent.onEditModeChanged.on((active) => {
@@ -575,6 +583,8 @@ class AppController {
         chatController.onContinue.off();
         chatController.onRegenerate.off();
         chatController.onEditLastPrompt.off();
+        chatController.onToolApprovalDecision.off();
+        bridgeMessageHandler.onToolApproval.off();
         bridgeMessageHandler.onReplaceRefused.off();
         inputComponent.onEditModeChanged.off();
         menuComponent.onClick.off();

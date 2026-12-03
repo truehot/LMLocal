@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling;
@@ -34,7 +35,7 @@ namespace LMLocal.Tests.Unit
             var mockSnapshotManager = new Mock<ISnapshotManager>();
 
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             await bridge.ExecutePromptAsync(null).ConfigureAwait(false);
             await bridge.ExecutePromptAsync("").ConfigureAwait(false);
@@ -57,7 +58,7 @@ namespace LMLocal.Tests.Unit
             mockSession.Setup(s => s.TryStartSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             await bridge.ExecutePromptAsync("{\"prompt\":\"describe\",\"images\":[\"data:image/png;base64,AAAA\"]}").ConfigureAwait(false);
 
@@ -77,7 +78,7 @@ namespace LMLocal.Tests.Unit
             var mockSnapshotManager = new Mock<ISnapshotManager>();
 
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             var requestJson = "{\"prompt\":\"describe\",\"images\":[\"data:image/png;base64,AAAA\",\"data:image/png;base64,BBBB\"," +
                 "\"data:image/png;base64,CCCC\",\"data:image/png;base64,DDDD\"]}";
@@ -96,7 +97,7 @@ namespace LMLocal.Tests.Unit
             var mockSnapshotManager = new Mock<ISnapshotManager>();
 
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             await bridge.ExecutePromptAsync("{\"prompt\":\"describe\",\"images\":[\"data:text/plain;base64,AAAA\"]}").ConfigureAwait(false);
 
@@ -126,7 +127,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(true)
                 .Callback<GenerateStreamContext, Func<SessionMessage, Task>, CancellationToken>((ctx, onMsg, ct) => capturedContext = ctx);
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             var req = new LMLocal.Models.ExecutePromptRequest { Prompt = "hello", IncludeContent = true, AdditionalPrompt = "add", ModelId = "m1" };
             var json = req.ToJson();
@@ -159,7 +160,7 @@ namespace LMLocal.Tests.Unit
             mockSession.SetupGet(s => s.IsSessionRunning).Returns(false);
             mockHistoryService.Setup(h => h.ResetHistoryAsync("none")).ReturnsAsync(true);
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             var reset = await bridge.ResetHistoryWithActionAsync("none").ConfigureAwait(false);
             Assert.That(reset, Is.True);
@@ -183,7 +184,7 @@ namespace LMLocal.Tests.Unit
             mockSession.SetupGet(s => s.IsSessionRunning).Returns(false);
             mockHistoryService.Setup(h => h.ResetHistoryAsync("last-prompt")).ReturnsAsync(true);
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             var reset = await bridge.ResetHistoryWithActionAsync("last-prompt").ConfigureAwait(false);
 
@@ -204,7 +205,7 @@ namespace LMLocal.Tests.Unit
 
             mockHistoryService.Setup(h => h.SummarizeAndCompactAsync("model1")).ReturnsAsync(true);
 
-            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object);
+            var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object);
 
             var result = await bridge.SummarizeAndCompactAsync("model1").ConfigureAwait(false);
 
@@ -222,7 +223,7 @@ namespace LMLocal.Tests.Unit
             var snapshotManager = new Mock<ISnapshotManager>();
 
             var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
-                new Mock<IChatHistoryService>().Object, snapshotManager.Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object);
+                new Mock<IChatHistoryService>().Object, snapshotManager.Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object, new Mock<IToolApprovalService>().Object);
 
             var result = await bridge.ReviewAllFilesAsync("[\"a.cs\",\"b.cs\"]").ConfigureAwait(false);
 
@@ -241,7 +242,7 @@ namespace LMLocal.Tests.Unit
             var snapshotManager = new Mock<ISnapshotManager>();
 
             var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
-                new Mock<IChatHistoryService>().Object, snapshotManager.Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object);
+                new Mock<IChatHistoryService>().Object, snapshotManager.Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object, new Mock<IToolApprovalService>().Object);
 
             var result = await bridge.ReviewFileAsync("src\\a.cs").ConfigureAwait(false);
 
@@ -258,12 +259,46 @@ namespace LMLocal.Tests.Unit
             var reviewWindow = new Mock<IReviewWindowService>();
 
             var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
-                new Mock<IChatHistoryService>().Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object);
+                new Mock<IChatHistoryService>().Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, settings.Object, () => reviewWindow.Object, new Mock<IToolApprovalService>().Object);
 
             var result = await bridge.ReviewAllFilesAsync("[]").ConfigureAwait(false);
 
             Assert.That(result, Is.False);
             reviewWindow.Verify(w => w.ShowAsync(It.IsAny<bool>(), It.IsAny<string>()), Times.Never);
+        }
+
+        [TestCase("once", "Once")]
+        [TestCase("session", "Session")]
+        [TestCase("always", "Always")]
+        [TestCase("deny", "Deny")]
+        [TestCase(" ALWAYS ", "Always")]
+        public async Task ResolveToolApproval_KnownDecision_ReachesTheService(string decision, string expectedDecision)
+        {
+            var expected = (ToolApprovalDecision)Enum.Parse(typeof(ToolApprovalDecision), expectedDecision);
+            var approval = new Mock<IToolApprovalService>();
+            approval.Setup(a => a.Resolve("ui_7", expected)).Returns(true);
+
+            var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
+                new Mock<IChatHistoryService>().Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object,
+                approval.Object);
+
+            Assert.That(await bridge.ResolveToolApprovalAsync("ui_7", decision).ConfigureAwait(false), Is.True);
+            approval.Verify(a => a.Resolve("ui_7", expected), Times.Once);
+        }
+
+        [Test]
+        public async Task ResolveToolApproval_UnknownDecision_IsRefusedWithoutAskingTheService()
+        {
+            var approval = new Mock<IToolApprovalService>();
+
+            var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
+                new Mock<IChatHistoryService>().Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object,
+                approval.Object);
+
+            Assert.That(await bridge.ResolveToolApprovalAsync("ui_1", "sure").ConfigureAwait(false), Is.False);
+            Assert.That(await bridge.ResolveToolApprovalAsync("ui_1", null).ConfigureAwait(false), Is.False);
+
+            approval.Verify(a => a.Resolve(It.IsAny<string>(), It.IsAny<ToolApprovalDecision>()), Times.Never);
         }
     }
 }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Benchmark fixture for scenario A1.8 (frozen, never built). Paging test: the search term has more
+<!-- Benchmark fixture for scenario A1.5 (frozen, never built). Paging test: the search term has more
      matching lines than one page of search_file_content holds (500), so the last match is on page 2.
      Do not edit: the expected count and the last matching line are read from this file. -->
 <Project ToolsVersion="15.0">

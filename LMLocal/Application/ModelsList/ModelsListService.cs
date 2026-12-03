@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -20,7 +21,7 @@ namespace LMLocal.Application.ModelsList
     internal interface IModelsListService
     {
         Task<UnifiedListModelsResponse> ListModelsAsync(string currentActiveModelId, CancellationToken cancellationToken);
-        Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken);
+        Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null);
     }
 
     internal class ModelsListService : IModelsListService
@@ -80,10 +81,10 @@ namespace LMLocal.Application.ModelsList
             }
         }
 
-        private async Task<UnifiedListModelsResponse> GetOllamaModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken)
+        private async Task<UnifiedListModelsResponse> GetOllamaModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
         {
-            var activeJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.OllamaRunningModels, baseUrl, apiKey, cancellationToken);
-            var allJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken);
+            var activeJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.OllamaRunningModels, baseUrl, apiKey, cancellationToken, headers: headers);
+            var allJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers: headers);
 
             var activeModelsResponse = ModelResponseConverter.ConvertToUnified(activeJson, ModelProvider.Ollama);
             var allModelsResponse = ModelResponseConverter.ConvertToUnified(allJson, ModelProvider.OpenAi);
@@ -91,9 +92,9 @@ namespace LMLocal.Application.ModelsList
             return ModelResponseConverter.MergeOllamaModels(activeModelsResponse, allModelsResponse);
         }
 
-        private async Task<UnifiedListModelsResponse> GetLlamaCppModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken)
+        private async Task<UnifiedListModelsResponse> GetLlamaCppModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
         {
-            var modelsJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken);
+            var modelsJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers: headers);
             return ModelResponseConverter.ConvertLlamaCppResponseToUnified(modelsJson);
         }
 
@@ -207,7 +208,7 @@ namespace LMLocal.Application.ModelsList
             }
         }
 
-        public async Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken)
+        public async Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
         {
             try
             {
@@ -216,16 +217,16 @@ namespace LMLocal.Application.ModelsList
                 UnifiedListModelsResponse response;
                 if (provider == ModelProvider.Ollama)
                 {
-                    response = await GetOllamaModelsAsync(baseUrl, apiKey, cancellationToken);
+                    response = await GetOllamaModelsAsync(baseUrl, apiKey, cancellationToken, headers);
                 }
                 else if (provider == ModelProvider.LlamaCpp)
                 {
-                    response = await GetLlamaCppModelsAsync(baseUrl, apiKey, cancellationToken);
+                    response = await GetLlamaCppModelsAsync(baseUrl, apiKey, cancellationToken, headers);
                 }
                 else
                 {
                     string endpoint = ProviderResolver.GetListModelsEndpoint(provider);
-                    var json = await _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken);
+                    var json = await _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken, headers: headers);
                     response = ModelResponseConverter.ConvertToUnified(json, provider);
                 }
 

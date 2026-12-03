@@ -6,9 +6,11 @@ using System.Threading.Tasks;
 using EnvDTE80;
 
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
+using LMLocal.Infrastructure.Persistence;
 using Moq;
 using NUnit.Framework;
-using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.VsSolutionFilesScanner;
+using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Vs
 {
@@ -47,10 +49,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             File.WriteAllText(fileC, "c");
             File.WriteAllText(fileD, "d");
 
-            var provider = new TestFileProvider(_root);
-            var dependencies = new TestVsDependencies(_root, provider);
-            var uiThreadGuard = new TestUiThreadGuard();
-            var scanner = new VsSolutionFilesScanner(dependencies, uiThreadGuard, new PathResolver(), provider);
+            var scanner = CreateScanner();
 
             // Act - Filter by ProjectB (case-insensitive substring match)
             var filter = new EnumerateSolutionFilesFilter
@@ -76,10 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             File.WriteAllText(fileA, "a");
             File.WriteAllText(fileB, "b");
 
-            var provider = new TestFileProvider(_root);
-            var dependencies = new TestVsDependencies(_root, provider);
-            var uiThreadGuard = new TestUiThreadGuard();
-            var scanner = new VsSolutionFilesScanner(dependencies, uiThreadGuard, new PathResolver(), provider);
+            var scanner = CreateScanner();
 
             // Act - Use lowercase filter for "MyProject"
             var filter = new EnumerateSolutionFilesFilter
@@ -111,10 +107,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             File.WriteAllText(fileC, "c");
             File.WriteAllText(fileD, "d");
 
-            var provider = new TestFileProvider(_root);
-            var dependencies = new TestVsDependencies(_root, provider);
-            var uiThreadGuard = new TestUiThreadGuard();
-            var scanner = new VsSolutionFilesScanner(dependencies, uiThreadGuard, new PathResolver(), provider);
+            var scanner = CreateScanner();
 
             // Act
             var filter = new EnumerateSolutionFilesFilter
@@ -139,10 +132,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 File.WriteAllText(f, "x");
             }
 
-            var provider = new TestFileProvider(_root);
-            var dependencies = new TestVsDependencies(_root, provider);
-            var uiThreadGuard = new TestUiThreadGuard();
-            var scanner = new VsSolutionFilesScanner(dependencies, uiThreadGuard, new PathResolver(), provider);
+            var scanner = CreateScanner();
 
             // Act
             var filter = new EnumerateSolutionFilesFilter
@@ -344,11 +334,213 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             Assert.That(overCap, Has.Count.EqualTo(3));
         }
 
-        private VsSolutionFilesScanner CreateScanner()
+        [Test]
+        public async Task EnumerateSolutionFiles_PathMissingOnDisk_IsNotReturned()
+        {
+            var existing = Path.Combine(_root, "Src", "exists.cs");
+            var missing = Path.Combine(_root, "Src", "missing.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(existing));
+            File.WriteAllText(existing, "x");
+
+            var results = (await CreateScannerWithProvider(new FixedFileProvider(existing, missing))
+                .EnumerateSolutionFilesAsync(new EnumerateSolutionFilesFilter { ExtensionFilter = ".cs" })).ToList();
+
+            Assert.That(results, Has.Count.EqualTo(1));
+            Assert.That(results[0], Does.EndWith("exists.cs"));
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_DirectoryWithTrailingSeparator_IsNotReturned()
+        {
+            var folder = Path.Combine(_root, "Empty");
+            var file = Path.Combine(_root, "Empty", "a.cs");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(file, "x");
+
+            var results = (await CreateScannerWithProvider(new FixedFileProvider(folder + "\\", file))
+                .EnumerateSolutionFilesAsync(new EnumerateSolutionFilesFilter())).ToList();
+
+            Assert.That(results, Has.Count.EqualTo(1), "a folder reported with a trailing separator must not be taken for a file");
+            Assert.That(results[0], Does.EndWith("a.cs"));
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_OnlyMatchingPathsAreCheckedOnDisk()
+        {
+            int fileExistsCalls = 0;
+            var fileSystem = new Mock<IFileSystem>();
+            fileSystem.Setup(fs => fs.FileExists(It.IsAny<string>()))
+                      .Callback<string>(path => fileExistsCalls++)
+                      .Returns(true);
+
+            var provider = new FixedFileProvider(Path.Combine(_root, "Src", "a.cs"), Path.Combine(_root, "Src", "b.txt"));
+            var results = (await CreateScannerWithProvider(provider, fileSystem.Object)
+                .EnumerateSolutionFilesAsync(new EnumerateSolutionFilesFilter { ExtensionFilter = ".cs" })).ToList();
+
+            Assert.That(results, Has.Count.EqualTo(1));
+            Assert.That(fileExistsCalls, Is.EqualTo(1), "the disk must not be asked about a path the filter drops");
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_StopsCheckingTheDiskAtTheLimit()
+        {
+            int fileExistsCalls = 0;
+            var fileSystem = new Mock<IFileSystem>();
+            fileSystem.Setup(fs => fs.FileExists(It.IsAny<string>()))
+                      .Callback<string>(path => fileExistsCalls++)
+                      .Returns(true);
+
+            var files = Enumerable.Range(1, 6).Select(i => Path.Combine(_root, "Src", $"file{i}.cs")).ToArray();
+            var results = (await CreateScannerWithProvider(new FixedFileProvider(files), fileSystem.Object)
+                .EnumerateSolutionFilesAsync(new EnumerateSolutionFilesFilter { ExtensionFilter = ".cs", Limit = 3 })).ToList();
+
+            Assert.That(results, Has.Count.EqualTo(3));
+            Assert.That(fileExistsCalls, Is.EqualTo(3), "no path past the limit is checked on disk");
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_PathThatIsNotAFilePath_IsSkippedAndTheRestIsReturned()
+        {
+            var file = Path.Combine(_root, "Src", "a.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, "x");
+
+            // Path.IsPathRooted throws on '|' and Path.GetFullPath on a URL; File.Exists used to drop both silently.
+            var provider = new FixedFileProvider(@"C:\bad|name.cs", "http://server/site/page.aspx", file);
+            var results = (await CreateScannerWithProvider(provider)
+                .EnumerateSolutionFilesAsync(new EnumerateSolutionFilesFilter())).ToList();
+
+            Assert.That(results, Has.Count.EqualTo(1));
+            Assert.That(results[0], Does.EndWith("a.cs"));
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_SeveralFilters_ReturnWhatSeparateCallsReturn()
+        {
+            var files = new[] { "Core\\A.cs", "Core\\UserService.cs", "Tests\\UserServiceTests.cs" }
+                .Select(relative => Path.Combine(_root, relative)).ToArray();
+            foreach (var file in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "x");
+            }
+
+            var filters = new[]
+            {
+                new EnumerateSolutionFilesFilter { ExtensionFilter = ".cs", FileName = "*Service*", Limit = 2 },
+                new EnumerateSolutionFilesFilter { ExtensionFilter = ".cs", ProjectFilter = "Core" },
+                new EnumerateSolutionFilesFilter { FileName = ".", ReturnRelative = false, Limit = 1 }
+            };
+
+            var scanner = CreateScannerWithProvider(new FixedFileProvider(files));
+
+            var combined = await scanner.EnumerateSolutionFilesAsync(filters);
+
+            Assert.That(combined, Has.Count.EqualTo(filters.Length));
+            for (int i = 0; i < filters.Length; i++)
+            {
+                var separate = await scanner.EnumerateSolutionFilesAsync(filters[i]);
+                Assert.That(combined[i], Is.EqualTo(separate), $"filter {i}");
+            }
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_SeveralFilters_WalkTheHierarchyOnce()
+        {
+            var file = Path.Combine(_root, "Src", "a.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, "x");
+
+            int getFilesCalls = 0;
+            var provider = new Mock<ISolutionFileProvider>();
+            provider.Setup(p => p.GetFiles(It.IsAny<Microsoft.VisualStudio.Shell.Interop.IVsSolution>(), It.IsAny<bool>()))
+                    .Callback(() => getFilesCalls++)
+                    .Returns(new[] { file });
+
+            var results = await CreateScannerWithProvider(provider.Object).EnumerateSolutionFilesAsync(new[]
+            {
+                new EnumerateSolutionFilesFilter { FileName = "*a*" },
+                new EnumerateSolutionFilesFilter { FileName = "*b*" },
+                new EnumerateSolutionFilesFilter { FileName = "." }
+            });
+
+            Assert.That(getFilesCalls, Is.EqualTo(1));
+            Assert.That(results[0], Has.Count.EqualTo(1));
+            Assert.That(results[1], Is.Empty);
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_SeveralFilters_CheckEachPathOnceOnDisk()
+        {
+            var paths = new[] { Path.Combine(_root, "Src", "a.cs"), Path.Combine(_root, "Src", "b.cs") };
+            foreach (var path in paths)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, "x");
+            }
+
+            var checkedPaths = new List<string>();
+            var fileSystem = new Mock<IFileSystem>();
+            fileSystem.Setup(fs => fs.FileExists(It.IsAny<string>()))
+                      .Callback<string>(path => checkedPaths.Add(path))
+                      .Returns(true);
+
+            var results = await CreateScannerWithProvider(new FixedFileProvider(paths), fileSystem.Object)
+                .EnumerateSolutionFilesAsync(new[]
+                {
+                    new EnumerateSolutionFilesFilter { FileName = "." },
+                    new EnumerateSolutionFilesFilter { FileName = "*a*" }
+                });
+
+            Assert.That(results[0], Has.Count.EqualTo(2));
+            Assert.That(results[1], Has.Count.EqualTo(1));
+            Assert.That(checkedPaths, Has.Count.EqualTo(2));
+            Assert.That(checkedPaths, Is.Unique);
+        }
+
+        private VsSolutionFilesScanner CreateScanner(IFileSystem fileSystem = null)
         {
             var provider = new TestFileProvider(_root);
-            var dependencies = new TestVsDependencies(_root, provider);
-            return new VsSolutionFilesScanner(dependencies, new TestUiThreadGuard(), new PathResolver(), provider);
+            var dependencies = new TestVsDependencies(_root);
+            return new VsSolutionFilesScanner(dependencies, new TestUiThreadGuard(), new PathResolver(), provider, fileSystem ?? new DefaultFileSystem());
+        }
+
+        [Test]
+        public async Task EnumerateSolutionFiles_FiltersWithDifferentIncludeProjects_WalkEveryHierarchyBeforeFiltering()
+        {
+            var source = Path.Combine(_root, "Src", "a.cs");
+            var project = Path.Combine(_root, "Src", "Src.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(source));
+            File.WriteAllText(source, "x");
+            File.WriteAllText(project, "x");
+
+            // Filtering runs after the first await, off the UI thread, so every GetFiles must come before the first disk check.
+            int diskChecks = 0;
+            var walksAfterFiltering = new List<bool>();
+            var fileSystem = new Mock<IFileSystem>();
+            fileSystem.Setup(fs => fs.FileExists(It.IsAny<string>()))
+                      .Callback(() => diskChecks++)
+                      .Returns(true);
+            var provider = new Mock<ISolutionFileProvider>();
+            provider.Setup(p => p.GetFiles(It.IsAny<Microsoft.VisualStudio.Shell.Interop.IVsSolution>(), It.IsAny<bool>()))
+                    .Callback(() => walksAfterFiltering.Add(diskChecks > 0))
+                    .Returns<Microsoft.VisualStudio.Shell.Interop.IVsSolution, bool>((solution, includeProjects) => includeProjects ? new[] { source, project } : new[] { source });
+
+            var results = await CreateScannerWithProvider(provider.Object, fileSystem.Object).EnumerateSolutionFilesAsync(new[]
+            {
+                new EnumerateSolutionFilesFilter { FileName = ".", IncludeProjects = true },
+                new EnumerateSolutionFilesFilter { FileName = ".", IncludeProjects = false }
+            });
+
+            Assert.That(walksAfterFiltering, Is.EqualTo(new[] { false, false }));
+            Assert.That(results[0], Has.Count.EqualTo(2));
+            Assert.That(results[1], Has.Count.EqualTo(1));
+        }
+
+        private VsSolutionFilesScanner CreateScannerWithProvider(ISolutionFileProvider provider, IFileSystem fileSystem = null)
+        {
+            var dependencies = new TestVsDependencies(_root);
+            return new VsSolutionFilesScanner(dependencies, new TestUiThreadGuard(), new PathResolver(), provider, fileSystem ?? new DefaultFileSystem());
         }
 
 
@@ -360,10 +552,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             public IEnumerable<string> GetFiles(Microsoft.VisualStudio.Shell.Interop.IVsSolution solution, bool includeProjects = false) => Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories);
         }
 
+        private class FixedFileProvider : ISolutionFileProvider
+        {
+            private readonly string[] _paths;
+            public FixedFileProvider(params string[] paths) { _paths = paths; }
+            public IEnumerable<string> GetFiles(Microsoft.VisualStudio.Shell.Interop.IVsSolution solution, bool includeProjects = false) => _paths;
+        }
+
         private class TestVsDependencies : IVsDependencies
         {
             private readonly string _solutionDirectory;
-            private readonly ISolutionFileProvider _fileProvider;
             private readonly Microsoft.VisualStudio.Shell.Interop.IVsSolution _solution;
 
 #pragma warning disable CS0067
@@ -373,10 +571,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
 
             public bool IsSolutionOpen => true;
 
-            public TestVsDependencies(string solutionDirectory, ISolutionFileProvider fileProvider = null)
+            public TestVsDependencies(string solutionDirectory)
             {
                 _solutionDirectory = solutionDirectory;
-                _fileProvider = fileProvider;
                 // Create a mock IVsSolution
                 var solutionMock = new Mock<Microsoft.VisualStudio.Shell.Interop.IVsSolution>();
                 _solution = solutionMock.Object;
@@ -400,12 +597,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             public DTE2 GetDTE()
             {
                 return null;
-            }
-
-
-            public ISolutionFileProvider GetFileProvider()
-            {
-                return _fileProvider;
             }
         }
     }

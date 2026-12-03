@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace LMLocal.Application.Autocompletions
 {
     /// <summary>
@@ -31,5 +33,8 @@ namespace LMLocal.Application.Autocompletions
 
         /// <summary>Provider type string (e.g. "lmstudio", "openai").</summary>
         public string ProviderType { get; set; }
+
+        /// <summary>Extra HTTP headers of the provider profile, still containing the raw {chat_id} placeholder; null means the profile matched by the connection is used.</summary>
+        public IReadOnlyDictionary<string, string> Headers { get; set; }
     }
 }

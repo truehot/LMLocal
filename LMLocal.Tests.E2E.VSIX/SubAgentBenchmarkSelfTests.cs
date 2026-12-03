@@ -105,15 +105,15 @@ namespace LMLocal.Tests.E2E.VSIX
         }
 
         /// <summary>
-        /// A1.8 tests the cursor only while its term fills more than two pages of the max_results its task names,
+        /// A1.5 tests the cursor only while its term fills more than two pages of the max_results its task names,
         /// so the last match is on page 3 or later. Runs without VS or LM Studio.
         /// </summary>
         [TestMethod]
         public void ExplorerPagingScenario_NeedsThreePages()
         {
-            var count = MatchingLines(A108File, A108Text).Count;
-            Assert.IsGreaterThan(2 * A108PageSize, count,
-                $"A1.8: '{A108Text}' has {count} matching lines in {A108File}; it must exceed {2 * A108PageSize} so the last match is on page 3 or later.");
+            var count = MatchingLines(A105File, A105Text).Count;
+            Assert.IsGreaterThan(2 * A105PageSize, count,
+                $"A1.5: '{A105Text}' has {count} matching lines in {A105File}; it must exceed {2 * A105PageSize} so the last match is on page 3 or later.");
         }
 
         /// <summary>
@@ -240,7 +240,7 @@ namespace LMLocal.Tests.E2E.VSIX
         public void LocationScenarios_AreJudgedByLocationsNotByYes()
         {
             var all = BuildExplorerScenarios().Concat(BuildReviewerArchitectScenarios()).Concat(BuildBuildScenarios()).Concat(BuildKnowledgeScenarios()).ToList();
-            foreach (var id in new[] { "A1.2", "A1.3", "A1.5", "A1.16", "A1.30", "A1.32", "A1.33", "A1.34", "B1.2", "A8.2" })
+            foreach (var id in new[] { "A1.1", "A1.2", "A1.3", "A1.13", "A1.27", "A1.29", "A1.30", "A1.31", "B1.2", "A8.2" })
             {
                 var s = all.Single(x => x.Id == id);
                 Assert.IsTrue(
@@ -251,6 +251,18 @@ namespace LMLocal.Tests.E2E.VSIX
             foreach (var s in all)
                 Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(s.Prompt, @"(?i)\byes\b"),
                     s.Id + ": the prompt must not ask for a yes");
+        }
+
+        [TestMethod]
+        public void RetrieverEvidence_KeepsSelectedSourcesAndRemovesExplicitlyExcludedOnes()
+        {
+            const string answer = "Used: plan.md\n2. **Other Candidate Docs Checked & Excluded**:\n"
+                + "- ignored.md\n\n3. **Prior Decisions & Constraints**:\n- conventions.md\n- wrong-source.md";
+            var evidence = WithoutExcludedDocuments(answer);
+            Assert.IsFalse(evidence.Contains("ignored.md"));
+            Assert.IsTrue(evidence.Contains("plan.md"));
+            Assert.IsTrue(evidence.Contains("conventions.md"));
+            Assert.IsTrue(evidence.Contains("wrong-source.md"));
         }
 
         [TestMethod]

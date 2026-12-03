@@ -9,7 +9,7 @@ using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Application.ChatSession.Messages;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Application.Abstractions.Ports;
 
 namespace LMLocal.Application.ChatSession
 {
@@ -22,21 +22,27 @@ namespace LMLocal.Application.ChatSession
         /// <summary>Fallback of a tool that names no timeout of its own.</summary>
         private const int ToolExecutionTimeoutMs = 30000;
 
+        /// <summary>What the model is told, and what the card shows, when the user refuses a call.</summary>
+        private const string DeniedMessage = "User denied the tool call.";
+
         private readonly IToolExecutionManager _toolManager;
-        private readonly ISnapshotManager _snapshotManager;
+        private readonly IToolRoundSnapshots _snapshots;
         private readonly ISubAgentsParallelPolicy _parallelPolicy;
         private readonly ISubAgentsParallelRunner _parallelRunner;
+        private readonly IToolApprovalService _approvalService;
 
         public ChatToolRoundRunner(
             IToolExecutionManager toolManager,
-            ISnapshotManager snapshotManager,
+            IToolRoundSnapshots snapshots,
             ISubAgentsParallelPolicy parallelPolicy,
-            ISubAgentsParallelRunner parallelRunner)
+            ISubAgentsParallelRunner parallelRunner,
+            IToolApprovalService approvalService)
         {
             _toolManager = toolManager ?? throw new ArgumentNullException(nameof(toolManager));
-            _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
+            _snapshots = snapshots ?? throw new ArgumentNullException(nameof(snapshots));
             _parallelPolicy = parallelPolicy ?? throw new ArgumentNullException(nameof(parallelPolicy));
             _parallelRunner = parallelRunner ?? throw new ArgumentNullException(nameof(parallelRunner));
+            _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
         }
 
         /// <summary>
@@ -53,7 +59,7 @@ namespace LMLocal.Application.ChatSession
             if (calls == null || calls.Count == 0)
                 return results;
 
-            await _snapshotManager.BeginBatchAsync(ct).ConfigureAwait(false);
+            await _snapshots.BeginBatchAsync(ct).ConfigureAwait(false);
             try
             {
                 var parallelIdx = new List<int>();
@@ -161,7 +167,7 @@ namespace LMLocal.Application.ChatSession
             {
                 try
                 {
-                    await _snapshotManager.EndBatchAsync(CancellationToken.None).ConfigureAwait(false);
+                    await _snapshots.EndBatchAsync(CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception batchEx)
                 {
@@ -197,21 +203,24 @@ namespace LMLocal.Application.ChatSession
             }).ConfigureAwait(false);
 
             ToolExecutionResult toolResult;
-            using (var toolCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+
+            // The approval wait sits before the timeout starts, so a user who takes a minute to answer does not eat the
+            // time the tool itself is allowed to run.
+            if (await _approvalService
+                .RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, onMessage, ct)
+                .ConfigureAwait(false))
             {
-                var toolTimeout = _toolManager.GetToolTimeout(toolCall.FunctionName) ?? TimeSpan.FromMilliseconds(ToolExecutionTimeoutMs);
-                toolCts.CancelAfter(toolTimeout);
-
-                var stepProgress = new ToolActivityForwarder(uiCallId, onMessage);
-                toolResult = await _toolManager.ExecuteToolAsync(toolCall, toolCts.Token, stepProgress, null, usageContext).ConfigureAwait(false);
-
-                if (toolCts.IsCancellationRequested && !ct.IsCancellationRequested && !toolResult.IsSuccess)
+                toolResult = await ExecuteApprovedToolAsync(toolCall, uiCallId, onMessage, ct, usageContext).ConfigureAwait(false);
+            }
+            else
+            {
+                toolResult = new ToolExecutionResult
                 {
-                    var timeoutText = $"Tool '{toolCall.FunctionName}' timed out after {(int)toolTimeout.TotalSeconds} s.";
-                    toolResult.Error = timeoutText;
-                    toolResult.Result = null;
-                    toolResult.UserMessage = timeoutText;
-                }
+                    ToolId = toolCall.CallId,
+                    ToolName = toolCall.FunctionName,
+                    Error = DeniedMessage,
+                    UserMessage = DeniedMessage
+                };
             }
 
             ct.ThrowIfCancellationRequested();
@@ -229,18 +238,46 @@ namespace LMLocal.Application.ChatSession
             return toolResult;
         }
 
+        /// <summary>
+        /// Runs an approved call with its own timeout while forwarding its progress steps, and turns a timeout into the
+        /// error of the result.
+        /// </summary>
+        private async Task<ToolExecutionResult> ExecuteApprovedToolAsync(
+            ToolCallRecord toolCall,
+            string uiCallId,
+            Func<SessionMessage, Task> onMessage,
+            CancellationToken ct,
+            UsageCallContext usageContext)
+        {
+            using (var toolCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                var toolTimeout = _toolManager.GetToolTimeout(toolCall.FunctionName) ?? TimeSpan.FromMilliseconds(ToolExecutionTimeoutMs);
+                toolCts.CancelAfter(toolTimeout);
+
+                var stepProgress = new ToolActivityForwarder(uiCallId, onMessage);
+                var toolResult = await _toolManager.ExecuteToolAsync(toolCall, toolCts.Token, stepProgress, null, usageContext).ConfigureAwait(false);
+
+                if (toolCts.IsCancellationRequested && !ct.IsCancellationRequested && !toolResult.IsSuccess)
+                {
+                    var timeoutText = $"Tool '{toolCall.FunctionName}' timed out after {(int)toolTimeout.TotalSeconds} s.";
+                    toolResult.Error = timeoutText;
+                    toolResult.Result = null;
+                    toolResult.UserMessage = timeoutText;
+                }
+
+                return toolResult;
+            }
+        }
+
         private async Task SendSnapshotUpdateAsync(Func<SessionMessage, Task> onMessage)
         {
             try
             {
-                var changedFiles = await _snapshotManager.GetChangedFilesWithStatusAsync().ConfigureAwait(false);
+                var changedFiles = await _snapshots.GetChangedFilesAsync().ConfigureAwait(false);
 
                 var message = new SessionSnapshotMessage
                 {
-                    ChangedFiles = changedFiles
-                        .Where(f => f != null)
-                        .Select(f => new SessionFileChange { RelativePath = f.RelativePath, Status = f.Status })
-                        .ToList(),
+                    ChangedFiles = changedFiles?.ToList() ?? new List<SessionFileChange>(),
                 };
 
                 await onMessage(message).ConfigureAwait(false);

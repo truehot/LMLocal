@@ -8,6 +8,7 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
 using LMLocal.Application.ChatSession.Messages;
+using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
@@ -37,6 +38,9 @@ namespace LMLocal.Infrastructure.WebView
 
         /// <summary>Stops the current text generation process and active tools.</summary>
         Task StopExecutionAsync();
+
+        /// <summary>Answers the approval card of a tool call that is waiting for the user's decision.</summary>
+        Task<bool> ResolveToolApprovalAsync(string callId, string decision);
 
         /// <summary>Loads the snapshot of changed files.</summary>
         Task<bool> GetSnapshotAsync();
@@ -75,6 +79,7 @@ namespace LMLocal.Infrastructure.WebView
         private readonly IVsDependencies _vsDependencies;
         private readonly ISettingsManager _settingsManager;
         private readonly Func<IReviewWindowService> _reviewWindow;
+        private readonly IToolApprovalService _approvalService;
 
         internal WebViewBridge(
             IWebViewScriptExecutor scriptExecutor,
@@ -84,10 +89,12 @@ namespace LMLocal.Infrastructure.WebView
             ISnapshotManager snapshotManager,
             IVsDependencies vsDependencies,
             ISettingsManager settingsManager,
-            Func<IReviewWindowService> reviewWindow)
+            Func<IReviewWindowService> reviewWindow,
+            IToolApprovalService approvalService)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _reviewWindow = reviewWindow ?? throw new ArgumentNullException(nameof(reviewWindow));
+            _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
             _scriptExecutor = scriptExecutor ?? throw new ArgumentNullException(nameof(scriptExecutor));
             _activeDocumentTool = activeDocumentTool ?? throw new ArgumentNullException(nameof(activeDocumentTool));
             _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
@@ -201,6 +208,42 @@ namespace LMLocal.Infrastructure.WebView
             InternalLogger.Info("StopExecutionAsync called");
             _sessionManager.TryStopSession();
             return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Answers the approval card of a tool call: <paramref name="decision"/> is "once", "session", "always" or
+        /// "deny"; false when it is something else or the call is no longer waiting.
+        /// </summary>
+        public Task<bool> ResolveToolApprovalAsync(string callId, string decision)
+        {
+            ToolApprovalDecision parsed;
+
+            if (!TryParseApprovalDecision(decision, out parsed))
+                return Task.FromResult(false);
+
+            return Task.FromResult(_approvalService.Resolve(callId, parsed));
+        }
+
+        private static bool TryParseApprovalDecision(string decision, out ToolApprovalDecision result)
+        {
+            switch ((decision ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "once":
+                    result = ToolApprovalDecision.Once;
+                    return true;
+                case "session":
+                    result = ToolApprovalDecision.Session;
+                    return true;
+                case "always":
+                    result = ToolApprovalDecision.Always;
+                    return true;
+                case "deny":
+                    result = ToolApprovalDecision.Deny;
+                    return true;
+                default:
+                    result = default(ToolApprovalDecision);
+                    return false;
+            }
         }
 
         /// <summary>

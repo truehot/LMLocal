@@ -7,7 +7,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using Moq;
 using NUnit.Framework;

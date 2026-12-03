@@ -2,6 +2,7 @@
 import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, stopRunningTools } from '@app/chat/tool.status.js';
 import { describeToolCall, stepActivity, formatAgentNames } from '@app/lib/tool.activity.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
+import { createToolApproval, removeToolApproval } from '@app/chat/tool.approval.js';
 
 /** How long one activity stays in the header: a single tool lasts milliseconds and several run per round. */
 const HEADER_LABEL_MIN_MS = 1500;
@@ -50,6 +51,7 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
                 ${stepHtml}
             </div>
         </div>
+        <div class="tool-approval-slot" data-element="tool-approval-slot"></div>
         <div class="ai-final-response" data-element="final-response" style="display: none;"></div>
         </div>`;
 
@@ -66,6 +68,7 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
     let collapsibleBlock = element.querySelector('[data-element="collapsible-block"]');
     let collapsibleContent = element.querySelector('[data-element="collapsible-content"]');
     let finalResponseEl = element.querySelector('[data-element="final-response"]');
+    let approvalSlot = element.querySelector('[data-element="tool-approval-slot"]');
     let finishPromise = null;
 
     let headerLabel = null;
@@ -260,6 +263,7 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
         collapsibleContent = null;
         currentStepElement = null;
         finalResponseEl = null;
+        approvalSlot = null;
         finishPromise = null;
         wrapped = false;
         _isFinalRound = false;
@@ -354,8 +358,19 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
         },
 
         finishTooling: (callId, withError, message) => {
+            removeToolApproval(approvalSlot, callId);
             finishToolStatus(elements.toolContainer, callId, withError, message);
             untrackRunningCall(callId);
+        },
+
+        /** The card sits under the group, like the Stopped badge, so the group stays as the display mode left it. */
+        showToolApproval: (approval) => {
+            const card = approvalSlot ? createToolApproval(approval) : null;
+            if (!card) return false;
+
+            removeToolApproval(approvalSlot, approval.CallId);
+            approvalSlot.appendChild(card);
+            return true;
         },
 
         updateToolGroup: (groupId, completed, total) => {
@@ -371,6 +386,7 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
             stopThoughts();
             stopHeaderActivity();
             headerDone = true;
+            removeToolApproval(approvalSlot);
             stopRunningTools(elements.toolContainer);
 
             if (finalResponseEl) {

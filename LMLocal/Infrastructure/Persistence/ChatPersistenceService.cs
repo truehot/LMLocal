@@ -338,71 +338,60 @@ namespace LMLocal.Infrastructure.Persistence
             }
         }
 
-        /// <summary>
-        /// Reads all lines from a file via IFileSystem.
-        /// </summary>
-        private async Task<List<string>> ReadAllLinesAsync(string filePath, CancellationToken cancellationToken)
-        {
-            try
-            {
-                string content = await _fileSystem.ReadAllTextWithSharedReadAsync(filePath, cancellationToken).ConfigureAwait(false);
-                if (string.IsNullOrEmpty(content))
-                    return new List<string>();
-
-                return new List<string>(content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None));
-            }
-            catch (FileNotFoundException)
-            {
-                return new List<string>();
-            }
-        }
-
-        /// <summary>
-        /// Enumerates the newest jsonl files (max ChatLogSerializer.MaxJsonlFilesToScan), parsing each non-empty line into a JObject and grouping the results per file in forward line order.
-        /// </summary>
-        private async Task<List<JsonlFile>> ReadJsonlFilesAsync(CancellationToken cancellationToken)
+        /// <summary>Enumerates the newest jsonl files (max ChatLogSerializer.MaxJsonlFilesToScan) and reads and parses them line by line on one pool thread, because the callers run on different threads; a file that cannot be read is logged and skipped.</summary>
+        private Task<List<JsonlFile>> ReadJsonlFilesAsync(CancellationToken cancellationToken)
         {
             var files = (_fileSystem.GetFiles(_chatHistoryDir, "*.jsonl") ?? Array.Empty<string>())
                          .OrderByDescending(f => f, StringComparer.Ordinal)
                          .Take(ChatLogSerializer.MaxJsonlFilesToScan)
                          .ToList();
 
-            var result = new List<JsonlFile>(files.Count);
-
-            foreach (string filePath in files)
+            return Task.Run(async () =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                var result = new List<JsonlFile>(files.Count);
 
-                try
+                foreach (string filePath in files)
                 {
-                    var lines = await ReadAllLinesAsync(filePath, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                    var parsed = new List<JObject>(lines.Count);
-                    foreach (string line in lines)
+                    try
                     {
-                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        var parsed = new List<JObject>();
 
-                        JObject obj;
-                        try { obj = ChatLogSerializer.ParseLine(line); }
-                        catch { continue; }
+                        await _fileSystem.ReadLinesAsync(filePath, (lineNumber, line) =>
+                        {
+                            if (string.IsNullOrWhiteSpace(line)) return;
 
-                        parsed.Add(obj);
+                            JObject obj;
+                            try { obj = ChatLogSerializer.ParseLine(line); }
+                            catch { return; }
+
+                            parsed.Add(obj);
+                        }, cancellationToken).ConfigureAwait(false);
+
+                        result.Add(new JsonlFile
+                        {
+                            FilePath = filePath,
+                            FileName = Path.GetFileName(filePath),
+                            Lines = parsed
+                        });
                     }
-
-                    result.Add(new JsonlFile
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
-                        FilePath = filePath,
-                        FileName = Path.GetFileName(filePath),
-                        Lines = parsed
-                    });
+                        throw;
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        InternalLogger.Info($"Chat history file '{filePath}' was deleted after the listing; skipped.");
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error($"Error reading chat history file '{filePath}'", ex);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    InternalLogger.Error($"Error reading chat history file '{filePath}'", ex);
-                }
-            }
 
-            return result;
+                return result;
+            }, cancellationToken);
         }
 
         /// <summary>

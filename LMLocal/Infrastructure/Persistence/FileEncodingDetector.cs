@@ -54,6 +54,15 @@ namespace LMLocal.Infrastructure.Persistence
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         private static readonly Encoding Utf32Be = new UTF32Encoding(bigEndian: true, byteOrderMark: true);
 
+        [ThreadStatic]
+        private static byte[] _probeBuffer;
+
+        /// <summary>
+        /// Probe buffer of the calling thread. Detection is synchronous and never keeps the buffer, so a call on another
+        /// thread cannot see it and a sequence of calls on one thread reuses a single 8 KB array.
+        /// </summary>
+        private static byte[] ProbeBuffer => _probeBuffer ?? (_probeBuffer = new byte[ProbeSize]);
+
         /// <summary>
         /// Detects the encoding of the stream's content and leaves the stream positioned after the preamble, ready for a decoder that does not detect byte order marks on its own.
         /// </summary>
@@ -63,7 +72,7 @@ namespace LMLocal.Infrastructure.Persistence
             if (!stream.CanSeek) throw new ArgumentException("Stream must be seekable.", nameof(stream));
 
             long origin = stream.Position;
-            byte[] buffer = new byte[ProbeSize];
+            byte[] buffer = ProbeBuffer;
             int read = 0;
             bool reachedEnd = false;
             while (read < buffer.Length)

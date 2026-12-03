@@ -55,7 +55,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
         public List<JsImport> ImportRecords { get; set; } = new List<JsImport>();
         public HashSet<string> Exports { get; set; } = new HashSet<string>(StringComparer.Ordinal); // exported names
         public List<string> Notes { get; set; } = new List<string>(); // non-fatal warnings
-        public string SourceText { get; set; }
 
         /// <summary>
         /// Dedup keys for declarations ("name:line:column").
@@ -71,12 +70,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
         private static readonly ParserOptions ParserOptions = ParserOptions.Default;
 
         /// <summary>
-        /// Parses the given JS source and returns the extracted symbols.
+        /// Parses the given JS source and returns the extracted symbols; with <paramref name="lineTextFor"/> set, only records with that name carry their source line.
         /// </summary>
-        public JsFileParseResult Parse(string filePath, string content)
+        public JsFileParseResult Parse(string filePath, string content, string lineTextFor = null)
         {
             if (string.IsNullOrEmpty(content))
-                return new JsFileParseResult { FilePath = filePath, SourceText = string.Empty };
+                return new JsFileParseResult { FilePath = filePath };
 
             Node program;
             try
@@ -98,16 +97,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
 
             var result = new JsFileParseResult
             {
-                FilePath = filePath,
-                SourceText = content
+                FilePath = filePath
             };
 
-            Traverse(program, result);
+            Traverse(program, result, LineTextIndex.Create(content, lineTextFor));
 
             return result;
         }
 
-        private void Traverse(Node node, JsFileParseResult result, Node parent = null)
+        private void Traverse(Node node, JsFileParseResult result, LineTextIndex lineText, Node parent = null)
         {
             if (node == null)
                 return;
@@ -136,19 +134,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
                     HandleClassDecl((ClassDeclaration)node, result);
                     break;
                 case NodeType.CallExpression:
-                    HandleCall((CallExpression)node, result);
+                    HandleCall((CallExpression)node, result, lineText);
                     break;
                 case NodeType.NewExpression:
-                    HandleNew((NewExpression)node, result);
+                    HandleNew((NewExpression)node, result, lineText);
                     break;
                 case NodeType.AssignmentExpression:
                     HandleAssignment((AssignmentExpression)node, result);
                     break;
                 case NodeType.ImportExpression:
-                    HandleDynamicImport((ImportExpression)node, result);
+                    HandleDynamicImport((ImportExpression)node, result, lineText);
                     break;
                 case NodeType.MemberExpression:
-                    HandleMemberExpression((MemberExpression)node, result, parent);
+                    HandleMemberExpression((MemberExpression)node, result, lineText, parent);
                     break;
                 case NodeType.ObjectExpression:
                     HandleObjectExpression((ObjectExpression)node, result);
@@ -160,14 +158,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
                     HandleClassProperty((PropertyDefinition)node, result);
                     break;
                 case NodeType.Identifier:
-                    HandleIdentifier((Identifier)node, result, parent);
+                    HandleIdentifier((Identifier)node, result, lineText, parent);
                     break;
             }
 
             foreach (var child in node.ChildNodes)
             {
                 if (child != null)
-                    Traverse(child, result, node);
+                    Traverse(child, result, lineText, node);
             }
         }
 
@@ -363,7 +361,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             AddDeclaration(result, name, GetLocation(node), "class_property", node.Type.ToString());
         }
 
-        private static void HandleCall(CallExpression node, JsFileParseResult result)
+        private static void HandleCall(CallExpression node, JsFileParseResult result, LineTextIndex lineText)
         {
             string name = null;
             string context = null;
@@ -384,10 +382,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             if (string.IsNullOrEmpty(name))
                 return;
 
-            AddCall(result, name, GetLocation(node), context, objectName);
+            AddCall(result, lineText, name, GetLocation(node), context, objectName);
         }
 
-        private static void HandleNew(NewExpression node, JsFileParseResult result)
+        private static void HandleNew(NewExpression node, JsFileParseResult result, LineTextIndex lineText)
         {
             string name = null;
             string context = null;
@@ -408,7 +406,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             if (string.IsNullOrEmpty(name))
                 return;
 
-            AddCall(result, name, GetLocation(node), context, objectName);
+            AddCall(result, lineText, name, GetLocation(node), context, objectName);
         }
 
         private static void HandleAssignment(AssignmentExpression node, JsFileParseResult result)
@@ -423,11 +421,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             }
         }
 
-        private static void HandleDynamicImport(ImportExpression node, JsFileParseResult result)
+        private static void HandleDynamicImport(ImportExpression node, JsFileParseResult result, LineTextIndex lineText)
         {
             if (node.Source is StringLiteral literal)
             {
-                AddCall(result, literal.Value, GetLocation(node), "dynamic_import");
+                AddCall(result, lineText, literal.Value, GetLocation(node), "dynamic_import");
             }
             else
             {
@@ -442,7 +440,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
         ///   obj["UIText"]  → "property_access" + IsComputed (static name via brackets)
         ///   obj.foo() / new obj.foo() — skipped: already recorded as member_call/member_new.
         /// </summary>
-        private static void HandleMemberExpression(MemberExpression node, JsFileParseResult result, Node parent)
+        private static void HandleMemberExpression(MemberExpression node, JsFileParseResult result, LineTextIndex lineText, Node parent)
         {
             if (parent is CallExpression callExpr && ReferenceEquals(callExpr.Callee, node))
                 return;
@@ -456,12 +454,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
                 if (node.Property is Identifier propId)
                 {
                     // obj[UIText] — reading the symbol UIText (a variable), not a static property name.
-                    AddCall(result, propId.Name, GetLocation(node), "computed_key", objectPath, computed: true);
+                    AddCall(result, lineText, propId.Name, GetLocation(node), "computed_key", objectPath, computed: true);
                 }
                 else if (node.Property is StringLiteral str)
                 {
                     // obj["UIText"] — static property name via brackets.
-                    AddCall(result, str.Value, GetLocation(node), "property_access", objectPath, computed: true);
+                    AddCall(result, lineText, str.Value, GetLocation(node), "property_access", objectPath, computed: true);
                 }
                 // Any other dynamic key (a[i + 1] etc.) — cannot be resolved statically.
                 return;
@@ -472,13 +470,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             if (string.IsNullOrEmpty(propertyName))
                 return;
 
-            AddCall(result, propertyName, GetLocation(node), "property_access", objectPath, computed: false);
+            AddCall(result, lineText, propertyName, GetLocation(node), "property_access", objectPath, computed: false);
         }
 
         /// <summary>
         /// Bare Identifier usage — a read/write of a variable (e.g. argument foo(UIText)).
         /// </summary>
-        private static void HandleIdentifier(Identifier node, JsFileParseResult result, Node parent)
+        private static void HandleIdentifier(Identifier node, JsFileParseResult result, LineTextIndex lineText, Node parent)
         {
             if (string.IsNullOrEmpty(node.Name))
                 return;
@@ -514,7 +512,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             if (parent is ExportSpecifier)
                 return;
 
-            AddCall(result, node.Name, GetLocation(node), "identifier");
+            AddCall(result, lineText, node.Name, GetLocation(node), "identifier");
         }
 
         private static void CollectDeclarationNames(Node declaration, JsFileParseResult result, string declarationType)
@@ -611,29 +609,71 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
             });
         }
 
-        private static void AddCall(JsFileParseResult result, string name, (int Line, int Column) location, string context, string objectName = null, bool computed = false)
+        private static void AddCall(JsFileParseResult result, LineTextIndex lineText, string name, (int Line, int Column) location, string context, string objectName = null, bool computed = false)
         {
             if (string.IsNullOrEmpty(name))
                 return;
-
-            string lineText = string.Empty;
-            if (!string.IsNullOrEmpty(result.SourceText))
-            {
-                var lines = result.SourceText.Split('\n');
-                if (location.Line - 1 >= 0 && location.Line - 1 < lines.Length)
-                    lineText = lines[location.Line - 1].Trim();
-            }
 
             result.Calls.Add(new JsCall
             {
                 Name = name,
                 LineNumber = location.Line,
                 Column = location.Column,
-                LineText = lineText,
+                LineText = lineText.GetLineText(location.Line, name),
                 Context = context,
                 ObjectName = objectName,
                 IsComputed = computed
             });
+        }
+
+        /// <summary>Line starts of the parsed text, so that a record takes its own source line without splitting the whole file.</summary>
+        internal sealed class LineTextIndex
+        {
+            private readonly string _text;
+            private readonly int[] _lineStarts;
+            private readonly string _onlyName;
+
+            private LineTextIndex(string text, int[] lineStarts, string onlyName)
+            {
+                _text = text;
+                _lineStarts = lineStarts;
+                _onlyName = onlyName;
+            }
+
+            /// <summary>Indexes the line starts of <paramref name="text"/>; with <paramref name="onlyName"/> set, only a record with that name gets its line text.</summary>
+            public static LineTextIndex Create(string text, string onlyName)
+            {
+                int count = 1;
+                foreach (char c in text)
+                {
+                    if (c == '\n')
+                        count++;
+                }
+
+                var lineStarts = new int[count];
+                int next = 1;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    if (text[i] == '\n')
+                        lineStarts[next++] = i + 1;
+                }
+
+                return new LineTextIndex(text, lineStarts, onlyName);
+            }
+
+            /// <summary>The trimmed <paramref name="line"/> (1-based) that holds the record named <paramref name="name"/>; empty for another name or a line outside the text.</summary>
+            public string GetLineText(int line, string name)
+            {
+                if (_onlyName != null && !string.Equals(name, _onlyName, StringComparison.OrdinalIgnoreCase))
+                    return string.Empty;
+
+                if (line < 1 || line > _lineStarts.Length)
+                    return string.Empty;
+
+                int start = _lineStarts[line - 1];
+                int end = line < _lineStarts.Length ? _lineStarts[line] - 1 : _text.Length;
+                return _text.Substring(start, end - start).Trim();
+            }
         }
 
         private static (int Line, int Column) GetLocation(Node node)

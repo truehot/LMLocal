@@ -11,7 +11,7 @@ using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using static LMLocal.Core.Common.Pluralizer;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -109,14 +109,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (files.Count == 0)
                     return Success(new List<KnowledgeMatchResult>(), 0, KnowledgeSearchOutcome.NoFiles);
 
-                string[] partialTerms = KnowledgeScorer.TokenizeQuery(query).Length > 1
-                    ? KnowledgePartialMatcher.GetSignificantTerms(query)
-                    : Array.Empty<string>();
-                if (partialTerms.Length < 2)
-                    partialTerms = Array.Empty<string>();
+                var knowledgeQuery = new KnowledgeQuery(query);
+                string[] partialTerms = knowledgeQuery.PartialTerms;
                 var foundTerms = new bool[partialTerms.Length];
 
                 var results = new List<ScoredFile>();
+                int retainedCount = Math.Min(maxResults, KnowledgePartialMatcher.MaxResults);
+                var retainedContent = new List<ScoredFile>(retainedCount);
 
                 foreach (var file in files)
                 {
@@ -124,9 +123,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                     try
                     {
-                        var match = await ScoreFileAsync(file, query, partialTerms, foundTerms, solutionDir, cancellationToken).ConfigureAwait(false);
+                        var match = await ScoreFileAsync(file, knowledgeQuery, foundTerms, solutionDir, cancellationToken).ConfigureAwait(false);
                         if (match != null)
+                        {
                             results.Add(match);
+                            if (match.Partial != null)
+                                RetainPartialContent(retainedContent, match, retainedCount);
+                        }
                     }
                     catch (OperationCanceledException)
                     {
@@ -141,25 +144,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (results.Count == 0)
                     return Success(new List<KnowledgeMatchResult>(), 0, KnowledgeSearchOutcome.NoMatches);
 
-                results.Sort((x, y) =>
-                {
-                    var a = x.Result;
-                    var b = y.Result;
-
-                    int c = b.Kind.CompareTo(a.Kind);
-                    if (c != 0) return c;
-
-                    c = b.SubScore.CompareTo(a.SubScore);
-                    if (c != 0) return c;
-
-                    c = b.TieBreakScore.CompareTo(a.TieBreakScore);
-                    if (c != 0) return c;
-
-                    c = b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc);
-                    if (c != 0) return c;
-
-                    return string.CompareOrdinal(a.FilePath, b.FilePath);
-                });
+                results.Sort(CompareScoredFiles);
 
                 results = KeepBestPartialResults(results);
                 var top = results.Take(maxResults).ToList();
@@ -169,7 +154,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 {
                     if (scored.Partial == null)
                         continue;
-                    FillPartialDetails(scored, partialTerms);
+                    FillPartialDetails(scored, knowledgeQuery);
                     hasPartial = true;
                 }
 
@@ -283,8 +268,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         private async Task<ScoredFile> ScoreFileAsync(
             KnowledgeFileEntry file,
-            string query,
-            string[] partialTerms,
+            KnowledgeQuery query,
             bool[] foundTerms,
             string solutionDir,
             CancellationToken cancellationToken)
@@ -296,9 +280,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             var score = KnowledgeScorer.Score(fileName, normalized, query);
 
             KnowledgePartialMatch partial = null;
-            if (partialTerms.Length > 0)
+            if (query.PartialTerms.Length > 0)
             {
-                partial = KnowledgePartialMatcher.Analyze(fileName, normalized, partialTerms);
+                partial = KnowledgePartialMatcher.Analyze(fileName, normalized, query);
                 for (int i = 0; i < foundTerms.Length; i++)
                 {
                     if (partial.PresentTerms[i])
@@ -339,13 +323,50 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Builds the snippet, line, heading and matched_terms of a fallback result that made it into the response.
         /// </summary>
-        private static void FillPartialDetails(ScoredFile scored, string[] partialTerms)
+        private static void FillPartialDetails(ScoredFile scored, KnowledgeQuery query)
         {
-            var details = KnowledgePartialMatcher.BuildDetails(scored.Content, scored.Partial, partialTerms, SnippetRadius);
+            var details = KnowledgePartialMatcher.BuildDetails(scored.Content, scored.Partial, query.PartialTerms, query.PartialStems, SnippetRadius);
             scored.Result.Snippet = KnowledgeScorer.BuildSnippet(scored.Content, details.CenterIndex, SnippetRadius);
             scored.Result.LineNumber = details.Line;
             scored.Result.Heading = details.Heading;
             scored.Result.MatchedTerms = details.MatchedTerms;
+        }
+
+        private static int CompareScoredFiles(ScoredFile x, ScoredFile y)
+        {
+            var a = x.Result;
+            var b = y.Result;
+
+            int c = b.Kind.CompareTo(a.Kind);
+            if (c != 0) return c;
+
+            c = b.SubScore.CompareTo(a.SubScore);
+            if (c != 0) return c;
+
+            c = b.TieBreakScore.CompareTo(a.TieBreakScore);
+            if (c != 0) return c;
+
+            c = b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc);
+            if (c != 0) return c;
+
+            return string.CompareOrdinal(a.FilePath, b.FilePath);
+        }
+
+        /// <summary>
+        /// Keeps the text of the fallback candidates that can still reach the response. A file path is unique, so the comparison is a total order and the candidate dropped here is exactly one that does not fit.
+        /// </summary>
+        private static void RetainPartialContent(List<ScoredFile> retained, ScoredFile scored, int capacity)
+        {
+            int index = retained.Count;
+            while (index > 0 && CompareScoredFiles(retained[index - 1], scored) > 0)
+                index--;
+
+            retained.Insert(index, scored);
+            if (retained.Count <= capacity)
+                return;
+
+            retained[retained.Count - 1].ReleaseContent();
+            retained.RemoveAt(retained.Count - 1);
         }
 
         private KnowledgeMatchResult BuildResult(
@@ -471,13 +492,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             public KnowledgeMatchResult Result { get; }
             public KnowledgePartialMatch Partial { get; }
-            public string Content { get; }
+            public string Content { get; private set; }
 
             public ScoredFile(KnowledgeMatchResult result, KnowledgePartialMatch partial, string content)
             {
                 Result = result;
                 Partial = partial;
                 Content = content;
+            }
+
+            /// <summary>
+            /// Drops the text of a fallback candidate that can no longer reach the response, so that the scanned files do not stay in memory.
+            /// </summary>
+            public void ReleaseContent()
+            {
+                Content = null;
             }
         }
     }

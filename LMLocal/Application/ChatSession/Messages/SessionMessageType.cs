@@ -27,6 +27,9 @@
         /// <summary>Tool execution completed.</summary>
         StreamToolEnd,
 
+        /// <summary>A tool call waits for the user's approval; the answer comes back through the approval service.</summary>
+        StreamToolApproval,
+
         /// <summary>A parallel SubAgent fan-out group has started.</summary>
         StreamToolGroupStart,
 

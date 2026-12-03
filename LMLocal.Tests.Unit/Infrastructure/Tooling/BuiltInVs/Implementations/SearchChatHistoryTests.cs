@@ -8,7 +8,8 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using Moq;
 using Newtonsoft.Json;
@@ -65,6 +66,29 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private static string InsertFile(string path, string content)
         {
             return MarkdownCodeBlockFormatter.FormatFileAsMarkdown(content, path);
+        }
+
+        private static ChatToolCall Call(string id, string name, string arguments)
+        {
+            return new ChatToolCall { Id = id, Name = name, Arguments = arguments };
+        }
+
+        private static ChatLogEntry CallMsg(IReadOnlyList<ChatToolCall> toolCalls, int minute)
+        {
+            return new ChatLogEntry
+            {
+                Message = new ChatMessage("assistant", string.Empty) { ToolCalls = toolCalls },
+                TimestampUtc = T0.AddMinutes(minute)
+            };
+        }
+
+        private static ChatLogEntry ToolResult(string toolCallId, string content, int minute)
+        {
+            return new ChatLogEntry
+            {
+                Message = new ChatMessage("tool", content, toolCallId),
+                TimestampUtc = T0.AddMinutes(minute)
+            };
         }
 
         private void SetupSessions(params ChatSessionLog[] sessions)
@@ -871,6 +895,48 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             };
 
             Assert.That(_tool.GetCompletionMessage(resp), Does.Contain("disabled"));
+        }
+
+        // ---------------------------------------------------------------
+        // files: paths of the turn's calls, query words first.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void Execute_Files_ResolveBareNamesFromTheTurnCalls()
+        {
+            SetupSessions(Log("s1",
+                Msg("user", "how does the scorer work?", 0),
+                CallMsg(new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"LMLocal/Search/ChatHistoryScorer.cs\"}") }, 1),
+                ToolResult("call-1", "{\"success\":true,\"file_path\":\"LMLocal/Search/ChatHistoryScorer.cs\"}", 2),
+                Msg("assistant", "It is in ChatHistoryScorer.cs.", 3)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "scorer" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "LMLocal/Search/ChatHistoryScorer.cs" }),
+                "an answer that names a bare name is turned into the path the turn read");
+        }
+
+        [Test]
+        public void Execute_Files_PutQueryMatchingPathsFirst()
+        {
+            SetupSessions(Log("s1",
+                Msg("user", "look at the parser", 0),
+                CallMsg(new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"src/Parser.cs\"}") }, 1),
+                ToolResult("call-1", "{\"success\":true}", 2),
+                Msg("assistant", "Done, see Docs/notes.md.", 3)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "parser" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "src/Parser.cs", "Docs/notes.md" }));
+        }
+
+        [Test]
+        public void SessionsCacheKey_IsVersioned()
+        {
+            Assert.That(SearchChatHistory.SessionsCacheKey, Is.EqualTo("chat_history_sessions|v3"),
+                "a session projected by an older build must not be reused");
         }
     }
 }

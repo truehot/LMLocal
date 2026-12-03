@@ -359,11 +359,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
-        public void QualifiedNameNote_PlainName_IsNull_AndANotFoundMemberSaysWhatToDo()
+        public void SymbolSearchNote_ClarifiesMissingSymbolsAndQualifiedNames()
         {
-            Assert.That(GetSymbolInfo.BuildQualifiedNameNote("ToolCalls", "ToolCalls", null, true), Is.Null);
-            Assert.That(GetSymbolInfo.BuildQualifiedNameNote("ChatMessage.ToolCalls", "ToolCalls", "ChatMessage", true), Does.Contain("member 'ToolCalls' of 'ChatMessage'"));
-            Assert.That(GetSymbolInfo.BuildQualifiedNameNote("Chat.ToolCalls", "ToolCalls", "Chat", false), Does.Contain("no such member was found").And.Contain("symbol_name 'ToolCalls' alone"));
+            Assert.That(GetSymbolInfo.BuildSymbolSearchNote("ToolCalls", "ToolCalls", null, true), Is.Null);
+            Assert.That(GetSymbolInfo.BuildSymbolSearchNote("Absent", "Absent", null, false), Does.Contain("'Absent' was not found in the searched scope"));
+            Assert.That(GetSymbolInfo.BuildSymbolSearchNote("ChatMessage.ToolCalls", "ToolCalls", "ChatMessage", true), Does.Contain("member 'ToolCalls' of 'ChatMessage'"));
+            Assert.That(GetSymbolInfo.BuildSymbolSearchNote("Chat.ToolCalls", "ToolCalls", "Chat", false), Does.Contain("no such member was found").And.Contain("symbol_name 'ToolCalls' alone"));
         }
 
         // A1.29: symbol_name + symbol_names + include_references went to the definitions-only mode silently, and the empty references read as "0 usages".

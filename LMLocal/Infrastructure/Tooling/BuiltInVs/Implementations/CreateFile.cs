@@ -24,6 +24,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private const string FilePathParameter = "file_path";
         private const string ContentParameter = "content";
         private const string CopyFromParameter = "copy_from";
+        private const string EncodingParameter = "encoding";
+        private const string Utf8Encoding = "utf-8";
+        private const string Utf8BomEncoding = "utf-8-bom";
+        private const string Utf8Alias = "utf8";
+        private const string Utf8BomAlias = "utf8-bom";
+        private const string EncodingIgnoredNote = "encoding was ignored: copy_from copies the file byte-for-byte, so encoding, BOM and line endings come from the source.";
         private readonly IVsDependencies _vsDependencies;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
@@ -46,7 +52,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to solution root. A copy is a new file in the project, so in SDK-style projects it joins the compilation immediately — rename the namespace/type names next. After creating .cs files, use set_file_project_status to register them in the .csproj project.",
+                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. New files are UTF-8 without BOM unless encoding is 'utf-8-bom'; line endings are always CRLF; encoding is ignored with copy_from. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to solution root. A copy is a new file in the project, so in SDK-style projects it joins the compilation immediately — rename the namespace/type names next. After creating .cs files, use set_file_project_status to register them in the .csproj project.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -54,7 +60,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     {
                         { FilePathParameter, new ToolDetails { Type = "string", Description = "Relative path to file to create." } },
                         { ContentParameter, new ToolDetails { Type = "string", Description = "Initial content for the file. Required unless copy_from is passed." } },
-                        { CopyFromParameter, new ToolDetails { Type = "string", Description = "Relative path to an existing file to copy byte-for-byte (same format as file_path). Requires content to be omitted." } }
+                        { CopyFromParameter, new ToolDetails { Type = "string", Description = "Relative path to an existing file to copy byte-for-byte (same format as file_path). Requires content to be omitted." } },
+                        { EncodingParameter, new ToolDetails { Type = "string", Description = "How the new file is written: 'utf-8' — UTF-8 without BOM, 'utf-8-bom' — UTF-8 with BOM. Optional; omit or leave empty for the default (UTF-8 without BOM). Ignored with copy_from — a copy keeps the source bytes." } }
                     },
                     Required = new List<string> { FilePathParameter }
                 }
@@ -69,7 +76,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (pruneRejection != null)
                     return ErrorReponse(pruneRejection);
 
-                var (filePath, content, copyFrom, error) = ExtractAndValidateParameters(parameters);
+                var (filePath, content, copyFrom, hasBom, encodingIgnored, error) = ExtractAndValidateParameters(parameters);
                 if (!string.IsNullOrEmpty(error))
                     return ErrorReponse(error);
 
@@ -132,11 +139,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 _fileSystem.EnsureDirectoryExistsForFile(absolutePath);
 
                 if (copyFrom != null)
-                    return await CopyFromExistingFileAsync(filePath, absolutePath, copyFrom, absoluteSourcePath, solutionDir, cancellationToken).ConfigureAwait(false);
+                    return await CopyFromExistingFileAsync(filePath, absolutePath, copyFrom, absoluteSourcePath, solutionDir, encodingIgnored ? EncodingIgnoredNote : null, cancellationToken).ConfigureAwait(false);
 
                 string normalizedContent = content.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
 
-                await _fileSystem.WriteAllBytesWithEncodingAsync(absolutePath, normalizedContent, Encoding.UTF8, hasBom: true, cancellationToken).ConfigureAwait(false);
+                await _fileSystem.WriteAllBytesWithEncodingAsync(absolutePath, normalizedContent, Encoding.UTF8, hasBom: hasBom, cancellationToken).ConfigureAwait(false);
 
                 string[] syntaxErrors = null;
                 var checker = _syntaxFactory.GetChecker(absolutePath);
@@ -199,46 +206,88 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return "File creation finished.";
         }
 
-        private (string filePath, string content, string copyFrom, string error) ExtractAndValidateParameters(
+        private (string filePath, string content, string copyFrom, bool hasBom, bool encodingIgnored, string error) ExtractAndValidateParameters(
             Dictionary<string, object> parameters)
         {
             if (parameters == null)
-                return (null, null, null, "Parameters cannot be null.");
+                return (null, null, null, false, false, "Parameters cannot be null.");
 
             if (!parameters.TryGetValue(FilePathParameter, out object filePathObj) || !(filePathObj is string filePath) || string.IsNullOrEmpty(filePath))
-                return (null, null, null, "file_path parameter is required and must be a string.");
+                return (null, null, null, false, false, "file_path parameter is required and must be a string.");
 
             parameters.TryGetValue(ContentParameter, out object contentObj);
             parameters.TryGetValue(CopyFromParameter, out object copyFromObj);
+            parameters.TryGetValue(EncodingParameter, out object encodingObj);
 
             bool hasCopyFrom = copyFromObj != null && !(copyFromObj is string copyFromText && string.IsNullOrWhiteSpace(copyFromText));
             bool hasContent = contentObj != null && !(hasCopyFrom && contentObj is string contentText && contentText.Length == 0);
 
             if (hasContent && hasCopyFrom)
-                return (null, null, null, "Provide either 'content' or 'copy_from', not both.");
+                return (null, null, null, false, false, "Provide either 'content' or 'copy_from', not both.");
 
             if (!hasContent && !hasCopyFrom)
-                return (null, null, null, "Provide either 'content' (string) or 'copy_from' (string).");
+                return (null, null, null, false, false, "Provide either 'content' (string) or 'copy_from' (string).");
+
+            EncodingParameterResult encoding = ParseEncodingParameter(encodingObj);
+            bool hasBom = encoding == EncodingParameterResult.Utf8Bom;
+            bool encodingIgnored = hasCopyFrom && encoding != EncodingParameterResult.Default;
+
+            if (!hasCopyFrom && encoding == EncodingParameterResult.Unsupported)
+                return (null, null, null, false, false, "encoding must be one of: 'utf-8' (UTF-8 without BOM) or 'utf-8-bom' (UTF-8 with BOM). Omit the parameter to get the default (UTF-8 without BOM).");
 
             if (hasContent)
             {
                 if (!(contentObj is string content))
-                    return (null, null, null, "content parameter must be a string.");
+                    return (null, null, null, false, false, "content parameter must be a string.");
 
-                return (filePath, content, null, null);
+                return (filePath, content, null, hasBom, false, null);
             }
 
             if (!(copyFromObj is string copyFrom) || string.IsNullOrWhiteSpace(copyFrom))
-                return (null, null, null, "copy_from parameter must be a non-empty string (relative path to the file to copy).");
+                return (null, null, null, false, false, "copy_from parameter must be a non-empty string (relative path to the file to copy).");
 
-            return (filePath, null, copyFrom, null);
+            return (filePath, null, copyFrom, hasBom, encodingIgnored, null);
+        }
+
+        private enum EncodingParameterResult
+        {
+            Default,
+            Utf8,
+            Utf8Bom,
+            Unsupported
+        }
+
+        /// <summary>
+        /// Maps the optional encoding value to the file encoding to write; the canonical names are the .editorconfig charset names, and the hyphen-less spellings are accepted as aliases.
+        /// </summary>
+        private static EncodingParameterResult ParseEncodingParameter(object value)
+        {
+            if (value == null)
+                return EncodingParameterResult.Default;
+
+            if (!(value is string text))
+                return EncodingParameterResult.Unsupported;
+
+            string normalized = text.Trim();
+            if (normalized.Length == 0)
+                return EncodingParameterResult.Default;
+
+            if (string.Equals(normalized, Utf8Encoding, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, Utf8Alias, StringComparison.OrdinalIgnoreCase))
+                return EncodingParameterResult.Utf8;
+
+            if (string.Equals(normalized, Utf8BomEncoding, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, Utf8BomAlias, StringComparison.OrdinalIgnoreCase))
+                return EncodingParameterResult.Utf8Bom;
+
+            return EncodingParameterResult.Unsupported;
         }
 
         /// <summary>
         /// Copy branch: the file is copied byte-for-byte, so encoding, BOM and line endings are preserved.
         /// </summary>
         private async Task<CreateFileResponse> CopyFromExistingFileAsync(
-            string filePath, string absolutePath, string copyFrom, string absoluteSourcePath, string solutionDir,
+            string filePath, string absolutePath, string copyFrom, string absoluteSourcePath, string solutionDir, string note,
             CancellationToken cancellationToken)
         {
             _pathResolver.TryGetRelativePath(absoluteSourcePath, solutionDir, out string relativeSourcePath);
@@ -268,7 +317,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Success = true,
                 FilePath = relativePath ?? absolutePath,
                 CreatedSuccessfully = true,
-                CopiedFrom = relativeSourcePath ?? absoluteSourcePath
+                CopiedFrom = relativeSourcePath ?? absoluteSourcePath,
+                Note = note
             };
         }
 
@@ -316,6 +366,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         [JsonProperty("copied_from", NullValueHandling = NullValueHandling.Ignore)]
         public string CopiedFrom { get; set; }
+
+        [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+        public string Note { get; set; }
 
         [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
         public string ErrorMessage { get; set; }

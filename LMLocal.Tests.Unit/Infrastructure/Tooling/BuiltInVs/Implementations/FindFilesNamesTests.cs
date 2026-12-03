@@ -1,8 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -338,6 +342,24 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void FolderPatternNote_FilesFoundOrNoFolders_IsNull(string pattern, int fileCount)
         {
             Assert.That(FindFiles.BuildFolderPatternNote(pattern, fileCount), Is.Null);
+        }
+
+        // ---- one page per name from one listing -----------------------------------------------
+
+        [Test]
+        public void BuildPageForName_PagesAndCachesTheListingOfThatName()
+        {
+            var cache = new SearchResultCache();
+            var request = new FindFiles.FindRequest { FileExtension = ".cs" };
+
+            var page = Tool(cache).BuildPageForName("A*", new List<string> { "A1.cs", "A2.cs" }, request, 1, PageSelection.From(new Dictionary<string, object>()), SolutionDir);
+
+            Assert.That(page.Results.Select(r => r.FilePath), Is.EqualTo(new[] { "A1.cs" }));
+            Assert.That(page.TotalFiles, Is.EqualTo(2));
+            Assert.That(page.NextPageToken, Does.Match(@"^r\d+:1$"));
+            Assert.That(cache.TryGet(FindFiles.BuildCacheKey("A*", ".cs", null), SolutionDir, out CachedToolResults<FindFiles.FileSearchResult> entry), Is.True);
+            Assert.That(entry.AllResults.Select(r => r.FilePath), Is.EqualTo(new[] { "A1.cs", "A2.cs" }));
+            Assert.That(entry.Subject, Is.EqualTo("A*"));
         }
 
         // ---- helpers -------------------------------------------------------------------------

@@ -716,6 +716,57 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
+        public async Task ReadAllSessionsAsync_WhenOneFileCannotBeRead_SkipsItAndReadsTheRest()
+        {
+            var mockSettings = CreateMockSettingsManager();
+            mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+            var fileSystem = new Mock<IFileSystem>();
+            string unreadable = @"C:\history\20250101_10_chat_.jsonl";
+            string readable = @"C:\history\20250101_11_chat_.jsonl";
+            fileSystem.Setup(fs => fs.GetFiles(It.IsAny<string>(), "*.jsonl")).Returns(new[] { readable, unreadable });
+            fileSystem.Setup(fs => fs.ReadLinesAsync(unreadable, It.IsAny<Action<int, string>>(), It.IsAny<CancellationToken>()))
+                      .Returns(Task.FromException(new IOException("disk error")));
+
+            string line = "{\"type\":\"message\",\"session_id\":\"" + Guid.NewGuid() + "\",\"role\":\"user\",\"content\":\"q1\",\"timestamp\":\"2025-02-01T14:00:00Z\"}";
+            fileSystem.Setup(fs => fs.ReadLinesAsync(readable, It.IsAny<Action<int, string>>(), It.IsAny<CancellationToken>()))
+                      .Callback<string, Action<int, string>, CancellationToken>((path, lineHandler, token) => lineHandler(1, line))
+                      .Returns(Task.CompletedTask);
+
+            var service = new ChatPersistenceService(mockSettings.Object, fileSystem.Object);
+
+            var logs = await service.ReadAllSessionsAsync();
+
+            Assert.That(logs, Has.Count.EqualTo(1), "the unreadable file must not produce a session");
+            Assert.That(logs[0].Entries, Has.Count.EqualTo(1));
+            Assert.That(logs[0].Entries[0].Message.Content, Is.EqualTo("q1"));
+        }
+
+        [Test]
+        public void LoadLastSessionAsync_WhenTheReadIsCanceled_ThrowsOperationCanceled()
+        {
+            var mockSettings = CreateMockSettingsManager();
+            mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+            var fileSystem = new Mock<IFileSystem>();
+            string file = @"C:\history\20250101_10_chat_.jsonl";
+            fileSystem.Setup(fs => fs.GetFiles(It.IsAny<string>(), "*.jsonl")).Returns(new[] { file });
+
+            using (var cts = new CancellationTokenSource())
+            {
+                // The read itself is cancelled: the scan must cancel instead of swallowing it and returning the files read so far.
+                fileSystem.Setup(fs => fs.ReadLinesAsync(file, It.IsAny<Action<int, string>>(), It.IsAny<CancellationToken>()))
+                          .Returns(() =>
+                          {
+                              cts.Cancel();
+                              return Task.FromCanceled(cts.Token);
+                          });
+
+                var service = new ChatPersistenceService(mockSettings.Object, fileSystem.Object);
+
+                Assert.CatchAsync<OperationCanceledException>(() => service.LoadLastSessionAsync(cts.Token));
+            }
+        }
+
+        [Test]
         public async Task LoadSessionByIdAsync_MakesLoadedSessionCurrentForSubsequentSaves()
         {
             var mockSettings = CreateMockSettingsManager();

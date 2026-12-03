@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.ModelsList;
@@ -298,7 +299,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             _settingsManagerMock.Setup(m => m.RequestTimeoutSeconds).Returns(30);
             _testConnectionServiceMock
-                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(TestConnectionResult.Ok());
         }
 
@@ -312,7 +313,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(result, Does.Contain("\"success\":true"));
             _testConnectionServiceMock.Verify(
-                m => m.TestAsync("openai", "https://api.openai.com", "sk", It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                m => m.TestAsync("openai", "https://api.openai.com", "sk", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -322,7 +323,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             const string certPath = "C:\\certs\\server.cer";
             _settingsManagerMock.Setup(m => m.RequestTimeoutSeconds).Returns(30);
             _testConnectionServiceMock
-                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(TestConnectionResult.Ok());
 
             var result = await _controller.TestConnectionAsync(
@@ -330,7 +331,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(result, Does.Contain("\"success\":true"));
             _testConnectionServiceMock.Verify(
-                m => m.TestAsync("openai", "https://localhost:8443", "", certPath, It.IsAny<CancellationToken>()),
+                m => m.TestAsync("openai", "https://localhost:8443", "", certPath, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Once);
         }
 
@@ -340,7 +341,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             const string certPath = "C:\\certs\\missing.cer";
             _settingsManagerMock.Setup(m => m.RequestTimeoutSeconds).Returns(30);
             _testConnectionServiceMock
-                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(TestConnectionResult.Fail("file not found: " + certPath));
 
             var result = await _controller.TestConnectionAsync(
@@ -356,7 +357,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             _settingsManagerMock.Setup(m => m.RequestTimeoutSeconds).Returns(30);
             _testConnectionServiceMock
-                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(TestConnectionResult.Fail("TLS handshake failed: boom"));
 
             var result = await _controller.TestConnectionAsync(
@@ -376,7 +377,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result, Does.Contain("\"success\":false"));
             Assert.That(result, Does.Contain("Provider and URL are required"));
             _testConnectionServiceMock.Verify(
-                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Never);
         }
 
@@ -387,7 +388,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(result, Does.Contain("\"success\":false"));
             _testConnectionServiceMock.Verify(
-                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Never);
         }
 
@@ -412,7 +413,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             _settingsManagerMock.Setup(m => m.RequestTimeoutSeconds).Returns(30);
             _testConnectionServiceMock
-                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(TestConnectionResult.Fail("404 Not Found"));
 
             var result = await _controller.TestConnectionAsync(
@@ -434,7 +435,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result, Does.Contain("Provider and URL are required"));
             Assert.That(result, Does.Contain("\"url\":\"https://api.x.ai/v1\""));
             _testConnectionServiceMock.Verify(
-                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                m => m.TestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()),
                 Times.Never);
         }
     }

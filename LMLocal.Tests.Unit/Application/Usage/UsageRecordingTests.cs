@@ -14,8 +14,6 @@ using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.LlmApi;
 using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.LlmApi.Responses;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using LMLocal.Infrastructure.WebView;
 using Moq;
 using NUnit.Framework;
 
@@ -33,7 +31,7 @@ namespace LMLocal.Tests.Unit.Application.Usage
         private Mock<IChatStreamService> _chatService;
         private Mock<IToolExecutionManager> _toolManager;
         private Mock<IHistoryCompactor> _compactor;
-        private Mock<ISnapshotManager> _snapshotManager;
+        private Mock<IToolRoundSnapshots> _snapshots;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicy;
         private Mock<ISubAgentsParallelRunner> _parallelRunner;
         private Mock<IActiveModelContext> _activeModel;
@@ -48,7 +46,7 @@ namespace LMLocal.Tests.Unit.Application.Usage
             _chatService = new Mock<IChatStreamService>();
             _toolManager = new Mock<IToolExecutionManager>();
             _compactor = new Mock<IHistoryCompactor>();
-            _snapshotManager = new Mock<ISnapshotManager>();
+            _snapshots = new Mock<IToolRoundSnapshots>();
             _parallelPolicy = new Mock<ISubAgentsParallelPolicy>();
             _parallelRunner = new Mock<ISubAgentsParallelRunner>();
             _activeModel = new Mock<IActiveModelContext>();
@@ -81,7 +79,7 @@ namespace LMLocal.Tests.Unit.Application.Usage
                 ToolManager = _toolManager,
                 Compactor = _compactor,
                 History = _history,
-                SnapshotManager = _snapshotManager,
+                Snapshots = _snapshots,
                 ParallelPolicy = _parallelPolicy,
                 ParallelRunner = _parallelRunner.Object,
                 ActiveModelContext = _activeModel,

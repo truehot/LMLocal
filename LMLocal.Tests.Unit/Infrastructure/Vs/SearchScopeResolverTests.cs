@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Vs

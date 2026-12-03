@@ -54,6 +54,12 @@ namespace LMLocal.Infrastructure.WebView
         StreamToolEnd,
 
         /// <summary>
+        /// A tool call waits for the user's approval: the page shows a card with the server, the tool and its arguments
+        /// and answers it through ResolveToolApprovalAsync.
+        /// </summary>
+        StreamToolApproval,
+
+        /// <summary>
         /// A parallel SubAgent fan-out group has started.
         /// </summary>
         StreamToolGroupStart,

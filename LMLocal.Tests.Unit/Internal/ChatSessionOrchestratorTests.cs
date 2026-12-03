@@ -1,17 +1,16 @@
-using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using LMLocal.Infrastructure.WebView;
 using Moq;
 using NUnit.Framework;
 
@@ -23,7 +22,7 @@ namespace LMLocal.Tests.Unit.Internal
         private Mock<IChatStreamService> _chatServiceMock;
         private Mock<IToolExecutionManager> _toolManagerMock;
         private Mock<IHistoryCompactor> _compactorMock;
-        private Mock<ISnapshotManager> _snapshotManagerMock;
+        private Mock<IToolRoundSnapshots> _snapshotsMock;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicyMock;
         private Mock<ISubAgentsParallelRunner> _parallelRunnerMock;
 
@@ -33,7 +32,7 @@ namespace LMLocal.Tests.Unit.Internal
             _chatServiceMock = new Mock<IChatStreamService>();
             _toolManagerMock = new Mock<IToolExecutionManager>();
             _compactorMock = new Mock<IHistoryCompactor>();
-            _snapshotManagerMock = new Mock<ISnapshotManager>();
+            _snapshotsMock = new Mock<IToolRoundSnapshots>();
             _parallelPolicyMock = new Mock<ISubAgentsParallelPolicy>();
             _parallelRunnerMock = new Mock<ISubAgentsParallelRunner>();
         }
@@ -45,7 +44,7 @@ namespace LMLocal.Tests.Unit.Internal
                 ChatService = _chatServiceMock,
                 ToolManager = _toolManagerMock,
                 Compactor = _compactorMock,
-                SnapshotManager = _snapshotManagerMock,
+                Snapshots = _snapshotsMock,
                 ParallelPolicy = _parallelPolicyMock,
                 ParallelRunner = _parallelRunnerMock.Object
             }.Build();

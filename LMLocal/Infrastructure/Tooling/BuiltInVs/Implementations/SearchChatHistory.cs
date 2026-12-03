@@ -8,7 +8,8 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using Microsoft.VisualStudio.Threading;
 using static LMLocal.Core.Common.Pluralizer;
 
@@ -29,7 +30,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private const string AllScope = "all";
         private const string CurrentSolutionScope = "current_solution";
 
-        private const string SessionsCacheKey = "chat_history_sessions|v2";
+        /// <summary>
+        /// Version of the projected-session cache: the projection now carries the turn's tool-call files, so an entry of an older build must not be reused.
+        /// </summary>
+        internal const string SessionsCacheKey = "chat_history_sessions|v3";
 
         private const string CachePartition = "";
 
@@ -57,7 +61,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Searches archived, completed chat sessions from previous conversations. Use this tool when the current request may depend on something discussed in an earlier conversation, especially when the user refers to previous work, decisions, code, configuration, tests, prompts, or asks to continue, recover, verify, or recall something from before. It is also useful for checking whether the current request is a continuation of an earlier conversation. Search when the context is unclear or may have been lost because the current chat was cleared or restarted. The current active session is never returned. Prefer specific keyword phrases, technical terms, identifiers, or topics over full sentences. Whole-phrase or all-words matches come first, newest first; then partial matches, most matched words first. Each result gives the user question of the matched turn, the opening of its final answer (where the conclusion is), a fragment around the match when it lies deeper in the text, and the files the turn was about. Code blocks and files inserted into a message are not returned and are not searched. Results that carry matched_terms are weaker matches: only some of the query words were found. If the needed information is not found in past sessions, do not guess. Independent: several calls can go in one response.",
+                Description = "Searches archived, completed chat sessions from previous conversations. Use this tool when the current request may depend on something discussed in an earlier conversation, especially when the user refers to previous work, decisions, code, configuration, tests, prompts, or asks to continue, recover, verify, or recall something from before. It is also useful for checking whether the current request is a continuation of an earlier conversation. Search when the context is unclear or may have been lost because the current chat was cleared or restarted. The current active session is never returned. Prefer specific keyword phrases, technical terms, identifiers, or topics over full sentences. Whole-phrase or all-words matches come first, newest first; then partial matches, most matched words first. Each result gives the user question of the matched turn, the opening of its final answer (where the conclusion is), a fragment around the match when it lies deeper in the text, and the paths of the files the turn worked with, those whose path contains a query word first. Code blocks and files inserted into a message are not returned and are not searched. Results that carry matched_terms are weaker matches: only some of the query words were found. If the needed information is not found in past sessions, do not guess. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -108,7 +112,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     if (!score.IsMatch)
                         continue;
 
-                    matches.Add(BuildResult(session, score));
+                    matches.Add(BuildResult(session, score, preparedQuery));
                 }
 
                 if (matches.Count == 0)
@@ -186,7 +190,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return sessions;
         }
 
-        private static ChatHistoryMatchResult BuildResult(ChatHistorySession session, ChatHistoryScoreResult score)
+        private static ChatHistoryMatchResult BuildResult(ChatHistorySession session, ChatHistoryScoreResult score, ChatHistoryQuery query)
         {
             var turn = session.Turns[score.TurnIndex];
 
@@ -201,7 +205,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Question = TruncateForPresentation(turn.Question, ChatHistoryScorer.MaxHeadingLength, "question"),
                 AnswerStart = TruncateForPresentation(turn.Answer, ChatHistoryScorer.MaxAnswerStartLength, "answer_start"),
                 Snippet = BuildSnippetText(turn, score),
-                Files = CollectFiles(session, turn),
+                Files = ChatHistoryFileList.Build(session, turn, query),
                 LastAnswerStart = LastAnswerStart(session, score.TurnIndex)
             };
         }
@@ -222,41 +226,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             // A match cut by the truncation is only partly visible, so the fragment is still returned.
             int matchEnd = score.MatchIndex + Math.Max(score.MatchLength, 1);
             return matchEnd <= Math.Min(content.Length, shownLength) ? null : score.Snippet;
-        }
-
-        /// <summary>
-        /// Files the turn was about: the ones inserted into the session's first question (the topic) plus the matched
-        /// turn's own, without duplicates and capped.
-        /// </summary>
-        private static List<string> CollectFiles(ChatHistorySession session, ChatHistoryTurn turn)
-        {
-            var files = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            if (session.Turns.Count > 0)
-                AppendFiles(session.Turns[0].QuestionFiles, files, seen);
-
-            AppendFiles(turn.QuestionFiles, files, seen);
-            AppendFiles(turn.AnswerFiles, files, seen);
-
-            if (files.Count > ChatHistoryScorer.MaxFilesInResult)
-                files = files.Take(ChatHistoryScorer.MaxFilesInResult).ToList();
-
-            return files.Count == 0 ? null : files;
-        }
-
-        private static void AppendFiles(List<string> source, List<string> files, HashSet<string> seen)
-        {
-            if (source == null)
-                return;
-
-            foreach (string path in source)
-            {
-                if (string.IsNullOrEmpty(path) || !seen.Add(path))
-                    continue;
-
-                files.Add(path);
-            }
         }
 
         /// <summary>

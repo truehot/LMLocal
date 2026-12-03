@@ -140,7 +140,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                         request.Url,
                         request.ApiKey ?? string.Empty,
                         request.CertificatePath,
-                        cts.Token
+                        cts.Token,
+                        request.Headers
                     ).ConfigureAwait(false);
 
                     return new TestConnectionResponse

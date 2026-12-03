@@ -1,6 +1,7 @@
 ﻿import { formatTokenStats } from '@app/lib/token.stats.js';
 import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, stopRunningTools } from '@app/chat/tool.status.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
+import { createToolApproval, removeToolApproval } from '@app/chat/tool.approval.js';
 
 /**
  * Factory that creates a message DOM element, caches its internal blocks and returns an API to manipulate the message.
@@ -143,7 +144,21 @@ export function createAiMessage(container, highlightWorkerClient, currentPipelin
         },
 
         finishTooling: (callId, withError, message) => {
+            removeToolApproval(elements.toolContainer, callId);
             finishToolStatus(elements.toolContainer, callId, withError, message);
+        },
+
+        /** Flat mode has no group to hide the call, so the card sits under the status line of the call itself. */
+        showToolApproval: (approval) => {
+            const callId = approval?.CallId || '';
+            const toolDiv = callId ? elements.toolContainer?.querySelector(`[data-tool-call-id="${callId}"]`) : null;
+            const card = toolDiv ? createToolApproval(approval) : null;
+            if (!card) return false;
+
+            removeToolApproval(elements.toolContainer, callId);
+            // A sibling, not a child: the status line is an inline-flex row.
+            toolDiv.after(card);
+            return true;
         },
 
         updateToolGroup: (groupId, completed, total) => {
@@ -157,6 +172,7 @@ export function createAiMessage(container, highlightWorkerClient, currentPipelin
             }
             stopLoadingIndicator();
             stopThoughts();
+            removeToolApproval(elements.toolContainer);
             stopRunningTools(elements.toolContainer);
             if (elements.responseContainer) {
                 elements.responseContainer.classList.remove('is-generating');

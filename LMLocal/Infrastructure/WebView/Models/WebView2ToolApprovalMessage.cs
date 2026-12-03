@@ -1,0 +1,20 @@
+namespace LMLocal.Infrastructure.WebView
+{
+    /// <summary>
+    /// Message asking the page to show the approval card of a tool call.
+    /// </summary>
+    internal class WebView2ToolApprovalMessage : WebView2ScriptMessage
+    {
+        /// <summary>UI-scoped identifier of the call the card belongs to, so it lands next to the call itself.</summary>
+        public string CallId { get; set; }
+
+        /// <summary>Server the call goes to.</summary>
+        public string ServerName { get; set; }
+
+        /// <summary>Canonical name of the tool.</summary>
+        public string ToolName { get; set; }
+
+        /// <summary>JSON-formatted arguments of the call, shown as plain text.</summary>
+        public string ArgumentsJson { get; set; }
+    }
+}

@@ -556,6 +556,11 @@ class AppDataService {
         return await bridgeClient.openFileLinkAsync(link);
     }
 
+    /** Answers the approval card of a tool call; false when the call no longer waits for it. */
+    async resolveToolApprovalAsync(callId, decision) {
+        return await bridgeClient.resolveToolApprovalAsync(callId, decision);
+    }
+
     async discardFileAsync(filePath) {
         return await bridgeClient.discardFileAsync(filePath);
     }

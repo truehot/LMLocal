@@ -212,8 +212,9 @@ To use LM Local, you need:
 - 🔔 **Flash Taskbar When Done** – Flashes the Visual Studio taskbar icon when a response is ready while Visual Studio is in the background.
 - 🚦 **Retry once on rate limit** – Optional setting: when the provider reports too many requests, LM Local waits and sends the request once more.
 - 📂 **Local Chat Logging** – Appends all conversation events to .jsonl files in `%LOCALAPPDATA%\LMLocalChat\ChatHistory\`. This persistent log serves as the data source for session recovery when Visual Studio starts.
-- 🌐 **Streamable MCP Support** – Supports the Model Context Protocol to dynamically scale the AI's toolkit via both local process-based (`stdio`) and remote network-based (`http`) transports.
+- 🌐 **Streamable MCP Support** – Supports the Model Context Protocol to dynamically scale the AI's toolkit via both local process-based (`stdio`) and remote network-based (`http`) transports. Can ask for your permission before an MCP tool runs.
 - 🔒 **Trusted server certificate** – Support for self‑signed/private‑CA certificates via a configurable path to the public certificate.
+- 🏷️ **Custom provider headers** – A provider profile can send extra HTTP headers with every request.
 
 
 <a id="content--providers"></a>
@@ -229,6 +230,7 @@ Once configured, you can seamlessly switch between your saved profiles via the m
 > LM Local always uses the values in **Settings**. A provider profile only fills them in (API base URL, API key, etc.) when you select it there.
 > * **Single provider:** You can configure Settings directly without needing a profile.
 > * **Multiple providers:** Set them up as profiles via **Providers...** and keep provider-specific endpoints and keys inside each profile.
+> * **Headers:** extra HTTP headers live in the profile only and are never copied into Settings, so they need a profile even when you use a single provider.
 > 
 > 
 > *Warning:* Switching active providers re-applies that profile's values and overwrites direct edits in Settings. **Recommendation:** Always keep provider-specific endpoints and keys inside the profile.
@@ -258,9 +260,40 @@ How to configure a custom remote endpoint and activate it inside the extension.
 1. Click the model name (or **"Select model..."** placeholder) in the top header.
 2. Search, filter, and select your desired model from the window to activate it.
 
-In the **Providers...** dialog, the **OpenAI compatible** URLs below are suggested in the **API base URL** field. For **DeepSeek**, **Gemini** and **Together AI** the URL is filled in when you pick the provider type.
+### Custom HTTP headers
 
-### 🆓 Free to Try (Free Limited Tiers / Credits Available)
+Some backends and gateways require extra HTTP headers: a chat id, a team tag, a gateway token. A provider profile can send them with every request to that provider.
+
+1. Open **Providers...** and create or edit a profile.
+2. Type a JSON object in the **Headers** field: every key is a header name, every value is its value. Leave the field empty to send no extra headers.
+3. Put `{chat_id}` into a value to insert the ID of the current chat. A new chat gets a new ID, so the backend sees a new conversation.
+
+The headers go to the profile that is selected in **Settings** and are sent with chat requests, the model list, Test Connection and autocompletions. Sub agents that connect with their own credentials do not send them.
+
+`Authorization`, `Content-Type`, `Content-Length`, `Host` and `User-Agent` can't be set here. Enter the API key in the **API key** field.
+
+**Example 1: one header with the chat id**
+
+```json
+{
+  "X-LMLocal-Chat-Id": "{chat_id}"
+}
+```
+
+**Example 2: two headers**
+
+```json
+{
+  "X-LMLocal-Chat-Id": "{chat_id}",
+  "X-Team": "backend"
+}
+```
+
+### Provider API base URLs
+
+In **Providers...**, select **OpenAI compatible** to see suggested URLs in the **API base URL** field. When you select **DeepSeek**, **Gemini** or **Together AI**, the dialog fills in the URL automatically.
+
+#### 🆓 Free to Try (Free Limited Tiers / Credits Available)
 
 | Provider | Provider Type | API Base URL |
 | :--- | :--- | :--- |
@@ -285,7 +318,7 @@ Free, with limited availability
 | **Perplexity.ai** | OpenAI compatible | `https://api.perplexity.ai/router/` |
 | **Groq** | OpenAI compatible | `https://api.groq.com/openai/` |
 
-### 💳 Pay to Try (Commercial / Premium)
+#### 💳 Pay to Try (Commercial / Premium)
 
 | Provider | Provider Type | API Base URL |
 | :--- | :--- | :--- |
@@ -997,7 +1030,7 @@ LM Local supports external tool integration via the **Model Context Protocol (MC
 > **Security Notice & Trusted Sources Only**
 > * **Trust Infrastructure:** Only connect to MCP servers and URLs that you fully trust or host locally yourself. 
 > * **Review Third-Party Tools:** Before enabling a public or third-party MCP endpoint, review its exposed tools and documentation to ensure it does not execute unauthorized commands or compromise sensitive project data.
-> * **No Execution Restrictions:** Currently, the extension does not restrict, sandbox, or prompt for manual confirmation when the AI invokes an MCP tool. Connected tools execute automatically when called by the model.
+> * **Tool Call Approval:** An MCP tool call is confirmed by an approval card before it runs, unless you allowed it. The MCP dialog sets the general rule (**Ask every time**, **Ask once per session** or **Allow all**), and a card is answered with **Allow once**, **Allow for this session**, **Always allow** or **Deny**. A new installation asks on every call; an existing `mcp.json` without the setting keeps its previous behaviour (no cards).
 
 ### ⚠️ Scope & Supported Transports
 * **Protocol Version:** Compatible with the **MCP `2025-11-25`** specification standard.
@@ -1017,6 +1050,7 @@ You can set up and manage connections to external MCP servers directly inside th
 3. Select **"MCP Extensions..."** from the dropdown menu.
 4. In the dialog:
    - Check **"Enable Model Context Protocol (MCP)"** to turn the feature on.
+   - Choose **Tool calls**: **Ask every time**, **Ask once per session** (one card per tool per chat) or **Allow all** (no cards at all).
    - Paste or edit your JSON configuration directly into the built-in text editor.
    - Click the **"Discover Tools"** button to validate your settings and instantly verify connection availability.
 
@@ -1030,7 +1064,7 @@ You can organize your configuration using either the `servers` or `mcpServers` r
 > **LM Local Custom Extensions**
 > The following parameters are custom LM Local properties and are not part of the official MCP specification:
 > - `"disabled"` *(boolean)*: Temporarily deactivates an entire server process or HTTP connection without deleting its configuration block.
-> - `"permissions"` *(object)*: Used to mute specific tools discovered on the server.
+> - `"permissions"` *(object)*: Per-tool overrides of one server. `"disable"` hides the tool from the model; `"allow"` lets it run without an approval card (**Always allow** writes this value; remove the key to be asked again).
 
 **Example 1: Public HTTP Server (with Tool Permissions)**
 
@@ -1087,6 +1121,19 @@ You can organize your configuration using either the `servers` or `mcpServers` r
 ```
 
 
+### ✅ Tool Call Approval
+
+An MCP tool call runs only after you allowed it: either by answering its card or by a rule that already covers it.
+
+- The card shows the server, the tool and the arguments of the call, and offers **Allow once**, **Allow for this session**, **Always allow** and **Deny**. A denied call is not executed, and the model is told that the user declined it.
+- A permission belongs to a **tool of one server**, not to a set of arguments: the same tool name on another server is asked about separately. After **Allow for this session** every call of that tool in the same chat runs without a card; opening or switching to another chat asks again.
+- **Always allow** adds `"permissions": { "<tool>": "allow" }` to the server block of `mcp.json`. The servers are not restarted, so the very next call follows the new rule; remove the key to be asked again.
+- Existing MCP configurations use **Allow all** until you change the rule in the MCP dialog.
+
+Every decision is saved to a journal in `%LOCALAPPDATA%\LMLocalChat\McpApprovals\`, even when **Save chat history & stats** is off. It includes the full arguments of each call and is not cleaned up automatically.
+
+
+
 ### 🔗 Developer Resources
 
 Model Context Protocol .NET SDK — Use this official Microsoft SDK to build and compile your own custom MCP servers compatible with LM Local.
@@ -1134,6 +1181,7 @@ The following configuration files are stored there:
 | `ChatHistory\` | Chat session logs (history dialog, session restore). |
 | `SubAgentsLogs\` | Sub Agent session logs. |
 | `Usage\` | Token usage records for the Usage & Stats dialog. |
+| `McpApprovals\` | Journal of the decisions taken for MCP tool calls. |
 | `Snapshots\` | Internal backups used by the Changes panel to revert edits. |
 | `WebViewData\` | WebView2 browser data of the chat window. |
 

@@ -1,4 +1,4 @@
-import { Config, Icons } from '@app/constants/app.globals.js';
+import { Config, Icons, UIText } from '@app/constants/app.globals.js';
 import { AppStatus } from '@app/store/app.status.js';
 import { appSelectors } from '@app/store/app.selectors.js';
 import { createCallback } from '@app/lib/callback.js';
@@ -7,6 +7,14 @@ import { createUserMessage } from '@app/chat/user.message.js';
 import { createAiMessage } from '@app/chat/ai.message.js';
 import { createAiCollapsibleMessage } from '@app/chat/ai.collapsible.message.js';
 import { createAiCollapsedMessage } from '@app/chat/ai.collapsed.message.js';
+import {
+    closeToolApproval,
+    getToolApprovalCallId,
+    getToolApprovalCard,
+    isToolApprovalPending,
+    setToolApprovalPending,
+    TOOL_APPROVAL_BUTTON_SELECTOR
+} from '@app/chat/tool.approval.js';
 import { ToolCallsDisplay, resolveToolCallsDisplay } from '@app/lib/tool.calls.display.js';
 import { buildHistoryCotNote, collectCotModel } from '@app/chat/history.note.js';
 import { createHighlightParser } from '@app/workers/highlight.parser.js';
@@ -46,6 +54,7 @@ class ChatController {
         this.onContinue = createCallback();
         this.onRegenerate = createCallback();
         this.onEditLastPrompt = createCallback();
+        this.onToolApprovalDecision = createCallback();
         this.toolCallsDisplay = ToolCallsDisplay.FLAT;
         this.showTokenStats = false;
         this._sessionStartedAt = 0;
@@ -78,6 +87,12 @@ class ChatController {
                 console.error('Continue failed:', err);
                 continueBtn.disabled = false;
             });
+            return;
+        }
+
+        const approvalBtn = e.target.closest(TOOL_APPROVAL_BUTTON_SELECTOR);
+        if (approvalBtn) {
+            this._answerToolApproval(approvalBtn);
             return;
         }
 
@@ -458,6 +473,37 @@ class ChatController {
 
         this._attachEvents();
         return this;
+    }
+
+    /**
+     * Shows the approval card of a tool call; the current message view decides where, so the display mode stays intact.
+     */
+    showToolApproval(approval) {
+        if (!this.currentAi?.showToolApproval?.(approval)) {
+            console.warn('Tool approval card was not shown: no running tool call for it.', approval?.CallId);
+            return;
+        }
+
+        this.scrollManager?.scrollToBottom();
+    }
+
+    /** Sends the answer of a card once; a failed answer unlocks the card so the user can answer again. */
+    _answerToolApproval(button) {
+        const card = getToolApprovalCard(button);
+        if (!card || button.disabled || isToolApprovalPending(card)) return;
+
+        const callId = getToolApprovalCallId(card);
+        const decision = button.getAttribute('data-decision');
+
+        setToolApprovalPending(card, true, UIText.TOOL_APPROVAL_WAITING);
+
+        this.onToolApprovalDecision.emit(callId, decision).then(accepted => {
+            if (accepted) card.remove();
+            else closeToolApproval(card, UIText.TOOL_APPROVAL_EXPIRED);
+        }).catch(err => {
+            console.error('Failed to answer the tool approval', err);
+            setToolApprovalPending(card, false, UIText.TOOL_APPROVAL_FAILED);
+        });
     }
 
     updateAppState(state, prev) {

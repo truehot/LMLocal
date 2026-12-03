@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -47,6 +47,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private static string InsertFile(string path, string content)
         {
             return MarkdownCodeBlockFormatter.FormatFileAsMarkdown(content, path);
+        }
+
+        private static ChatToolCall Call(string id, string name, string arguments)
+        {
+            return new ChatToolCall { Id = id, Name = name, Arguments = arguments };
+        }
+
+        private static ChatLogEntry ToolMsg(string toolCallId, string content, int minute = 1)
+        {
+            return new ChatLogEntry
+            {
+                Message = new ChatMessage("tool", content, toolCallId),
+                TimestampUtc = T0.AddMinutes(minute)
+            };
         }
 
         // ---------------------------------------------------------------
@@ -636,6 +650,117 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var result = ChatHistoryScorer.Score(Session(Turn("what's new")), "what's");
 
             Assert.That(result.Kind, Is.EqualTo(ChatHistoryMatchKind.QuestionExact));
+        }
+
+        // ---------------------------------------------------------------
+        // Projection: files of the turn's tool calls.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void ProjectSession_ToolCallFiles_GoToTheTurn()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "read the scorer", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"src/Scorer.cs\"}") }),
+                ToolMsg("call-1", "{\"success\":true}", 2),
+                Msg("assistant", "Done.", 3)
+            });
+
+            Assert.That(session.Turns, Has.Count.EqualTo(1));
+            Assert.That(session.Turns[0].ToolFiles, Is.EqualTo(new[] { "src/Scorer.cs" }));
+            Assert.That(session.Turns[0].Answer, Is.EqualTo("Done."),
+                "a message with tool calls is not the answer of the turn");
+        }
+
+        [Test]
+        public void ProjectSession_ToolCallWithoutResult_AddsNoFiles()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "read the scorer", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"src/Scorer.cs\"}") })
+            });
+
+            Assert.That(session.Turns, Has.Count.EqualTo(1));
+            Assert.That(session.Turns[0].ToolFiles, Is.Empty);
+        }
+
+        [Test]
+        public void ProjectSession_ToolResultOfAnEarlierTurn_AddsNoFiles()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "first", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"src/Scorer.cs\"}") }),
+                Msg("user", "second", 2),
+                ToolMsg("call-1", "{\"success\":true}", 3)
+            });
+
+            Assert.That(session.Turns, Has.Count.EqualTo(2));
+            Assert.That(session.Turns[1].ToolFiles, Is.Empty, "the calls of an earlier turn do not reach this one");
+        }
+
+        [Test]
+        public void ProjectSession_DeletedFile_IsTracked()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "remove the old helper", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "delete_file", "{\"file_path\":\"src/Old.cs\"}") }),
+                ToolMsg("call-1", "{\"success\":true}", 2),
+                Msg("assistant", "Deleted Old.cs.", 3)
+            });
+
+            Assert.That(session.Turns[0].DeletedFiles, Is.EqualTo(new[] { "src/Old.cs" }));
+            Assert.That(session.Turns[0].ToolFiles, Is.Empty);
+        }
+
+        [Test]
+        public void ProjectSession_SubAgentAnswer_AddsItsFileHeaders()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "explore the search folder", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "code_explorer_subagent", "{\"task\":\"find the scorer\"}") }),
+                ToolMsg("call-1", "File: src/Scorer.cs, lines 1-40\n````csharp\nclass Scorer { }\n````", 2),
+                Msg("assistant", "Found it.", 3)
+            });
+
+            Assert.That(session.Turns[0].ToolFiles, Is.EqualTo(new[] { "src/Scorer.cs" }));
+        }
+
+        // ---------------------------------------------------------------
+        // Query: the words a file path is matched by.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void Query_FileTerms_AreStemmedAndLongEnough()
+        {
+            var query = ChatHistoryQuery.Create("search the subagents files");
+
+            Assert.That(query.FileTerms, Is.EqualTo(new[] { "search", "subagent", "file" }));
+        }
+
+        [Test]
+        public void Query_FileTerms_AreEmptyForWordsShorterThanThreeLetters()
+        {
+            Assert.That(ChatHistoryQuery.Create("js ui").FileTerms, Is.Empty);
+        }
+
+        [Test]
+        public void Query_FileTerms_WorkForASingleWordQuery()
+        {
+            var query = ChatHistoryQuery.Create("orchestrator");
+
+            Assert.That(query.PartialTerms, Is.Empty, "the partial fallback needs several significant words");
+            Assert.That(query.FileTerms, Is.EqualTo(new[] { "orchestrator" }));
+        }
+
+        [Test]
+        public void Query_FileTerms_DropAFileExtensionWrittenAfterADot()
+        {
+            Assert.That(ChatHistoryQuery.Create("app.css").FileTerms, Is.EqualTo(new[] { "app" }));
         }
     }
 }

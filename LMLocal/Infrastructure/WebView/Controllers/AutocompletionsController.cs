@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Autocompletions;
@@ -6,6 +7,8 @@ using LMLocal.Application.ModelsList;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Autocompletions;
+using LMLocal.Infrastructure.LlmApi;
+using LMLocal.Infrastructure.Providers;
 using LMLocal.Models;
 
 namespace LMLocal.Infrastructure.WebView.Controllers
@@ -25,15 +28,18 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private readonly IAutocompletionsConfigManager _configManager;
         private readonly IAutocompletionsService _autocompletionsService;
         private readonly IModelsListService _modelsListService;
+        private readonly IProvidersConfigManager _providersConfigManager;
 
         internal AutocompletionsController(
             IAutocompletionsConfigManager configManager,
             IAutocompletionsService autocompletionsService,
-            IModelsListService modelsListService)
+            IModelsListService modelsListService,
+            IProvidersConfigManager providersConfigManager)
         {
             _configManager = configManager ?? throw new ArgumentNullException(nameof(configManager));
             _autocompletionsService = autocompletionsService ?? throw new ArgumentNullException(nameof(autocompletionsService));
             _modelsListService = modelsListService ?? throw new ArgumentNullException(nameof(modelsListService));
+            _providersConfigManager = providersConfigManager ?? throw new ArgumentNullException(nameof(providersConfigManager));
         }
 
         /// <summary>
@@ -122,7 +128,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                     parameters.ProviderType,
                     parameters.BaseUrl ?? string.Empty,
                     parameters.ApiKey ?? string.Empty,
-                    CancellationToken.None
+                    CancellationToken.None,
+                    await GetProviderHeadersAsync(parameters).ConfigureAwait(false)
                 ).ConfigureAwait(false);
 
                 return response == null ? "{}" : response.ToJson();
@@ -133,6 +140,18 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 return new { Error = "Failed to list models: " + ExceptionFormatter.Format(ex) }.ToJson();
             }
         }
+
+        /// <summary>
+        /// Returns the headers of the profile that serves the requested connection, or an empty set so a foreign profile's headers are never sent.
+        /// </summary>
+        private async Task<IReadOnlyDictionary<string, string>> GetProviderHeadersAsync(ListModelsParameters parameters)
+        {
+            var config = await _providersConfigManager.GetAsync().ConfigureAwait(false);
+            var provider = ProviderHeadersBuilder.FindProvider(config, parameters.ProviderType, parameters.BaseUrl, parameters.ApiKey);
+            return provider?.Headers ?? NoHeaders;
+        }
+
+        private static readonly IReadOnlyDictionary<string, string> NoHeaders = new Dictionary<string, string>();
 
         /// <summary>
         /// Tests the FIM completion by sending a fixed prompt to the specified provider and model.

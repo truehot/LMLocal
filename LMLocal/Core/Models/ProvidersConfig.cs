@@ -108,6 +108,12 @@ namespace LMLocal.Core.Models
         [JsonProperty("customApiKey")]
         public string CustomApiKey { get; set; }
 
+        /// <summary>
+        /// Optional extra HTTP headers sent with every request to this provider; a value may contain the {chat_id} placeholder and Authorization, Content-Type, Content-Length, Host and User-Agent are always set by the extension.
+        /// </summary>
+        [JsonProperty("headers")]
+        public Dictionary<string, string> Headers { get; set; }
+
         public bool Equals(CustomProvider other)
         {
             if (ReferenceEquals(this, other)) return true;
@@ -116,7 +122,8 @@ namespace LMLocal.Core.Models
                 && string.Equals(ProviderName, other.ProviderName, StringComparison.Ordinal)
                 && string.Equals(ProviderType, other.ProviderType, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(CustomBaseUrl, other.CustomBaseUrl, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(CustomApiKey, other.CustomApiKey, StringComparison.Ordinal);
+                && string.Equals(CustomApiKey, other.CustomApiKey, StringComparison.Ordinal)
+                && DictionaryEquals(Headers, other.Headers);
         }
 
         public override bool Equals(object obj) => Equals(obj as CustomProvider);
@@ -131,8 +138,41 @@ namespace LMLocal.Core.Models
                 hash = hash * 23 + (ProviderType != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ProviderType) : 0);
                 hash = hash * 23 + (CustomBaseUrl != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(CustomBaseUrl) : 0);
                 hash = hash * 23 + (CustomApiKey != null ? CustomApiKey.GetHashCode() : 0);
+                hash = hash * 23 + HeadersHashCode();
                 return hash;
             }
+        }
+
+        private int HeadersHashCode()
+        {
+            if (Headers == null)
+                return 0;
+
+            int hash = 0;
+            foreach (var header in Headers)
+            {
+                hash ^= (header.Key != null ? header.Key.GetHashCode() : 0) * 31
+                        + (header.Value != null ? header.Value.GetHashCode() : 0);
+            }
+            return hash;
+        }
+
+        private static bool DictionaryEquals(Dictionary<string, string> a, Dictionary<string, string> b)
+        {
+            if (a == null || a.Count == 0)
+                return b == null || b.Count == 0;
+            if (b == null || b.Count == 0)
+                return false;
+            if (a.Count != b.Count)
+                return false;
+
+            foreach (var header in a)
+            {
+                if (!b.TryGetValue(header.Key, out var value) || !string.Equals(header.Value, value, StringComparison.Ordinal))
+                    return false;
+            }
+
+            return true;
         }
     }
 }

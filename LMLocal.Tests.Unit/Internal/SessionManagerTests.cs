@@ -1,14 +1,11 @@
-using LMLocal.Application.ChatSession.Messages;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.SubAgents;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
-using LMLocal.Infrastructure.WebView;
 using Moq;
 using NUnit.Framework;
 
@@ -21,15 +18,13 @@ namespace LMLocal.Tests.Unit.Internal
         public async Task TryStartSessionAsync_ConcurrentStart_ReturnsFalseForSecondCaller()
         {
             var orchestratorMock = new Mock<IChatSessionOrchestrator>();
-            var cacheMock = new Mock<ISearchResultCache>();
-            var subAgentsConfigMock = new Mock<ISubAgentsConfigManager>();
+            var resetterMock = new Mock<ISessionResetter>();
 
             var tcs = new TaskCompletionSource<object>();
-            // First call to GenerateWithToolsAsync will not complete until we set the TCS
-            orchestratorMock.Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+            orchestratorMock.Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(() => tcs.Task);
 
-            var manager = new SessionManager(orchestratorMock.Object, cacheMock.Object, subAgentsConfigMock.Object, new Mock<IAttentionNotifier>().Object, new Mock<ITodoTool>().Object);
+            var manager = new SessionManager(orchestratorMock.Object, resetterMock.Object, new Mock<IAttentionNotifier>().Object);
 
             var ctx = new GenerateStreamContext { Prompt = "p", ModelId = "m" };
 
@@ -48,8 +43,8 @@ namespace LMLocal.Tests.Unit.Internal
             tcs.SetResult(null);
             await first.ConfigureAwait(false);
 
-            // Verify that Clear was called on the cache
-            cacheMock.Verify(c => c.Clear(), Times.AtLeastOnce);
+            // The rejected caller must not reset the state of the session that is running.
+            resetterMock.Verify(r => r.ResetForNewSessionAsync(It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -141,20 +136,20 @@ namespace LMLocal.Tests.Unit.Internal
         }
 
         [Test]
-        public async Task SubAgentsRefreshFailed_SessionIsNotLeftRunning()
+        public async Task SessionResetFailed_SessionIsNotLeftRunning()
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
                 .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
-            var config = new Mock<ISubAgentsConfigManager>();
-            config.SetupSequence(c => c.RefreshAsync(It.IsAny<CancellationToken>()))
-                .Returns(Task.FromException(new InvalidOperationException("refresh failed")))
+            var resetter = new Mock<ISessionResetter>();
+            resetter.SetupSequence(r => r.ResetForNewSessionAsync(It.IsAny<CancellationToken>()))
+                .Returns(Task.FromException(new InvalidOperationException("reset failed")))
                 .Returns(Task.CompletedTask);
 
             var attention = new Mock<IAttentionNotifier>();
-            var manager = new SessionManager(orchestrator.Object, new Mock<ISearchResultCache>().Object, config.Object, attention.Object, new Mock<ITodoTool>().Object);
+            var manager = CreateManager(orchestrator, attention, resetter);
 
             Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await manager.TryStartSessionAsync(Context("first"), _ => Task.CompletedTask, CancellationToken.None).ConfigureAwait(false));
@@ -170,33 +165,50 @@ namespace LMLocal.Tests.Unit.Internal
         }
 
         [Test]
-        public async Task SessionStart_ResetsTodoTool()
+        public async Task SessionStart_ResetsTheSessionState()
         {
             var orchestrator = new Mock<IChatSessionOrchestrator>();
             orchestrator
                 .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
-            var todoTool = new Mock<ITodoTool>();
-            var manager = CreateManager(orchestrator, new Mock<IAttentionNotifier>(), todoTool);
+            var resetter = new Mock<ISessionResetter>();
+            var manager = CreateManager(orchestrator, new Mock<IAttentionNotifier>(), resetter);
 
             Assert.That(await manager.TryStartSessionAsync(Context("hi"), _ => Task.CompletedTask, CancellationToken.None).ConfigureAwait(false), Is.True);
 
-            todoTool.Verify(t => t.Reset(), Times.Once);
+            resetter.Verify(r => r.ResetForNewSessionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task SessionStart_ResetsTheStateBeforeTheOrchestratorRuns()
+        {
+            var calls = new List<string>();
+
+            var orchestrator = new Mock<IChatSessionOrchestrator>();
+            orchestrator
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("session"))
+                .Returns(Task.CompletedTask);
+
+            var resetter = new Mock<ISessionResetter>();
+            resetter.Setup(r => r.ResetForNewSessionAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("reset"))
+                .Returns(Task.CompletedTask);
+
+            var manager = CreateManager(orchestrator, new Mock<IAttentionNotifier>(), resetter);
+
+            Assert.That(await manager.TryStartSessionAsync(Context("hi"), _ => Task.CompletedTask, CancellationToken.None).ConfigureAwait(false), Is.True);
+
+            Assert.That(calls, Is.EqualTo(new[] { "reset", "session" }));
         }
 
         private static SessionManager CreateManager(
             Mock<IChatSessionOrchestrator> orchestrator,
             Mock<IAttentionNotifier> attention,
-            Mock<ITodoTool> todoTool = null)
+            Mock<ISessionResetter> resetter = null)
         {
-            var cache = new Mock<ISearchResultCache>();
-
-            var config = new Mock<ISubAgentsConfigManager>();
-            config.Setup(c => c.RefreshAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-
-            return new SessionManager(orchestrator.Object, cache.Object, config.Object, attention.Object,
-                (todoTool ?? new Mock<ITodoTool>()).Object);
+            return new SessionManager(orchestrator.Object, (resetter ?? new Mock<ISessionResetter>()).Object, attention.Object);
         }
 
         private static GenerateStreamContext Context(string prompt) => new GenerateStreamContext { Prompt = prompt, ModelId = "m" };

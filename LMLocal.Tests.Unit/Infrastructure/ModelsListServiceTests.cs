@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -104,8 +105,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
                 .Setup(a => a.ListModelsRawAsync(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
-                .Returns<string, string, string, CancellationToken, string>((endpoint, baseUrl, apiKey, ct, certificatePath) =>
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
+                .Returns<string, string, string, CancellationToken, string, IReadOnlyDictionary<string, string>>((endpoint, baseUrl, apiKey, ct, certificatePath, headers) =>
                     Task.FromResult(responder(endpoint)));
             return adapter;
         }
@@ -137,8 +138,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             // Both Ollama endpoints must be hit — proves the provider-specific branch,
             // not the old single "/api/ps" path.
-            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
-            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         [Test]
@@ -151,8 +152,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             await service.ListModelsForProviderAsync("ollama", OllamaBaseUrl, apiKey, CancellationToken.None);
 
-            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", OllamaBaseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
-            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", OllamaBaseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", OllamaBaseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", OllamaBaseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         [Test]
@@ -172,7 +173,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Models[0].MaxTokens, Is.EqualTo(4096));
             Assert.That(result.SupportsIsLoaded, Is.True);
 
-            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", "http://localhost:8080", "", It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", "http://localhost:8080", "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         [Test]
@@ -191,7 +192,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Models[0].Id, Is.EqualTo("gpt-4o"));
             Assert.That(result.SupportsIsLoaded, Is.False);
 
-            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", baseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", baseUrl, apiKey, It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         [Test]
@@ -209,7 +210,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Models[0].IsLoaded, Is.True);
             Assert.That(result.SupportsIsLoaded, Is.True);
 
-            adapter.Verify(a => a.ListModelsRawAsync("/api/v1/models", "http://localhost:1234", "", It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/api/v1/models", "http://localhost:1234", "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         [Test]
@@ -218,7 +219,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
                 .Setup(a => a.ListModelsRawAsync(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new InvalidOperationException("network error"));
             var service = CreateService(adapter);
 
@@ -250,8 +251,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Models.Count, Is.EqualTo(2));
 
             // ListModelsAsync falls back to the saved settings base URL and null api key
-            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", settingsBaseUrl, null, It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
-            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", settingsBaseUrl, null, It.IsAny<CancellationToken>(), It.IsAny<string>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/api/ps", settingsBaseUrl, null, It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
+            adapter.Verify(a => a.ListModelsRawAsync("/v1/models", settingsBaseUrl, null, It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
         // =====================================================================
@@ -337,7 +338,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
                 .Setup(a => a.ListModelsRawAsync(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new InvalidOperationException("provider unavailable"));
             var manager = ConfigManagerWith(new ModelDefinition
             {
@@ -386,7 +387,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
                 .Setup(a => a.ListModelsRawAsync(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new InvalidOperationException("provider unavailable"));
             var manager = ConfigManagerWith(new ModelDefinition
             {
@@ -415,7 +416,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var adapter = new Mock<IOpenApiAdapter>();
             adapter
                 .Setup(a => a.ListModelsRawAsync(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(wrapper);
             var service = CreateService(adapter, "http://localhost:1234", "lmstudio", null);
 

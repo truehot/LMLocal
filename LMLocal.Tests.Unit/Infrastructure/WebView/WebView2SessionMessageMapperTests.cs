@@ -96,6 +96,25 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         }
 
         [Test]
+        public void ToolApprovalMessage_KeepsTheCallItBelongsTo()
+        {
+            var json = ToJson(new SessionToolApprovalMessage
+            {
+                Type = SessionMessageType.StreamToolApproval,
+                CallId = "ui_4",
+                ServerName = "github",
+                ToolName = "create_issue",
+                ArgumentsJson = "{\"title\":\"x\"}"
+            });
+
+            Assert.That((string)json["Type"], Is.EqualTo("StreamToolApproval"));
+            Assert.That((string)json["CallId"], Is.EqualTo("ui_4"));
+            Assert.That((string)json["ServerName"], Is.EqualTo("github"));
+            Assert.That((string)json["ToolName"], Is.EqualTo("create_issue"));
+            Assert.That((string)json["ArgumentsJson"], Is.EqualTo("{\"title\":\"x\"}"));
+        }
+
+        [Test]
         public void ToolGroupMessage_KeepsProgress()
         {
             var json = ToJson(new SessionToolGroupMessage

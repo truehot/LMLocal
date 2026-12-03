@@ -1,4 +1,4 @@
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations

@@ -257,6 +257,66 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
         // ── helper ──────────────────────────────────────────────────
 
+        // -- provider headers --
+
+        [Test]
+        public async Task UpdateAsync_RoundTripsProviderHeaders()
+        {
+            var fs = new InMemoryFileSystem();
+            var settings = new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" };
+            var manager = new ProvidersConfigManager(fs, settings);
+
+            var config = new ProvidersConfigFile
+            {
+                Providers = new List<CustomProvider>
+                {
+                    new CustomProvider
+                    {
+                        Id = 5,
+                        ProviderName = "Header profile",
+                        ProviderType = "openai",
+                        CustomBaseUrl = "https://example.com",
+                        CustomApiKey = "key",
+                        Headers = new Dictionary<string, string>
+                        {
+                            ["X-LMLocal-Chat-Id"] = "{chat_id}",
+                            ["X-Team"] = "backend"
+                        }
+                    }
+                }
+            };
+
+            await manager.UpdateAsync(config);
+            var reloaded = await manager.GetAsync();
+
+            var stored = reloaded.Providers.Single(p => p.Id == 5);
+            Assert.That(stored.Headers, Is.Not.Null);
+            Assert.That(stored.Headers["X-LMLocal-Chat-Id"], Is.EqualTo("{chat_id}"));
+            Assert.That(stored.Headers["X-Team"], Is.EqualTo("backend"));
+        }
+
+        [Test]
+        public void CustomProvider_Equals_ComparesHeaders()
+        {
+            var withHeader = new CustomProvider { Id = 1, Headers = new Dictionary<string, string> { ["X-Team"] = "backend" } };
+            var sameHeader = new CustomProvider { Id = 1, Headers = new Dictionary<string, string> { ["X-Team"] = "backend" } };
+            var otherHeader = new CustomProvider { Id = 1, Headers = new Dictionary<string, string> { ["X-Team"] = "other" } };
+
+            Assert.That(withHeader, Is.EqualTo(sameHeader));
+            Assert.That(withHeader.GetHashCode(), Is.EqualTo(sameHeader.GetHashCode()));
+            Assert.That(withHeader, Is.Not.EqualTo(otherHeader));
+        }
+
+        [Test]
+        public void CustomProvider_Equals_TreatsMissingHeadersAsEmpty()
+        {
+            var withoutHeaders = new CustomProvider { Id = 1 };
+            var emptyHeaders = new CustomProvider { Id = 1, Headers = new Dictionary<string, string>() };
+
+            Assert.That(withoutHeaders, Is.EqualTo(emptyHeaders));
+            Assert.That(withoutHeaders.GetHashCode(), Is.EqualTo(emptyHeaders.GetHashCode()));
+        }
+
         private class TestSettingsManager : ISettingsManager
         {
             public AppSettings Current => new AppSettings();

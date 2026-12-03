@@ -1,0 +1,18 @@
+namespace LMLocal.Application.ChatSession.Messages
+{
+    /// <summary>A tool call waiting for the user's approval: which server and tool, and with which arguments.</summary>
+    internal class SessionToolApprovalMessage : SessionMessage
+    {
+        /// <summary>UI-scoped identifier of the invocation the card belongs to, the same as its StreamToolCall.</summary>
+        public string CallId { get; set; }
+
+        /// <summary>Server the call goes to.</summary>
+        public string ServerName { get; set; }
+
+        /// <summary>Canonical name of the tool.</summary>
+        public string ToolName { get; set; }
+
+        /// <summary>JSON-formatted arguments of the call, as the model sent them.</summary>
+        public string ArgumentsJson { get; set; }
+    }
+}

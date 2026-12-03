@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace LMLocal.Models
 {
     public class TestConnectionRequest
@@ -22,5 +24,10 @@ namespace LMLocal.Models
         /// a self-signed/private-CA HTTPS endpoint. Empty = default trust.
         /// </summary>
         public string CertificatePath { get; set; }
+
+        /// <summary>
+        /// Optional extra HTTP headers of the profile being edited; null means the headers of the profile that serves the connection.
+        /// </summary>
+        public Dictionary<string, string> Headers { get; set; }
     }
 }

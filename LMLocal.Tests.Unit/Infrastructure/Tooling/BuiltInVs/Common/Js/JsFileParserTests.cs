@@ -1,4 +1,5 @@
-﻿using System.Linq;
+using System;
+using System.Linq;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using NUnit.Framework;
 
@@ -311,6 +312,60 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Js
 
             Assert.That(result, Is.Not.Null);
             Assert.That(result.Calls.Any(c => c.Name == "UIText" && c.Context == "identifier"), Is.True);
+        }
+        [Test]
+        public void Parse_LineText_MatchesTheLineOfSplittingOnNewline()
+        {
+            // '\r\n', an empty line and a last line without '\n'; Split('\n')[line - 1].Trim() is the reference.
+            string code = "foo(UIText);\r\n\r\nbar();\r\nlast(UIText)";
+            var lines = code.Split('\n');
+
+            var result = Parse(code);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Calls, Is.Not.Empty);
+            foreach (var call in result.Calls)
+                Assert.That(call.LineText, Is.EqualTo(lines[call.LineNumber - 1].Trim()), $"{call.Name} at line {call.LineNumber}");
+
+            Assert.That(result.Calls.Any(c => c.Name == "UIText" && c.LineText == "foo(UIText);"), Is.True);
+            Assert.That(result.Calls.Any(c => c.Name == "last" && c.LineText == "last(UIText)"), Is.True);
+        }
+
+        [Test]
+        public void Parse_LineTextForOneName_FillsOnlyRecordsOfThatName()
+        {
+            string code = "foo();\nbar();\nFOO();";
+
+            var all = _parser.Parse("test.js", code);
+            var only = _parser.Parse("test.js", code, "foo");
+
+            Assert.That(only.Calls.Where(c => !string.Equals(c.Name, "foo", StringComparison.OrdinalIgnoreCase)).All(c => c.LineText == string.Empty), Is.True);
+            Assert.That(only.Calls.Count(c => c.LineText.Length > 0), Is.EqualTo(2));
+            Assert.That(only.Calls.Select(c => new { c.Name, c.LineNumber, c.Column, c.Context, c.ObjectName, c.IsComputed }),
+                        Is.EqualTo(all.Calls.Select(c => new { c.Name, c.LineNumber, c.Column, c.Context, c.ObjectName, c.IsComputed })));
+            Assert.That(all.Calls.Count(c => c.LineText.Length > 0), Is.EqualTo(all.Calls.Count));
+        }
+
+        [Test]
+        public void LineTextIndex_LineOutsideTheText_IsEmpty()
+        {
+            var index = JsFileParser.LineTextIndex.Create("a\r\nb\n", null);
+
+            Assert.That(index.GetLineText(1, "x"), Is.EqualTo("a"));
+            Assert.That(index.GetLineText(2, "x"), Is.EqualTo("b"));
+            Assert.That(index.GetLineText(3, "x"), Is.Empty);
+            Assert.That(index.GetLineText(0, "x"), Is.Empty);
+            Assert.That(index.GetLineText(-1, "x"), Is.Empty);
+            Assert.That(index.GetLineText(4, "x"), Is.Empty);
+        }
+
+        [Test]
+        public void LineTextIndex_OtherName_IsEmpty()
+        {
+            var index = JsFileParser.LineTextIndex.Create("foo();\n", "Foo");
+
+            Assert.That(index.GetLineText(1, "foo"), Is.EqualTo("foo();"));
+            Assert.That(index.GetLineText(1, "bar"), Is.Empty);
         }
     }
 }

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using NUnit.Framework;
@@ -108,6 +110,15 @@ namespace LMLocal.Tests.Unit.Infrastructure
         // Characterization tests for the encoding behaviour that the file tools
         // (read_file_lines / replace_file_lines) depend on.
         // ---------------------------------------------------------------------
+
+        [Test]
+        public void ReadAllTextWithDetectedEncodingAsync_ReadError_Throws()
+        {
+            var fs = new DefaultFileSystem();
+
+            // The edit tools write the result back: an empty string on error would overwrite the file.
+            Assert.ThrowsAsync<FileNotFoundException>(() => fs.ReadAllTextWithDetectedEncodingAsync(Path.Combine(_tempDir, "gone.txt")));
+        }
 
         [Test]
         public async Task ReadAllTextWithDetectedEncodingAsync_Utf8Bom_ReturnsTextWithoutBom()
@@ -281,6 +292,140 @@ namespace LMLocal.Tests.Unit.Infrastructure
             await fs.CopyFileAsync(sourcePath, destPath).ConfigureAwait(false);
 
             Assert.That(await fs.ReadAllTextAsync(destPath).ConfigureAwait(false), Is.EqualTo("new"));
+        }
+
+        // ---------------------------------------------------------------------
+        // ReadLinesAsync: the content search reads whole files through it.
+        // ---------------------------------------------------------------------
+
+        [Test]
+        public async Task ReadLinesAsync_Utf8WithBom_SkipsPreambleAndNumbersLinesFromOne()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-bom.txt");
+
+            var content = "one\r\ntwo → три";
+            var preamble = Encoding.UTF8.GetPreamble();
+            var body = Encoding.UTF8.GetBytes(content);
+            var bytes = new byte[preamble.Length + body.Length];
+            Array.Copy(preamble, 0, bytes, 0, preamble.Length);
+            Array.Copy(body, 0, bytes, preamble.Length, body.Length);
+            await fs.WriteAllBytesAsync(filePath, bytes).ConfigureAwait(false);
+
+            var lines = new List<(int Number, string Text)>();
+            await fs.ReadLinesAsync(filePath, (number, text) => lines.Add((number, text))).ConfigureAwait(false);
+
+            Assert.That(lines, Is.EqualTo(new[] { (1, "one"), (2, "two → три") }),
+                "The preamble must not leak into the first line and the numbering must start at 1.");
+        }
+
+        [Test]
+        public async Task ReadLinesAsync_Cp1251WithoutBom_DecodesLikeTheDetectedRead()
+        {
+            if (Encoding.Default.WebName == "utf-8")
+            {
+                Assert.Ignore("System default encoding is UTF-8; the ANSI fallback branch is unreachable here.");
+                return;
+            }
+
+            Encoding cp1251;
+            try
+            {
+                cp1251 = Encoding.GetEncoding(1251);
+            }
+            catch (ArgumentException)
+            {
+                Assert.Ignore("Windows-1251 codepage is not available on this machine.");
+                return;
+            }
+
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-cp1251.txt");
+            await fs.WriteAllBytesAsync(filePath, cp1251.GetBytes("привет\r\nмир")).ConfigureAwait(false);
+
+            // The expected text comes from the system ANSI codepage, so the assertion holds on any Windows locale.
+            var expected = new[]
+            {
+                Encoding.Default.GetString(cp1251.GetBytes("привет")),
+                Encoding.Default.GetString(cp1251.GetBytes("мир"))
+            };
+            var actual = new List<string>();
+            await fs.ReadLinesAsync(filePath, (number, text) => actual.Add(text)).ConfigureAwait(false);
+
+            Assert.That(actual, Is.EqualTo(expected), "Line reading must decode non-UTF-8 bytes like the other read paths.");
+        }
+
+        [Test]
+        public async Task ReadLinesAsync_MixedLineEndings_SplitsCrLfAndLf()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-mixed.txt");
+            await fs.WriteAllBytesAsync(filePath, Encoding.UTF8.GetBytes("a\r\nb\nc")).ConfigureAwait(false);
+
+            var texts = new List<string>();
+            await fs.ReadLinesAsync(filePath, (number, text) => texts.Add(text)).ConfigureAwait(false);
+
+            Assert.That(texts, Is.EqualTo(new[] { "a", "b", "c" }));
+        }
+
+        [Test]
+        public async Task ReadLinesAsync_LastLineWithoutNewline_IsReturned()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-no-final-newline.txt");
+            await fs.WriteAllBytesAsync(filePath, Encoding.UTF8.GetBytes("first\r\nlast")).ConfigureAwait(false);
+
+            var texts = new List<string>();
+            await fs.ReadLinesAsync(filePath, (number, text) => texts.Add(text)).ConfigureAwait(false);
+
+            Assert.That(texts, Is.EqualTo(new[] { "first", "last" }));
+        }
+
+        [Test]
+        public async Task ReadLinesAsync_EmptyFile_ProvidesNoLines()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-empty.txt");
+            await fs.WriteAllBytesAsync(filePath, new byte[0]).ConfigureAwait(false);
+
+            var texts = new List<string>();
+            await fs.ReadLinesAsync(filePath, (number, text) => texts.Add(text)).ConfigureAwait(false);
+
+            Assert.That(texts, Is.Empty);
+        }
+
+        [Test]
+        public void ReadLinesAsync_CanceledToken_CompletesAsCanceledTask()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-canceled.txt");
+            File.WriteAllText(filePath, "a\r\nb", Encoding.UTF8);
+
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var task = fs.ReadLinesAsync(filePath, (number, text) => { }, cts.Token);
+
+                Assert.That(task.IsCanceled, Is.True);
+                Assert.CatchAsync<OperationCanceledException>(() => task);
+            }
+        }
+
+        [Test]
+        public async Task ReadLinesAsync_ReadsWhileTheFileIsOpenForWriting()
+        {
+            var fs = new DefaultFileSystem();
+            var filePath = Path.Combine(_tempDir, "lines-open.txt");
+            await fs.WriteAllBytesAsync(filePath, Encoding.UTF8.GetBytes("{}\r\n")).ConfigureAwait(false);
+
+            // A chat log stays open while the session is appended to: the read must not fail.
+            using (var writer = new FileStream(filePath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var texts = new List<string>();
+                await fs.ReadLinesAsync(filePath, (number, text) => texts.Add(text)).ConfigureAwait(false);
+
+                Assert.That(texts, Is.EqualTo(new[] { "{}" }));
+            }
         }
     }
 }

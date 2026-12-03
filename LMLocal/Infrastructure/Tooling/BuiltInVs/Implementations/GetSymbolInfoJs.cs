@@ -10,12 +10,13 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
-using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.VsSolutionFilesScanner;
+using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 {
@@ -335,13 +336,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 var parseResults = new ConcurrentDictionary<string, JsFileParseResult>(StringComparer.OrdinalIgnoreCase);
 
-                var candidates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var candidates = new List<ParseCandidate>();
+                var candidatePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 if (targetFilePath != null)
                 {
                     string content = await ReadFileContentSafeAsync(targetFilePath, cancellationToken);
                     if (content != null)
-                        candidates[targetFilePath] = content;
+                        candidates.Add(new ParseCandidate { FilePath = targetFilePath, Text = content });
                 }
                 else if (allFiles != null)
                 {
@@ -358,7 +360,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                         if (content.IndexOf(symbolName, StringComparison.OrdinalIgnoreCase) >= 0)
                         {
-                            candidates[filePath] = content;
+                            if (!candidatePaths.Add(filePath))
+                                continue;
+
+                            candidates.Add(new ParseCandidate { FilePath = filePath, Text = content });
                             if (candidates.Count >= MaxParseCandidates)
                             {
                                 InternalLogger.Warn($"GetSymbolInfoJs: candidate limit {MaxParseCandidates} reached for '{symbolName}', stopping scan.");
@@ -371,16 +376,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 int maxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount);
                 using (var semaphore = new SemaphoreSlim(maxDegreeOfParallelism))
                 {
-                    var parseTasks = candidates.Select(async kvp =>
+                    var parseTasks = candidates.Select(async candidate =>
                     {
                         await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            var parser = new JsFileParser();
-                            var result = parser.Parse(kvp.Key, kvp.Value);
+
+                            string content = candidate.Text;
+                            candidate.Text = null;
+
+                            var result = new JsFileParser().Parse(candidate.FilePath, content, symbolName);
                             if (result != null)
-                                parseResults.TryAdd(kvp.Key, result);
+                                parseResults.TryAdd(candidate.FilePath, result);
                         }
                         finally
                         {
@@ -520,6 +528,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
+        /// <summary>One file queued for parsing; the text is cleared once the file has been parsed, so a finished candidate does not keep its source alive.</summary>
+        private sealed class ParseCandidate
+        {
+            public string FilePath { get; set; }
+            public string Text { get; set; }
+        }
+
         private async Task<string> ReadFileContentSafeAsync(string filePath, CancellationToken cancellationToken)
         {
             if (!_fileSystem.FileExists(filePath))
@@ -616,7 +631,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             continue;
 
                         string content = _fileSystem.ReadAllText(filePath);
-                        parse = new JsFileParser().Parse(filePath, content);
+                        parse = new JsFileParser().Parse(filePath, content, symbolName);
                         if (parse == null)
                             continue;
                         parseResults.TryAdd(filePath, parse);

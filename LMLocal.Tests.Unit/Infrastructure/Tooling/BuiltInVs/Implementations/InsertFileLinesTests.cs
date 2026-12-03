@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -173,6 +174,22 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = result as InsertLinesResponse;
             Assert.That(resp.Success, Is.False);
             Assert.That(resp.ErrorMessage, Does.Contain("not found"));
+        }
+
+        [Test]
+        public async Task ExecuteAsync_ReadError_ReturnsErrorAndDoesNotWrite()
+        {
+            _fileSystemMock
+                .Setup(f => f.ReadAllTextWithDetectedEncodingAsync(AbsolutePath, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new IOException("The process cannot access the file."));
+
+            var result = await _tool.ExecuteAsync(CreateParams());
+
+            var resp = result as InsertLinesResponse;
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ErrorMessage, Does.Contain("cannot access the file"));
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

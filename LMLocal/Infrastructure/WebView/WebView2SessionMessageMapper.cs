@@ -44,6 +44,20 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
+            var toolApproval = message as SessionToolApprovalMessage;
+            if (toolApproval != null)
+            {
+                return new WebView2ToolApprovalMessage
+                {
+                    Type = MapType(toolApproval.Type),
+                    Payload = toolApproval.Payload,
+                    CallId = toolApproval.CallId,
+                    ServerName = toolApproval.ServerName,
+                    ToolName = toolApproval.ToolName,
+                    ArgumentsJson = toolApproval.ArgumentsJson
+                };
+            }
+
             var toolGroup = message as SessionToolGroupMessage;
             if (toolGroup != null)
             {
@@ -178,6 +192,8 @@ namespace LMLocal.Infrastructure.WebView
                     return WebView2MessageType.CompactionEnd;
                 case SessionMessageType.StreamToolCall:
                     return WebView2MessageType.StreamToolCall;
+                case SessionMessageType.StreamToolApproval:
+                    return WebView2MessageType.StreamToolApproval;
                 case SessionMessageType.StreamToolStep:
                     return WebView2MessageType.StreamToolStep;
                 case SessionMessageType.StreamToolEnd:

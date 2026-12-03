@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Autocompletions;
@@ -7,6 +8,7 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Autocompletions;
 using LMLocal.Infrastructure.LlmApi.Responses;
+using LMLocal.Infrastructure.Providers;
 using LMLocal.Infrastructure.WebView.Controllers;
 using LMLocal.Models;
 using Newtonsoft.Json.Linq;
@@ -21,6 +23,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         private Mock<IAutocompletionsConfigManager> _configManagerMock;
         private Mock<IAutocompletionsService> _serviceMock;
         private Mock<IModelsListService> _modelsListServiceMock;
+        private Mock<IProvidersConfigManager> _providersConfigManagerMock;
         private AutocompletionsController _controller;
 
         [SetUp]
@@ -29,10 +32,19 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _configManagerMock = new Mock<IAutocompletionsConfigManager>();
             _serviceMock = new Mock<IAutocompletionsService>();
             _modelsListServiceMock = new Mock<IModelsListService>();
+            _providersConfigManagerMock = new Mock<IProvidersConfigManager>();
+            _providersConfigManagerMock
+                .Setup(m => m.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProvidersConfigFile
+                {
+                    DefaultProviders = new List<CustomProvider>(),
+                    Providers = new List<CustomProvider>()
+                });
             _controller = new AutocompletionsController(
                 _configManagerMock.Object,
                 _serviceMock.Object,
-                _modelsListServiceMock.Object);
+                _modelsListServiceMock.Object,
+                _providersConfigManagerMock.Object);
         }
 
         [TearDown]
@@ -42,6 +54,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _configManagerMock = null;
             _serviceMock = null;
             _modelsListServiceMock = null;
+            _providersConfigManagerMock = null;
         }
 
         // =========================================================================
@@ -276,7 +289,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _modelsListServiceMock
                 .Setup(m => m.ListModelsForProviderAsync(
                     "ollama", "http://localhost:11434", "",
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync(modelsResponse);
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());
@@ -312,7 +326,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _modelsListServiceMock
                 .Setup(m => m.ListModelsForProviderAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ThrowsAsync(new InvalidOperationException("network error"));
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());
@@ -334,7 +349,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _modelsListServiceMock
                 .Setup(m => m.ListModelsForProviderAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<IReadOnlyDictionary<string, string>>()))
                 .ReturnsAsync((UnifiedListModelsResponse)null);
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());
@@ -540,22 +556,29 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void Constructor_NullConfigManager_ThrowsArgumentNullException()
         {
-            Assert.That(() => new AutocompletionsController(null, _serviceMock.Object, _modelsListServiceMock.Object),
+            Assert.That(() => new AutocompletionsController(null, _serviceMock.Object, _modelsListServiceMock.Object, _providersConfigManagerMock.Object),
                 Throws.ArgumentNullException.With.Property("ParamName").EqualTo("configManager"));
         }
 
         [Test]
         public void Constructor_NullService_ThrowsArgumentNullException()
         {
-            Assert.That(() => new AutocompletionsController(_configManagerMock.Object, null, _modelsListServiceMock.Object),
+            Assert.That(() => new AutocompletionsController(_configManagerMock.Object, null, _modelsListServiceMock.Object, _providersConfigManagerMock.Object),
                 Throws.ArgumentNullException.With.Property("ParamName").EqualTo("autocompletionsService"));
         }
 
         [Test]
         public void Constructor_NullModelsListService_ThrowsArgumentNullException()
         {
-            Assert.That(() => new AutocompletionsController(_configManagerMock.Object, _serviceMock.Object, null),
+            Assert.That(() => new AutocompletionsController(_configManagerMock.Object, _serviceMock.Object, null, _providersConfigManagerMock.Object),
                 Throws.ArgumentNullException.With.Property("ParamName").EqualTo("modelsListService"));
+        }
+
+        [Test]
+        public void Constructor_NullProvidersConfigManager_ThrowsArgumentNullException()
+        {
+            Assert.That(() => new AutocompletionsController(_configManagerMock.Object, _serviceMock.Object, _modelsListServiceMock.Object, null),
+                Throws.ArgumentNullException.With.Property("ParamName").EqualTo("providersConfigManager"));
         }
     }
 }

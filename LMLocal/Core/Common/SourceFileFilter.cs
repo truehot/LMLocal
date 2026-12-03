@@ -21,6 +21,9 @@ namespace LMLocal.Core.Common
             "__pycache__", ".venv", "venv", ".idea", ".next", ".angular", ".pytest_cache", "coverage"
         };
 
+        // Excluded names grouped by length; a snapshot of _excludedDirectories, which is never modified after load.
+        private static readonly string[][] _excludedByLength = GroupByLength(_excludedDirectories);
+
         private static readonly HashSet<string> _binaryExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".dll", ".exe", ".pdb", ".obj", ".o", ".lib", ".a", ".dylib", ".so",
@@ -76,15 +79,20 @@ namespace LMLocal.Core.Common
             if (string.IsNullOrEmpty(path))
                 return false;
 
-            string normalized = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-            string[] components = normalized.Split(Path.DirectorySeparatorChar);
-
-            foreach (string component in components)
+            int start = 0;
+            while (start <= path.Length)
             {
-                if (component.Length == 0)
-                    continue;
-                if (_excludedDirectories.Contains(component))
+                int end = start;
+                while (end < path.Length && path[end] != '\\' && path[end] != '/')
+                    end++;
+
+                if (end > start && IsExcludedComponent(path, start, end - start))
                     return true;
+
+                if (end >= path.Length)
+                    break;
+
+                start = end + 1;
             }
 
             return false;
@@ -120,6 +128,43 @@ namespace LMLocal.Core.Common
                 return false;
 
             return ShouldExcludePath(path) || IsExcludedFile(Path.GetFileName(path));
+        }
+
+        /// <summary>
+        /// Matches one path component against the excluded names of the same length only, so checking a whole path allocates nothing.
+        /// </summary>
+        private static bool IsExcludedComponent(string path, int start, int length)
+        {
+            if (length >= _excludedByLength.Length)
+                return false;
+
+            string[] candidates = _excludedByLength[length];
+            if (candidates == null)
+                return false;
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (string.Compare(path, start, candidates[i], 0, length, StringComparison.OrdinalIgnoreCase) == 0)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static string[][] GroupByLength(IEnumerable<string> names)
+        {
+            int maxLength = 0;
+            foreach (string name in names)
+                maxLength = Math.Max(maxLength, name.Length);
+
+            var lists = new List<string>[maxLength + 1];
+            foreach (string name in names)
+                (lists[name.Length] ?? (lists[name.Length] = new List<string>())).Add(name);
+
+            var table = new string[maxLength + 1][];
+            for (int i = 0; i < lists.Length; i++)
+                table[i] = lists[i]?.ToArray();
+            return table;
         }
 
         private static bool IsMinifiedFile(string fileName)

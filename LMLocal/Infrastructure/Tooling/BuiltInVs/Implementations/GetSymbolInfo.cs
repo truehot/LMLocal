@@ -450,7 +450,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             TotalReferences = 0,
                             NextPageToken = null,
                             HasMoreResults = false,
-                            Note = JoinNotes(BuildQualifiedNameNote(symbolName, memberName, containerName, foundSymbols.Count > 0), scopeNote)
+                            Note = JoinNotes(BuildSymbolSearchNote(symbolName, memberName, containerName, foundSymbols.Count > 0), scopeNote)
                         };
 
                         if (includeReferences && foundSymbols.Any())
@@ -632,11 +632,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                    $"For the references of one symbol, call again with '{SymbolNameParameter}' alone (no '{SymbolNamesParameter}').";
         }
 
-        /// <summary>Says how a qualified symbol_name was read; null for a plain name.</summary>
-        internal static string BuildQualifiedNameNote(string symbolName, string member, string container, bool found)
+        /// <summary>Explains an empty search result or how a qualified name was interpreted.</summary>
+        internal static string BuildSymbolSearchNote(string symbolName, string member, string container, bool found)
         {
             if (container == null)
-                return null;
+                return found ? null : $"Symbol '{symbolName}' was not found in the searched scope.";
 
             return found
                 ? $"symbol_name '{symbolName}' was read as the member '{member}' of '{container}'."

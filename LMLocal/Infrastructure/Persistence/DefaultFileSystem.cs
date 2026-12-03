@@ -29,7 +29,7 @@ namespace LMLocal.Infrastructure.Persistence
         Task<string> ReadAllTextWithSharedReadAsync(string path, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Reads the full file content and detects its encoding and whether a BOM was present.
+        /// Reads the full file content and detects its encoding and whether a BOM was present; read errors are thrown, because the edit tools write the content back.
         /// </summary>
         Task<(string content, Encoding encoding, bool hasBom)> ReadAllTextWithDetectedEncodingAsync(string path, CancellationToken cancellationToken = default);
 
@@ -47,6 +47,7 @@ namespace LMLocal.Infrastructure.Persistence
         /// </summary>
         Task<(List<string> Lines, int? TotalLines)> ReadLinesRangeWithTotalAsync(string path, int startLine, int endLine, CancellationToken cancellationToken = default, int countTotalUpTo = 0);
 
+        /// <summary>Reads the file line by line synchronously on the calling thread and returns a completed task; call it from a pool thread, never from the UI thread.</summary>
         Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default);
         void ReplaceOrCreate(string sourceFileName, string destinationFileName);
 
@@ -181,7 +182,8 @@ namespace LMLocal.Infrastructure.Persistence
             catch (Exception ex)
             {
                 InternalLogger.Error($"Error reading file '{path}'", ex);
-                return (string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), false);
+                // An empty result here would let an edit tool overwrite the file with only its own lines.
+                throw;
             }
         }
 
@@ -277,26 +279,45 @@ namespace LMLocal.Infrastructure.Persistence
             }
         }
 
-        public async Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Reads the file line by line with a synchronous read: callers run it on a pool thread, where per-line async reads only add overhead.
+        /// </summary>
+        public Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
             if (lineHandler == null) throw new ArgumentNullException(nameof(lineHandler));
 
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true))
+            try
             {
-                var detection = FileEncodingDetector.Detect(fs);
-
-                using (var sr = new StreamReader(fs, detection.Encoding, detectEncodingFromByteOrderMarks: false))
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16384, useAsync: false))
                 {
-                    int lineNumber = 0;
-                    string line;
-                    while ((line = await sr.ReadLineAsync().ConfigureAwait(false)) != null)
+                    var detection = FileEncodingDetector.Detect(fs);
+
+                    using (var sr = new StreamReader(fs, detection.Encoding, detectEncodingFromByteOrderMarks: false))
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        lineNumber++;
-                        lineHandler(lineNumber, line);
+                        int lineNumber = 0;
+                        string line;
+                        // Sync on purpose: ReadLineAsync costs several times the wall time and CPU per file here.
+#pragma warning disable VSTHRD103
+                        while ((line = sr.ReadLine()) != null)
+#pragma warning restore VSTHRD103
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            lineNumber++;
+                            lineHandler(lineNumber, line);
+                        }
                     }
                 }
+
+                return Task.CompletedTask;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return Task.FromCanceled(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
             }
         }
 

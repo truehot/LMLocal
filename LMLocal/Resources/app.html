@@ -737,6 +737,17 @@
                 </div>
                 <div id="mcp-dialog-config-container" class="mcp-sub-group" style="display: none;">
                     <div class="settings-group">
+                        <label for="mcp-dialog-approval-mode" class="settings-label">Tool calls</label>
+                        <span class="settings-description">
+                            When the AI calls an MCP tool: ask on every call, ask once per tool in this chat, or run it without asking. The <strong>Always allow</strong> button of an approval card stores the permanent permission in the configuration below.
+                        </span>
+                        <select id="mcp-dialog-approval-mode" data-setting="McpApprovalMode" class="settings-select">
+                            <option value="ask">Ask every time</option>
+                            <option value="session">Ask once per session</option>
+                            <option value="allow">Allow all</option>
+                        </select>
+                    </div>
+                    <div class="settings-group">
                         <div class="mcp-header-actions">
                             <label for="mcp-dialog-textarea" class="settings-label" style="margin-bottom: 0;">Configuration (JSON)</label>
                         </div>
@@ -857,6 +868,15 @@
                                 </svg>
                             </button>
                         </div>
+                    </div>
+
+                    <div class="settings-group">
+                        <label for="settingsProviderHeaders" class="settings-label">Headers</label>
+                        <span class="settings-description">
+                            Optional. Extra HTTP headers sent with every request to this provider, as a JSON object. Use <code>{chat_id}</code> in a value to insert the ID of the current chat; a new chat gets a new ID. Leave empty to send no extra headers. Authorization, Content-Type, Content-Length, Host and User-Agent can't be overridden.
+                        </span>
+                        <textarea id="settingsProviderHeaders" data-setting="headers" name="headers" rows="4" spellcheck="false" placeholder='{&#10;  "X-LMLocal-Chat-Id": "{chat_id}"&#10;}'></textarea>
+                        <div id="provider-headers-error" class="provider-headers-error" role="alert"></div>
                     </div>
                 </form>
             </div>

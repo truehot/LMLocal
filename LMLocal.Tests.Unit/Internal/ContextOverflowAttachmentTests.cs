@@ -1,17 +1,16 @@
-using LMLocal.Application.ChatSession.Messages;
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using LMLocal.Infrastructure.WebView;
 using Moq;
 using NUnit.Framework;
 
@@ -28,7 +27,7 @@ namespace LMLocal.Tests.Unit.Internal
         private Mock<IToolExecutionManager> _toolManager;
         private Mock<IHistoryCompactor> _compactor;
         private Mock<IChatHistoryManager> _history;
-        private Mock<ISnapshotManager> _snapshot;
+        private Mock<IToolRoundSnapshots> _snapshot;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicy;
         private Mock<ISubAgentsParallelRunner> _parallelRunner;
         private Mock<IActiveModelContext> _modelContext;
@@ -42,7 +41,7 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManager = new Mock<IToolExecutionManager>();
             _compactor = new Mock<IHistoryCompactor>();
             _history = new Mock<IChatHistoryManager>();
-            _snapshot = new Mock<ISnapshotManager>();
+            _snapshot = new Mock<IToolRoundSnapshots>();
             _parallelPolicy = new Mock<ISubAgentsParallelPolicy>();
             _parallelRunner = new Mock<ISubAgentsParallelRunner>();
             _modelContext = new Mock<IActiveModelContext>();
@@ -67,7 +66,7 @@ namespace LMLocal.Tests.Unit.Internal
                 ToolManager = _toolManager,
                 Compactor = _compactor,
                 History = _history,
-                SnapshotManager = _snapshot,
+                Snapshots = _snapshot,
                 ParallelPolicy = _parallelPolicy,
                 ParallelRunner = _parallelRunner.Object,
                 ActiveModelContext = _modelContext

@@ -17,6 +17,14 @@ namespace LMLocal.Core.Models
         public bool EnableMcp { get; set; } = false;
 
         /// <summary>
+        /// When an MCP tool call has to be confirmed by the user: one of the <see cref="McpApprovalModes"/> values.
+        /// Deliberately without a default: a file written before the setting existed must stay distinguishable from a file
+        /// that carries it, and only the reader can turn the missing value into a mode.
+        /// </summary>
+        [JsonProperty("McpApprovalMode")]
+        public string McpApprovalMode { get; set; }
+
+        /// <summary>
         /// Serialized MCP servers configuration as JSON string.
         /// </summary>
         [JsonProperty("McpServersJson")]
@@ -47,7 +55,9 @@ namespace LMLocal.Core.Models
         {
             if (ReferenceEquals(this, other)) return true;
             if (other == null) return false;
-            return EnableMcp == other.EnableMcp && Equals(McpServersJson, other.McpServersJson);
+            return EnableMcp == other.EnableMcp
+                && string.Equals(McpApprovalMode, other.McpApprovalMode, StringComparison.Ordinal)
+                && Equals(McpServersJson, other.McpServersJson);
         }
 
         public override bool Equals(object obj) => Equals(obj as McpConfigFile);
@@ -56,7 +66,39 @@ namespace LMLocal.Core.Models
         {
             unchecked
             {
-                return (EnableMcp.GetHashCode() * 397) ^ (McpServersJson?.GetHashCode() ?? 0);
+                int hash = (EnableMcp.GetHashCode() * 397) ^ (McpServersJson?.GetHashCode() ?? 0);
+                return (hash * 397) ^ (McpApprovalMode?.GetHashCode() ?? 0);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Values of <see cref="McpConfigFile.McpApprovalMode"/>: when an MCP tool call needs the user's confirmation.
+    /// </summary>
+    public static class McpApprovalModes
+    {
+        /// <summary>A card for every MCP tool call.</summary>
+        public const string Ask = "ask";
+
+        /// <summary>A card for the first call of each tool in a chat session, then none.</summary>
+        public const string Session = "session";
+
+        /// <summary>No cards at all.</summary>
+        public const string Allow = "allow";
+
+        /// <summary>
+        /// A known mode as it is; anything else, including a missing value, as <see cref="Ask"/>, the mode that asks the most.
+        /// </summary>
+        public static string Normalize(string mode)
+        {
+            switch ((mode ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case Session:
+                    return Session;
+                case Allow:
+                    return Allow;
+                default:
+                    return Ask;
             }
         }
     }

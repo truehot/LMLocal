@@ -9,11 +9,13 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
-using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.VsSolutionFilesScanner;
+using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 {
@@ -31,7 +33,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly SearchScopeResolver _scopeResolver;
         private const int DefaultPageSize = 25;
         private const int MaxPageSize = 500;
-        private const int MaxFilesToScan = 1500;
+        private const int MaxFilesToScan = 4000;
+        internal const int MaxResultFiles = 1500;
         internal const int MaxTexts = 10;
         internal const string TextParameter = "text";
         internal const string TextsParameter = "texts";
@@ -64,7 +67,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Use this tool whenever the user asks to search for text, literal text, a substring, an occurrence, a match, an identifier, or content inside files. This is the required tool for content searches, even when the search string looks like a file name or path. Without 'path', searches file contents only in files that belong to the currently loaded Visual Studio solution; files in the solution directory that are not included in the solution are not searched unless 'path' points to them. To search only inside one file, a folder or a project, pass it in 'path'. Uses a case-insensitive literal substring match; OR, wildcards, regular expressions and phrase quotes are not search syntax. To search several literal texts with the same path, extension_filter and group_by, pass them all in 'texts' in one call instead of one call per text: each text is searched on its own, and the response has 'terms' with one block per text (its 'text', results, totals, note and next_page_token); to get more results of one block, call again with 'text' set to that block's text and 'page_token'. If the literal text has no matches but looks like 'A OR B' or is wrapped in quotes, the tool also searches the split/unquoted terms and explains this in 'note'. Use for plain-text or identifier searches when you need matching lines and file locations. It does not search file names; use find_files for that. Supports an optional extension filter. Use group_by to control result grouping: 'file' (default) groups matches by file, with each matching line and its line number, and the file's total_lines (its line count, so a following read_file_lines range can stay within the file);'text' groups identical matching text across the searched solution files, showing each distinct line once with its total occurrence count and all file:line locations. Both modes include line numbers; 'text' only collapses repeated lines, reducing duplicate results and pagination. Prefer 'text' for broad or exploratory searches, or when many identical/repeated matches are expected. Results are paginated; the response includes 'next_page_token' when more results exist and omits/nulls it when exhausted. If 'next_page_token' is present, call this tool again with 'page_token' set to retrieve the remaining results before finalizing an answer that claims completeness. Default max_results is 25 (max 500); for exhaustive searches or searches where relevant results may be buried among many matches, use a higher max_results value (e.g. 100-200) rather than relying on the default. The search scans at most 1500 files; when this limit is reached, the response 'note' says the search was limited, and you should narrow it with extension_filter and/or path. Lines are 1-indexed. Independent: several calls can go in one response.",
+                Description = "Use this tool whenever the user asks to search for text, literal text, a substring, an occurrence, a match, an identifier, or content inside files. This is the required tool for content searches, even when the search string looks like a file name or path. Without 'path', searches file contents only in files that belong to the currently loaded Visual Studio solution; files in the solution directory that are not included in the solution are not searched unless 'path' points to them. To search only inside one file, a folder or a project, pass it in 'path'. Uses a case-insensitive literal substring match; OR, wildcards, regular expressions and phrase quotes are not search syntax. To search several literal texts with the same path, extension_filter and group_by, pass them all in 'texts' in one call instead of one call per text: each text is searched on its own, and the response has 'terms' with one block per text (its 'text', results, totals, note and next_page_token); to get more results of one block, call again with 'text' set to that block's text and 'page_token'. If the literal text has no matches but looks like 'A OR B' or is wrapped in quotes, the tool also searches the split/unquoted terms and explains this in 'note'. Use for plain-text or identifier searches when you need matching lines and file locations. It does not search file names; use find_files for that. Supports an optional extension filter. Use group_by to control result grouping: 'file' (default) groups matches by file, with each matching line and its line number, and the file's total_lines (its line count, so a following read_file_lines range can stay within the file);'text' groups identical matching text across the searched solution files, showing each distinct line once with its total occurrence count and all file:line locations. Both modes include line numbers; 'text' only collapses repeated lines, reducing duplicate results and pagination. Prefer 'text' for broad or exploratory searches, or when many identical/repeated matches are expected. Results are paginated; the response includes 'next_page_token' when more results exist and omits/nulls it when exhausted. If 'next_page_token' is present, call this tool again with 'page_token' set to retrieve the remaining results before finalizing an answer that claims completeness. Default max_results is 25 (max 500); for exhaustive searches or searches where relevant results may be buried among many matches, use a higher max_results value (e.g. 100-200) rather than relying on the default. The search scans at most 4000 files, and at most 1500 files with matches are returned; when either limit is reached, the response 'note' says the search was limited, and you should narrow it with extension_filter and/or path. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -220,7 +223,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     {
                         int i = uncached[k];
                         var term = scanned[k];
-                        string note = AppendNote(AppendNote(term.FallbackNote, limitNote), scopeNote);
+                        string resultNote = TrimResultFiles(term.Results);
+                        string note = AppendNote(AppendNote(AppendNote(term.FallbackNote, limitNote), resultNote), scopeNote);
                         string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping);
 
                         if (grouping == SearchGrouping.Text)
@@ -303,6 +307,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (string.IsNullOrEmpty(addition))
                 return note;
             return string.IsNullOrEmpty(note) ? addition : note + " " + addition;
+        }
+
+        /// <summary>
+        /// Keeps the first <see cref="MaxResultFiles"/> matched files of one text, in the order the scan produced (ranked for group_by=file, file order otherwise),
+        /// and returns the note for that cut, or null when nothing was cut.
+        /// </summary>
+        internal static string TrimResultFiles(List<SearchResult> results)
+        {
+            int matchedFiles = results?.Count ?? 0;
+            if (!TrimToLimit(results, MaxResultFiles))
+                return null;
+
+            return $"The result list was limited: {matchedFiles} files matched and only the first {MaxResultFiles} are listed. Narrow the search with extension_filter and/or path to see the rest.";
         }
 
         private static object Error(SearchGrouping grouping, string message)

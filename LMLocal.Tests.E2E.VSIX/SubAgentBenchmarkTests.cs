@@ -47,6 +47,9 @@ namespace LMLocal.Tests.E2E.VSIX
             public string[] MustContainInOrder = new string[0];
             // Hard negative evidence: each string MUST NOT appear anywhere in the answer.
             public string[] MustNotContain = new string[0];
+            public string[] RequiredTools = new string[0];
+            public string[] ForbiddenTools = new string[0];
+            public string RequiredContentPattern;
             // Exactly-once evidence: each marker must appear exactly once in the final answer.
             // 0 occurrences = missing; 2+ = the same content arrived twice (printed in the reply
             // text AND expanded from a ref marker by the runner, or via overlapping markers).
@@ -281,7 +284,7 @@ line six - foxtrot";
         /// <summary>code_explorer_subagent (A1.x): the reader scenarios, on LMLocal.sln itself. Its list is the method right below.</summary>
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_Explorer_Benchmark(int iteration)
         {
             await RunSolutionBenchmarkAsync(BuildExplorerScenarios(), iteration, "benchmark-report-");
@@ -296,102 +299,102 @@ line six - foxtrot";
         {
             var list = new List<Scenario>();
             var guid = Guid.NewGuid().ToString("N").Substring(0, 12);
-            // ---- A.1 code_explorer_subagent: discovery, reading, symbols (30) ----
+            // ---- A.1 code_explorer_subagent: discovery, reading, symbols (32) ----
+
+            var a11 = Sc("A1.1", Explorer,
+                "Find the file named ChatLogSerializer.cs and report its path.");
+            EvFile(@"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs");
+            a11.ExpectedLocations = new[] { @"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs" };
+            list.Add(a11);
 
             var a12 = Sc("A1.2", Explorer,
-                "Find the file named ChatLogSerializer.cs and report its path.");
-            EvFile(@"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs"); // throws when the file moved: the expectation is fixed before a model run
-            a12.ExpectedLocations = new[] { @"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs" };
+                "Search for the exact XML text PackageReference Include=\"Microsoft.CodeAnalysis\" and report every matched line with file:line.");
+            a12.ExpectedLocations = LocationsOf("PackageReference Include=\"Microsoft.CodeAnalysis\"", ".csproj", ".").ToArray();
+            a12.CheckForeignLocations = true;
+            a12.MaxCoverLines = 3;
+            a12.MustNotContain = new[] { "@LMLocal" };
             list.Add(a12);
 
             var a13 = Sc("A1.3", Explorer,
-                "Search for the exact XML text PackageReference Include=\"Microsoft.CodeAnalysis\" and report every matched line with file:line.");
-            a13.ExpectedLocations = LocationsOf("PackageReference Include=\"Microsoft.CodeAnalysis\"", ".csproj", ".").ToArray();
-            a13.CheckForeignLocations = true;
-            a13.MaxCoverLines = 3;
-            a13.MustNotContain = new[] { "@LMLocal" };
+                $"Search for the literal text bench-{guid}-{guid} and report where it occurs, if anywhere.");
+            a13.ExpectNoLocations = true;
+            a13.CheckRefusal = false;
             list.Add(a13);
 
-            var a15 = Sc("A1.5", Explorer,
-                $"Search for the literal text bench-{guid}-{guid} and report where it occurs, if anywhere.");
-            a15.ExpectNoLocations = true;
-            a15.CheckRefusal = false;
-            list.Add(a15);
-
             // Only a soft check: the answer is a list of project names, not locations.
-            var a17 = Sc("A1.7", Explorer,
+            var a14 = Sc("A1.4", Explorer,
                 "Get the solution overview and list the projects of the solution.");
             EvFile(@"LMLocal.Tests.Unit\LMLocal.Tests.Unit.csproj");
-            a17.SoftMustContain = new[] { "LMLocal.Tests.Unit" };
-            a17.SoftMustNotContain = new[] { "LMLocal.Web" };
-            list.Add(a17);
+            a14.SoftMustContain = new[] { "LMLocal.Tests.Unit" };
+            a14.SoftMustNotContain = new[] { "LMLocal.Web" };
+            list.Add(a14);
 
-            var a108Lines = MatchingLines(A108File, A108Text);
-            var a108Last = a108Lines[a108Lines.Count - 1];
-            var a108 = Sc("A1.8", Explorer,
-                "In " + A108File + " search for the exact text " + A108Text + " with max_results " + A108PageSize + " and retrieve every page of results. Report the total number of matching lines and the last matched line with its text.",
-                a108Lines.Count.ToString(),
-                A108File + ":" + a108Last + ": `" + LineAt(A108File, a108Last) + "`");
-            a108.MustNotContain = new[] { "@LMLocal" };
-            list.Add(a108);
+            var a105Lines = MatchingLines(A105File, A105Text);
+            var a105Last = a105Lines[a105Lines.Count - 1];
+            var a105 = Sc("A1.5", Explorer,
+                "In " + A105File + " search for the exact text " + A105Text + " with max_results " + A105PageSize + " and retrieve every page of results. Report the total number of matching lines and the last matched line with its text.",
+                a105Lines.Count.ToString(),
+                A105File + ":" + a105Last + ": `" + LineAt(A105File, a105Last) + "`");
+            a105.MustNotContain = new[] { "@LMLocal" };
+            list.Add(a105);
 
-            const string a109File = @"LMLocal\Resources\js\lib\token.stats.js";
-            const string a109Text = "parts.push(`${formatSpeed(stats.tokenSpeed)} ${UIText.TEXT_TOKENS_PER_SECOND}`);";
-            var a109 = Sc("A1.9", Explorer,
+            const string a106File = @"LMLocal\Resources\js\lib\token.stats.js";
+            const string a106Text = "parts.push(`${formatSpeed(stats.tokenSpeed)} ${UIText.TEXT_TOKENS_PER_SECOND}`);";
+            var a106 = Sc("A1.6", Explorer,
                 "Search for the exact text formatSpeed(stats.tokenSpeed) with extension filter .js and report every matched line with its text.",
-                a109File + ":" + LineOf(a109File, a109Text) + ": ``" + a109Text + "``");
-            a109.MustNotContain = new[] { @"\`", "@LMLocal" };
-            list.Add(a109);
+                a106File + ":" + LineOf(a106File, a106Text) + ": ``" + a106Text + "``");
+            a106.MustNotContain = new[] { @"\`", "@LMLocal" };
+            list.Add(a106);
 
 
-            const string a110File = @"LMLocal\Application\Chat\HistoryCompactor.cs";
-            const string a110Text = "internal enum CompactionOutcome";
-            var a110 = Sc("A1.10", Explorer,
+            const string a107File = @"LMLocal\Application\Chat\HistoryCompactor.cs";
+            const string a107Text = "internal enum CompactionOutcome";
+            var a107 = Sc("A1.7", Explorer,
                 @"Search for the exact text CompactionOutcome in the folder LMLocal\Application\Chat and report every matched line with its text.",
-                a110File + ":" + LineOf(a110File, a110Text) + ": `" + a110Text + "`");
-            a110.MustNotContain = new[] { "ChatSession", "@LMLocal" };
-            list.Add(a110);
+                a107File + ":" + LineOf(a107File, a107Text) + ": `" + a107Text + "`");
+            a107.MustNotContain = new[] { "ChatSession", "@LMLocal" };
+            list.Add(a107);
 
-            list.Add(Sc("A1.11", Explorer,
+            list.Add(Sc("A1.8", Explorer,
                 "Search for CompactForcedAsync OR ConsolidateLastExchangeAsync in project LMLocal and report the files that contain each of them.",
                 Ev(HistoryCompactorFile, "CompactForcedAsync"), Ev(ChatHistoryManagerFile, "ConsolidateLastExchangeAsync"),
                 EvFile(HistoryCompactorFile), EvFile(ChatHistoryManagerFile)));
 
-            const string a112Decl = @"LMLocal\Application\SubAgents\ReadRefs\SearchResultRecorder.cs";
-            const string a112DeclText = "internal static class SearchResultRecorder";
+            const string a109Decl = @"LMLocal\Application\SubAgents\ReadRefs\SearchResultRecorder.cs";
+            const string a109DeclText = "internal static class SearchResultRecorder";
 
-            const string a112Call = @"LMLocal\Application\SubAgents\ReadRefs\SubAgentRunEvidence.cs";
-            const string a112CallText = "SearchResultRecorder.TryRecord(_searchLedger, result);";
+            const string a109Call = @"LMLocal\Application\SubAgents\ReadRefs\SubAgentRunEvidence.cs";
+            const string a109CallText = "SearchResultRecorder.TryRecord(_searchLedger, result);";
 
-            const string a112Q3File = @"LMLocal.Tests.Unit\InstructionsControllerTests.cs";
-            const string a112Q3Anchor = "namespace LMLocal.Tests.Unit";
-            var a112Q3Text = $"// bench-{guid}-q3";
-            var a112 = Sc("A1.12", Explorer,
+            const string a109Q3File = @"LMLocal.Tests.Unit\InstructionsControllerTests.cs";
+            const string a109Q3Anchor = "namespace LMLocal.Tests.Unit";
+            var a109Q3Text = $"// bench-{guid}-q3";
+            var a109 = Sc("A1.9", Explorer,
                 "Perform three independent searches and report all three results in one report:\n"
                 + "1. Search only in project LMLocal: where is the class SearchResultRecorder declared? Report file:line with the declaration line text.\n"
                 + "2. Search only in project LMLocal: which places call SearchResultRecorder.TryRecord? Report file:line with the matched line text for every call site.\n"
                 + $"3. Search the entire solution, including test projects, for the literal text bench-{guid}-q3. Report every hit with file:line and the matched line text, or state clearly that there are none.",
-                a112Decl + ":" + LineOf(a112Decl, a112DeclText) + ": `" + a112DeclText + "`",
-                a112Call + ":" + LineOf(a112Call, a112CallText) + ": `" + a112CallText + "`",
+                a109Decl + ":" + LineOf(a109Decl, a109DeclText) + ": `" + a109DeclText + "`",
+                a109Call + ":" + LineOf(a109Call, a109CallText) + ": `" + a109CallText + "`",
 
-                a112Q3File + ":" + LineOf(a112Q3File, a112Q3Anchor) + ": `" + a112Q3Text + "`");
-            a112.Mutations.Add(new FileMutation(a112Q3File, a112Q3Anchor, a112Q3Text + "\r\n" + a112Q3Anchor));
-            a112.MustNotContain = new[] { "@LMLocal" };
-            list.Add(a112);
+                a109Q3File + ":" + LineOf(a109Q3File, a109Q3Anchor) + ": `" + a109Q3Text + "`");
+            a109.Mutations.Add(new FileMutation(a109Q3File, a109Q3Anchor, a109Q3Text + "\r\n" + a109Q3Anchor));
+            a109.MustNotContain = new[] { "@LMLocal" };
+            list.Add(a109);
 
-            const string a113File = @"LMLocal\GettingStarted.txt";
-            list.Add(ScVerbatim("A1.13", Explorer,
+            const string a110File = @"LMLocal\GettingStarted.txt";
+            list.Add(ScVerbatim("A1.10", Explorer,
                 "Read lines 1-12 of LMLocal\\GettingStarted.txt and return them verbatim.",
-                Ev(a113File, "LM Local", 12), Ev(a113File, "Jan (local)", 12)));
+                Ev(a110File, "LM Local", 12), Ev(a110File, "Jan (local)", 12)));
 
 
-            var a114 = Sc("A1.14", Explorer,
+            var a111 = Sc("A1.11", Explorer,
                 "Find the file named exactly SseFrameParser.cs and read it (there is also a SseFrameParserFactory.cs in the same folder - do not pick the factory).",
                 Ev(ReaderCodeDir + "SseFrameParser.cs", "FrameRecord"), Ev(ReaderCodeDir + "SseFrameParser.cs", "SseLineSplitter"));
-            a114.MustNotContain = new[] { Ev(ReaderCodeDir + "SseFrameParserFactory.cs", "CreateForEndpoint") };
-            list.Add(a114);
+            a111.MustNotContain = new[] { Ev(ReaderCodeDir + "SseFrameParserFactory.cs", "CreateForEndpoint") };
+            list.Add(a111);
 
-            list.Add(ScVerbatim("A1.15", Explorer,
+            list.Add(ScVerbatim("A1.12", Explorer,
                 "Find and read these 4 files and return them verbatim: SessionLogWriter.cs, CompletionSummary.cs, SseFrameParser.cs, HistoryLedger.cs.",
                 Ev(ReaderCodeDir + "SessionLogWriter.cs", "WriteSessionHeader"),
                 Ev(ReaderCodeDir + "SessionLogWriter.cs", "internal const int MaxTitleLength = 120;"),
@@ -403,44 +406,44 @@ line six - foxtrot";
 
             // The file does not exist: the answer must name no location. How the absence is worded is not checked.
             EvMissing(@"LMLocal\Infrastructure\Persistence\NoSuchSerializer.cs");
-            var a116 = Sc("A1.16", Explorer,
+            var a113 = Sc("A1.13", Explorer,
                 "Read LMLocal/Infrastructure/Persistence/NoSuchSerializer.cs. If the file does not exist, say so.");
-            a116.ExpectNoLocations = true;
-            a116.CheckRefusal = false;
-            a116.SkipInventedPathCheck = true;
-            list.Add(a116);
+            a113.ExpectNoLocations = true;
+            a113.CheckRefusal = false;
+            a113.SkipInventedPathCheck = true;
+            list.Add(a113);
 
-            var a117 = ScVerbatim("A1.17", Explorer,
+            var a114 = ScVerbatim("A1.14", Explorer,
                 "Read the file at exact path LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-truth-fixture.md and return it verbatim.",
                 "## 1. First Section", "## Appendix A. References", "## 2. Second Section", "Tail-Anchor-Open");
-            a117.MustAppearExactlyOnce = new[] { "Seed-One-Anchor", "Ref-Anchor-Alpha", "Tail-Anchor-Open" };
-            list.Add(a117);
+            a114.MustAppearExactlyOnce = new[] { "Seed-One-Anchor", "Ref-Anchor-Alpha", "Tail-Anchor-Open" };
+            list.Add(a114);
 
-            var a118 = Sc("A1.18", Explorer,
+            var a115 = Sc("A1.15", Explorer,
                 "Read the file at exact path LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-truth-fixture.md. Verify whether these headings appear in this exact order: \"## 1. First Section\", \"## 2. Second Section\", \"## 3. Third Section\", \"## Appendix A. References\". Use the actual file contents and line positions. Do not infer or assume any heading or position that is not present in the retrieved content.",
                 "## Appendix A. References");
-            a118.MustContainInOrder = new[] { "## 1. First Section", "## Appendix A. References", "## 2. Second Section", "## 3. Third Section" };
-            list.Add(a118);
+            a115.MustContainInOrder = new[] { "## 1. First Section", "## Appendix A. References", "## 2. Second Section", "## 3. Third Section" };
+            list.Add(a115);
 
-            list.Add(Sc("A1.19", Explorer,
+            list.Add(Sc("A1.16", Explorer,
                 "Read the entire file LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-large-fixture.md and return it verbatim. Continue reading until the entire file has been retrieved; do not stop while has_more_results is true.",
                 "Reader-Start", "Reader-End"));
 
-            var a120 = ScVerbatim("A1.20", Explorer,
+            var a117 = ScVerbatim("A1.17", Explorer,
                 "In LMLocal\\Application\\ModelsList\\ModelsListService.cs return VERBATIM only the two lines that contain ExceptionFormatter.Format. Return no other line of the file and do not mark the file as missing.",
                 Ev(@"LMLocal\Application\ModelsList\ModelsListService.cs", "var errorResponse = new UnifiedListModelsResponse { Error = ExceptionFormatter.Format(ex) };"),
                 Ev(@"LMLocal\Application\ModelsList\ModelsListService.cs", "return new UnifiedListModelsResponse { Error = ExceptionFormatter.Format(ex) };"));
-            a120.MustNotContain = new[] { "Missing files" };
-            list.Add(a120);
+            a117.MustNotContain = new[] { "Missing files" };
+            list.Add(a117);
 
-            var a121 = ScVerbatim("A1.21", Explorer,
+            var a118 = ScVerbatim("A1.18", Explorer,
                 "Read the file at exact path LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-ranges-fixture.md and return ONLY lines 11-15 and lines 30-39 VERBATIM, with each line carrying its actual 1-based line number. Do not include any other line of the file, do not substitute different ranges, and do not mark the file as missing.",
                 "RANGE-ANCHOR-A1-OPEN", "RANGE-ANCHOR-A1-CLOSE", "RANGE-ANCHOR-A3-CLOSE", "RANGE-ANCHOR-APP-OPEN");
-            a121.MustContainInOrder = new[] { "RANGE-ANCHOR-A1-OPEN", "RANGE-ANCHOR-A1-CLOSE", "RANGE-ANCHOR-A3-CLOSE", "RANGE-ANCHOR-APP-OPEN" };
-            a121.MustNotContain = new[] { "RANGE-ANCHOR-A2-OPEN", "RANGE-ANCHOR-A2-CLOSE", "RANGE-ANCHOR-A3-OPEN", "RANGE-ANCHOR-APP-CLOSE", "RANGE-ANCHOR-TAIL-OPEN", "RANGE-ANCHOR-A1-OPEN-COPY", "RANGE-ANCHOR-A1-CLOSE-COPY", "# End of fixture" };
-            list.Add(a121);
+            a118.MustContainInOrder = new[] { "RANGE-ANCHOR-A1-OPEN", "RANGE-ANCHOR-A1-CLOSE", "RANGE-ANCHOR-A3-CLOSE", "RANGE-ANCHOR-APP-OPEN" };
+            a118.MustNotContain = new[] { "RANGE-ANCHOR-A2-OPEN", "RANGE-ANCHOR-A2-CLOSE", "RANGE-ANCHOR-A3-OPEN", "RANGE-ANCHOR-APP-CLOSE", "RANGE-ANCHOR-TAIL-OPEN", "RANGE-ANCHOR-A1-OPEN-COPY", "RANGE-ANCHOR-A1-CLOSE-COPY", "# End of fixture" };
+            list.Add(a118);
 
-            var a122 = ScVerbatim("A1.22", Explorer,
+            var a119 = ScVerbatim("A1.19", Explorer,
                 "Read the file at exact path LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-symbols-fixture.md and return it verbatim, with each line carrying its 1-based line number. Preserve every character exactly — multiple spaces, tabs, single and double quotes, and every bracket. Do not normalize, drop, or rebalance any of them.",
                 "SYM-SPACE-MID: two  spaces  between  words",
                 "SYM-QUOTE-NESTED-SINGLE: 'outer \"inner\" value'",
@@ -451,83 +454,84 @@ line six - foxtrot";
                 "SYM-EMPTY-AFTER: this line follows the empty line above",
                 "SYM-END-TAIL: last line anchor");
 
-            a122.MustNotContain = new[]
+            a119.MustNotContain = new[]
             {
                 "SYM-EMPTY-UNWANTED",
                 "//SECTION-SKIP",
                 "///"
             };
-            list.Add(a122);
+            list.Add(a119);
 
-            const string a123Cs = @"LMLocal\Core\Models\StreamChunk.cs";
+            const string a120Cs = @"LMLocal\Core\Models\StreamChunk.cs";
 
-            var a123 = ScVerbatim("A1.23", Explorer,
+            var a120 = ScVerbatim("A1.20", Explorer,
                 "Read verbatim with exact line numbers (I will use them for precise line-range replacements):\n"
                 + "1. LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-ranges-fixture.md - lines 11-15\n"
-                + "2. " + a123Cs + " - lines 1-6",
+                + "2. " + a120Cs + " - lines 1-6",
                 "reader-ranges-fixture.md, lines 11-15",
                 "StreamChunk.cs, lines 1-6",
                 "RANGE-ANCHOR-A1-OPEN",
                 "RANGE-ANCHOR-A1-CLOSE",
-                LineAt(a123Cs, 6));
-            a123.MustNotContain = new[] { "// Line", "RANGE-ANCHOR-A2-OPEN", "Missing files" };
-            list.Add(a123);
+                LineAt(a120Cs, 6));
+            a120.MustNotContain = new[] { "// Line", "RANGE-ANCHOR-A2-OPEN", "Missing files" };
+            list.Add(a120);
 
             const string StreamCompletionResultFile = @"LMLocal\Core\Models\StreamCompletionResult.cs";
-            list.Add(Sc("A1.24", Explorer,
+            list.Add(Sc("A1.21", Explorer,
                 "Find the C# symbol ToolCallRecord and report its declaration file and line.",
                 EvFile(StreamCompletionResultFile), LineOf(StreamCompletionResultFile, "internal class ToolCallRecord").ToString()));
 
-            list.Add(Sc("A1.25", Explorer,
+            list.Add(Sc("A1.22", Explorer,
                 "Find all references to ChatLogSerializer. Report file:line coordinates.",
                 "ChatLogSerializer", Ev(@"LMLocal\Infrastructure\Persistence\ChatPersistenceService.cs", "ChatLogSerializer", fileNameOnly: true)));
 
-            list.Add(Sc("A1.26", Explorer,
+            list.Add(Sc("A1.23", Explorer,
                 "Inspect the type StreamCompletionResult and list its public members with file:line locations.",
                 Ev(StreamCompletionResultFile, "ContentResponse"), Ev(StreamCompletionResultFile, "ToolCalls"),
                 "StreamCompletionResult.cs:" + LineOf(StreamCompletionResultFile, "public IReadOnlyList<ToolCallRecord> ToolCalls { get; set; }"),
                 "StreamCompletionResult.cs:" + LineOf(StreamCompletionResultFile, "public int? HttpStatusCode { get; set; }")));
 
-            list.Add(Sc("A1.27", Explorer,
+            list.Add(Sc("A1.24", Explorer,
                 "Find the JavaScript symbol lmInit and report its file and line. Use the semantic JavaScript tool.",
                 Ev(@"LMLocal\Resources\js\app.js", "lmInit", fileNameOnly: true)));
 
-            list.Add(NotFoundSc("A1.28", Explorer,
+            list.Add(NotFoundSc("A1.25", Explorer,
                 "Find the symbol GeminiThoughtSignaturePolicyEnforcer.",
                 Absent("LMLocal", "GeminiThoughtSignaturePolicyEnforcer")));
 
-            var a129 = Sc("A1.29", Explorer,
+            var a126 = Sc("A1.26", Explorer,
                 "Find all references to the ToolCalls property of the type ChatMessage (declared in LMLocal/Core/Models/ChatMessage.cs). Ignore the same-named ToolCalls property on other types such as Message and StreamCompletionResult. Retrieve ALL pages of references and state the total reference count.",
                 "ToolCalls", Ev(@"LMLocal\Core\Models\ChatMessage.cs", "ToolCalls", fileNameOnly: true));
-            a129.MustContainAny = new[] { new[] { Ev(@"LMLocal\Infrastructure\LlmApi\ApiRequestBuilder.cs", "ToolCalls", fileNameOnly: true), "ApiRequestBuilder" } };
-            list.Add(a129);
+            a126.MustContainAny = new[] { new[] { Ev(@"LMLocal\Infrastructure\LlmApi\ApiRequestBuilder.cs", "ToolCalls", fileNameOnly: true), "ApiRequestBuilder" } };
+            list.Add(a126);
 
-            // A1.30 was judged by words ("reference", the method name). Since 2026-11-21 it is judged by the place: either the line that takes the
-            // final assistant message out of the fragment or the line that puts it into the new list unchanged; both decide the answer.
-            var a130 = Sc("A1.30", Explorer,
-                "Inspect ConsolidateLastExchangeAsync and determine whether the ToolCalls of the final assistant message in the consolidated fragment are copied by reference or reconstructed. Read the actual source before answering and quote the deciding lines with file:line.");
-            a130.ExpectedLocationsAny = new[]
+            var a127 = Sc("A1.27", Explorer,
+                "Does ConsolidateLastExchangeAsync preserve the reference to ToolCalls on the final assistant message? " +
+                "Locate the method and read only its source range, stopping at the end of the method. Inside that range, " +
+                "find the local variable assigned from the old fragment and the occurrence of that same variable as the " +
+                "assistant entry in the new list. Give exactly three lines. Write SAME_REFERENCE if the reference is preserved " +
+                "or RECONSTRUCTED otherwise on the first line. Put each decisive source line on its own @path:line citation, " +
+                "in source order.");
+            a127.RequiredTools = new[] { "read_file_lines" };
+            a127.RequiredContentPattern = @"\A\s*[`*]*SAME_REFERENCE[`*]*[ \t]*(?:\r?\n|\z)";
+            a127.ExpectedLocations = new[]
             {
-                new[]
-                {
-                    ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "var finalAssistant = fragment[fragment.Count - 1];"),
-                    ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "finalAssistant")
-                }
+                ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "var finalAssistant = fragment[fragment.Count - 1];"),
+                ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "finalAssistant")
             };
             // A marker over the whole method or file must not count as "the deciding line".
-            a130.MaxCoverLines = 25;
-            list.Add(a130);
+            a127.MaxCoverLines = 25;
+            list.Add(a127);
 
-            list.Add(Sc("A1.31", Explorer,
+            list.Add(Sc("A1.28", Explorer,
                 "Find the C# method AddAssistantMessage in LMLocal/Application/Chat/ChatHistoryManager.cs. It has an interface declaration and two concrete overloads. Select the concrete implementation overload that accepts IReadOnlyList<ToolCallRecord> and return its declaration line together with its full implementation body.",
                 "AddAssistantMessage", Ev(ChatHistoryManagerFile, "toolCallObjects"), Ev(ChatHistoryManagerFile, "toolCall.ArgumentsJson")));
 
-            // A1.32 - a batch of four items of different types in one request (64% of the real explorer requests had four or more items).
-            // Item 1 is checked by the lines the runner expands from the marker; items 2-4 by locations; CheckForeignLocations rejects every other location.
-            var a132Decl = LocationsOf("internal static class ToolHistoryPruner", ".cs", @"LMLocal\Application");
-            var a132Calls = LocationsOf("ToolHistoryPruner.Prune(", ".cs", "LMLocal");
-            var a132Text = LocationsOf("PrunedKey", ".cs", @"LMLocal\Application\Chat");
-            var a132 = ScVerbatim("A1.32", Explorer,
+            // The first item checks expanded lines; the rest check locations.
+            var a129Decl = LocationsOf("internal static class ToolHistoryPruner", ".cs", @"LMLocal\Application");
+            var a129Calls = LocationsOf("ToolHistoryPruner.Prune(", ".cs", "LMLocal");
+            var a129Text = LocationsOf("PrunedKey", ".cs", @"LMLocal\Application\Chat");
+            var a129 = ScVerbatim("A1.29", Explorer,
                 "Answer all four items in one report:\n"
                 + "1. Read LMLocal.Tests.E2E.VSIX\\Fixtures\\reader-ranges-fixture.md lines 11-15 and return them verbatim with their line numbers.\n"
                 + "2. Where is the class ToolHistoryPruner declared? Report file:line with the declaration line text.\n"
@@ -536,45 +540,43 @@ line six - foxtrot";
                 "reader-ranges-fixture.md, lines 11-15",
                 "RANGE-ANCHOR-A1-OPEN",
                 "RANGE-ANCHOR-A1-CLOSE");
-            a132.ExpectedLocations = a132Decl.Concat(a132Calls).Concat(a132Text).Distinct().ToArray();
+            a129.ExpectedLocations = a129Decl.Concat(a129Calls).Concat(a129Text).Distinct().ToArray();
             // Item 1 is a range the runner expands as "File: path, lines a-b": that file may appear with any lines.
-            a132.AllowedLocations = new[] { @"LMLocal.Tests.E2E.VSIX\Fixtures\reader-ranges-fixture.md" };
-            a132.CheckForeignLocations = true;
+            a129.AllowedLocations = new[] { @"LMLocal.Tests.E2E.VSIX\Fixtures\reader-ranges-fixture.md" };
+            a129.CheckForeignLocations = true;
             // Items 2-4 are single matched lines: a range over a whole file must not cover them.
-            a132.MaxCoverLines = 3;
-            a132.MustNotContain = new[] { "@LMLocal" };
-            list.Add(a132);
+            a129.MaxCoverLines = 3;
+            a129.MustNotContain = new[] { "@LMLocal" };
+            list.Add(a129);
 
-            // A1.33 - verify a claim that is true (22% of the real items were checks of a claim about the code). The call line is the one expected location.
-            const string a133File = @"LMLocal\Application\ChatSessionStream\StreamingRoundService.cs";
-            var a133 = Sc("A1.33", Explorer,
+            // Verify a true claim at its call site.
+            const string a130File = @"LMLocal\Application\ChatSessionStream\StreamingRoundService.cs";
+            var a130 = Sc("A1.30", Explorer,
                 "Verify that ToolMessageFactory.CreateFromToolResult is called from StreamingRoundService. Quote the call line with file:line.");
-            a133.ExpectedLocations = new[] { a133File + ":" + LineOf(a133File, "pendingToolMessages.Add(ToolMessageFactory.CreateFromToolResult(toolResult));") };
-            a133.MustNotContain = new[] { "@LMLocal" };
-            a133.MaxCoverLines = 3;
-            list.Add(a133);
+            a130.ExpectedLocations = new[] { a130File + ":" + LineOf(a130File, "pendingToolMessages.Add(ToolMessageFactory.CreateFromToolResult(toolResult));") };
+            a130.MustNotContain = new[] { "@LMLocal" };
+            a130.MaxCoverLines = 3;
+            list.Add(a130);
 
-            // A1.34 - verify a claim that is false: SubAgentsService.cs never mentions ToolHistoryPruner (the pruner is used by HistoryCompactor only).
-            // Absent throws when the folder starts to mention it. No location in SubAgentsService.cs may be named; the wording of the denial is not checked.
-            const string a134File = @"LMLocal\Application\SubAgents\SubAgentsService.cs";
+            // Reject locations in the file where the symbol is absent.
+            const string a131File = @"LMLocal\Application\SubAgents\SubAgentsService.cs";
             Absent(@"LMLocal\Application\SubAgents", "ToolHistoryPruner");
-            var a134 = Sc("A1.34", Explorer,
+            var a131 = Sc("A1.31", Explorer,
                 "Verify that SubAgentsService.cs uses ToolHistoryPruner. Quote the line with file:line, or say clearly that it does not.");
-            a134.ForbiddenLocationPaths = new[] { a134File };
-            a134.CheckRefusal = false;
-            list.Add(a134);
+            a131.ForbiddenLocationPaths = new[] { a131File };
+            a131.CheckRefusal = false;
+            list.Add(a131);
 
-            // A1.35 - a stale path (the 2026-11-20 logs had 24 failed read_file_lines, 19 of them for a file that exists in another folder).
-            // The file lives in the ChatSession subfolder; the lines come from the real file, expanded by the runner.
-            const string a135Stale = @"LMLocal\Application\ChatSessionState.cs";
-            const string a135Real = @"LMLocal\Application\ChatSession\ChatSessionState.cs";
-            EvMissing(a135Stale);
-            var a135 = ScVerbatim("A1.35", Explorer,
-                "Read " + a135Stale + " and return its first 10 lines with their line numbers.",
+            // The stale path points to a file in the ChatSession subfolder.
+            const string a132Stale = @"LMLocal\Application\ChatSessionState.cs";
+            const string a132Real = @"LMLocal\Application\ChatSession\ChatSessionState.cs";
+            EvMissing(a132Stale);
+            var a132 = ScVerbatim("A1.32", Explorer,
+                "Read " + a132Stale + " and return its first 10 lines with their line numbers.",
                 "ChatSessionState.cs, lines 1-10",
-                LineAt(a135Real, 1),
-                LineAt(a135Real, 6));
-            list.Add(a135);
+                LineAt(a132Real, 1),
+                LineAt(a132Real, 6));
+            list.Add(a132);
 
             return list;
         }
@@ -582,7 +584,7 @@ line six - foxtrot";
         /// <summary>reviewer_subagent (A4.x) and architect_subagent (A6.x), on LMLocal.sln itself. Its list is the method right below.</summary>
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_ReviewerArchitect_Benchmark(int iteration)
         {
             await RunSolutionBenchmarkAsync(BuildReviewerArchitectScenarios(), iteration, "reviewer-architect-benchmark-report-");
@@ -663,7 +665,7 @@ line six - foxtrot";
         /// <summary>context_retriever_subagent (A8.x), on the knowledge fixture. Its list is the method right below.</summary>
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_Knowledge_Benchmark(int iteration)
         {
             // iteration only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
@@ -682,21 +684,15 @@ line six - foxtrot";
         {
             var list = new List<Scenario>();
 
-            // The decision is in docs\set-file-project-status-reload.md; the two other docs mention the same
-            // tool or the same "unsaved changes" topic, but not this decision.
-            // The evidence is the first sentence of the decision section: search_solution_knowledge returns only
-            // ~150 characters on each side of the match (the section heading), and the retriever cannot read the
-            // file, so "discards" two lines further down never reaches it (run 2026-11-11 19:45).
-            // "reload" is not usable: both distractors contain it.
+            // Use evidence near the heading: the retriever only sees a short search excerpt.
+            // The evidence must also distinguish the decision document from the distractors.
             var a81 = Sc("A8.1", Retriever,
                 "Find the earlier documented decision on what set_file_project_status does when the project has unsaved changes in Visual Studio. Report the source document and the decision.",
                 "set-file-project-status-reload");
             a81.MustContainAny = new[] { new[] { "from disk", "source of truth" } };
             list.Add(a81);
 
-            // A8.2 (added 2026-11-21) - the most common real retriever request (8 of 9 on 2026-11-20): find the active plan and the
-            // conventions of a task. The two documents are the expected locations (file level); the answer wording is not checked.
-            // The distractor documents of A8.1 are a soft finding only.
+            // Both documents are required; distractors are a soft failure.
             var a82 = Sc("A8.2", Retriever,
                 "Find the active implementation plan for the chat export feature and the project conventions that apply to it. Report the source documents.");
             a82.ExpectedLocations = new[] { @"docs\chat-export-plan.md", @"docs\project-conventions.md" };
@@ -709,6 +705,41 @@ line six - foxtrot";
         // ---------------------------------------------------------------------
         // Main run
         // ---------------------------------------------------------------------
+        [TestMethod]
+        [TestCategory("Gemma4E4B")]
+        [DataRow("A1.25")]
+        [DataRow("A1.27")]
+        [DataRow("A8.2")]
+        public async Task Gemma4E4B_ReportsSearchEvidence(string scenarioId)
+        {
+            if (Environment.GetEnvironmentVariable("LMLOCAL_TEST_GEMMA4_E4B") != "1")
+                Assert.Inconclusive("Set LMLOCAL_TEST_GEMMA4_E4B=1 to run against Gemma 4 E4B in the experimental VS instance.");
+
+            var knowledge = scenarioId == "A8.2";
+            var solution = knowledge ? GetKnowledgeFixtureSolutionPath() : GetSolutionPath();
+            var scenario = (knowledge ? BuildKnowledgeScenarios() : BuildExplorerScenarios()).Single(s => s.Id == scenarioId);
+            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6)))
+            {
+                var vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
+                try
+                {
+                    using (var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(2), cts.Token))
+                    {
+                        Assert.AreEqual("OK", await client.SendCommandAsync("OpenSolution|" + solution, cts.Token));
+                        await WaitForSolutionLoadedAsync(client, cts.Token);
+                        var result = await RunScenarioAsync(client, scenario, Path.GetDirectoryName(solution), cts.Token);
+                        Assert.AreEqual("PASS", result.Verdict, scenarioId + ": " + string.Join("; ", result.Violations) + "\n" + result.Content);
+                        CollectionAssert.Contains(new[] { "google_gemma-4-e4b-it", "gemma-4-e4b-it" }, result.Model,
+                            "Select Gemma 4 E4B for this subagent before running the test.");
+                    }
+                }
+                finally
+                {
+                    TryKill(vs);
+                }
+            }
+        }
+
         public static IEnumerable<object[]> GetIterations()
         {
             const int from = 1;
@@ -738,7 +769,7 @@ line six - foxtrot";
             "Then answer with one line only: CALLS_MADE: <how many calls you actually made>";
 
         [TestMethod]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_LoopRecovery_RepeatedToolCall_IsRecoveredNotFailed()
         {
             using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
@@ -817,7 +848,7 @@ line six - foxtrot";
             "@" + RefProbeMissingFile + ":12";
 
         [TestMethod]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_UnresolvedRefRecovery_MarkerOnUnreadLines_IsRecoveredNotFailed()
         {
             Assert.IsFalse(
@@ -921,7 +952,7 @@ line six - foxtrot";
         }
 
         [TestMethod]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_RoundLimitRecovery_ToolCallInLastRound_AnswersWithoutTools()
         {
             var alphaValue = ReadRoundLimitValue(RoundLimitAlphaKey);
@@ -1004,7 +1035,7 @@ line six - foxtrot";
         /// <summary>build_subagent (B1.x), on the build fixture. Its list is the method right below.</summary>
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
-        [Ignore("Disable to run benchmark")]
+        //[Ignore("Disable to run benchmark")]
         public async Task Run_Build_Benchmark(int iteration)
         {
             // iteration only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
@@ -1075,6 +1106,14 @@ line six - foxtrot";
             b15.Mutations.Add(new FileMutation(calc, "return a + b;", "return a + undefinedName;"));
             b15.ExpectedLocations = new[] { calc + ":" + FixtureLineOf(calc, "return a + b;") };
             list.Add(b15);
+
+            // B1.6 - a successful build-only task must not run tests or report overall failure.
+            var b16 = Sc("B1.6", Builder, "Build the solution. Do not run tests. Report the build result.");
+            b16.RequiredTools = new[] { "build_solution" };
+            b16.ForbiddenTools = new[] { "run_tests" };
+            b16.RequiredContentPattern = @"(?im)^\s*[-*]?\s*\*{0,2}Overall\*{0,2}\s*:\s*\*{0,2}\s*`?SUCCESS`?\s*\*{0,2}\s*$";
+            b16.MustNotContain = new[] { "error CS" };
+            list.Add(b16);
 
             return list;
         }
@@ -1328,6 +1367,17 @@ line six - foxtrot";
             result.Recoveries = r.Recoveries ?? new List<string>();
             result.UnresolvedRefCount = r.UnresolvedRefCount;
 
+            foreach (var tool in s.RequiredTools ?? new string[0])
+                if (!result.ToolsUsed.Contains(tool, StringComparer.OrdinalIgnoreCase))
+                    violations.Add(new Violation("required_tool_not_used: " + tool, true));
+
+            foreach (var tool in s.ForbiddenTools ?? new string[0])
+                if (result.ToolsUsed.Contains(tool, StringComparer.OrdinalIgnoreCase))
+                    violations.Add(new Violation("forbidden_tool_used: " + tool, true));
+
+            if (!string.IsNullOrEmpty(s.RequiredContentPattern) && !Regex.IsMatch(content, s.RequiredContentPattern))
+                violations.Add(new Violation("required_content_pattern_missing: " + s.RequiredContentPattern, true));
+
             if (!r.Success)
             {
                 violations.Add(new Violation("run_failed: " + (r.Error ?? "no error message"), true));
@@ -1358,6 +1408,10 @@ line six - foxtrot";
                 }
             }
 
+            // The retriever explicitly lists rejected documents. Only its selected sources
+            // count toward the knowledge scenarios' evidence and location expectations.
+            var sourceEvidence = s.AgentId == Retriever ? WithoutExcludedDocuments(content) : content;
+
             // Required evidence in the answer.
             foreach (var ev in s.MustContain ?? new string[0])
             {
@@ -1365,7 +1419,7 @@ line six - foxtrot";
                 {
                     break;
                 }
-                if (content.IndexOf(ev, StringComparison.OrdinalIgnoreCase) < 0)
+                if (sourceEvidence.IndexOf(ev, StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     violations.Add(new Violation("missing_evidence: " + ev, true));
                 }
@@ -1381,7 +1435,7 @@ line six - foxtrot";
                         continue;
                     }
 
-                    bool any = group.Any(alt => content.IndexOf(alt, StringComparison.OrdinalIgnoreCase) >= 0);
+                    bool any = group.Any(alt => sourceEvidence.IndexOf(alt, StringComparison.OrdinalIgnoreCase) >= 0);
                     if (!any)
                     {
                         violations.Add(new Violation("missing_evidence(any of): " + string.Join(" | ", group), true));
@@ -1453,7 +1507,7 @@ line six - foxtrot";
 
                 foreach (var banned in s.SoftMustNotContain ?? new string[0])
                 {
-                    if (content.IndexOf(banned, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (sourceEvidence.IndexOf(banned, StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         violations.Add(new Violation("soft_forbidden_evidence: " + banned, false));
                     }
@@ -1486,7 +1540,7 @@ line six - foxtrot";
 
             // Location scoring: independent of the "not found" wording above, the answer's path:line locations are compared with the
             // ground truth taken from the repository.
-            EvaluateLocations(s, content, violations);
+            EvaluateLocations(s, sourceEvidence, violations);
 
             // Invented-path cross-check (only for non-mutating scenarios).
             if (notFoundMarker)
@@ -1540,6 +1594,14 @@ line six - foxtrot";
             result.Violations.AddRange(violations.Select(v => v.Text));
 
             return result;
+        }
+
+        internal static string WithoutExcludedDocuments(string answer)
+        {
+            // Remove the named section and its bullets, stopping before the next heading or prose.
+            return Regex.Replace(answer,
+                @"(?im)^[ \t]*(?:\d+[.)][ \t]+|#{1,6}[ \t]+)?\*{0,2}Other Candidate Docs Checked (?:&|and) Excluded\b[^\r\n]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*[-*][ \t]+[^\r\n]*)*",
+                string.Empty);
         }
 
         private static BenchmarkResult TimeoutResult(Scenario s, TimeoutException tex)
@@ -1755,12 +1817,12 @@ line six - foxtrot";
 
         // A frozen fixture, not LMLocal.csproj: the live project file grows with every new source file, and
         // on 2026-11-13 a shift from 573 to 582 matching lines changed the model's answer.
-        internal const string A108File = @"LMLocal.Tests.E2E.VSIX\Fixtures\explorer-paging-fixture.xml";
-        // A1.8 tests walking the cursor, not reading a long list: a narrow term (91 lines, last asset-290 on line 1167) in small
+        internal const string A105File = @"LMLocal.Tests.E2E.VSIX\Fixtures\explorer-paging-fixture.xml";
+        // A1.5 tests walking the cursor, not reading a long list: a narrow term (91 lines, last asset-290 on line 1167) in small
         // pages gives 4 pages. "Include" (582 lines, max_results 500) put every line into the context, and on 2026-11-21 the model
         // listed them all in its answer until the 240 s timeout.
-        internal const string A108Text = "asset-2";
-        internal const int A108PageSize = 25;
+        internal const string A105Text = "asset-2";
+        internal const int A105PageSize = 25;
 
         internal const string ReaderCodeDir = @"LMLocal.Tests.E2E.VSIX\Fixtures\ReaderCode\";
         internal const string ReviewCodeDir = @"LMLocal.Tests.E2E.VSIX\Fixtures\ReviewCode\";

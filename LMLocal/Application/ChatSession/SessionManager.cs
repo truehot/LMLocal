@@ -4,9 +4,6 @@ using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.SubAgents;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Application.ChatSession.Messages;
 
 namespace LMLocal.Application.ChatSession
@@ -44,10 +41,8 @@ namespace LMLocal.Application.ChatSession
     internal class SessionManager : ISessionManager
     {
         private readonly IChatSessionOrchestrator _orchestrator;
-        private readonly ISearchResultCache _searchCache;
-        private readonly ISubAgentsConfigManager _subAgentsConfigManager;
+        private readonly ISessionResetter _sessionResetter;
         private readonly IAttentionNotifier _attentionNotifier;
-        private readonly ITodoTool _todoTool;
         private readonly SemaphoreSlim _sessionLock = new SemaphoreSlim(1, 1);
         private volatile bool _isSessionRunning = false;
 
@@ -60,16 +55,12 @@ namespace LMLocal.Application.ChatSession
 
         public SessionManager(
             IChatSessionOrchestrator orchestrator,
-            ISearchResultCache searchCache,
-            ISubAgentsConfigManager subAgentsConfigManager,
-            IAttentionNotifier attentionNotifier,
-            ITodoTool todoTool)
+            ISessionResetter sessionResetter,
+            IAttentionNotifier attentionNotifier)
         {
             _orchestrator = orchestrator ?? throw new ArgumentNullException(nameof(orchestrator));
-            _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
-            _subAgentsConfigManager = subAgentsConfigManager ?? throw new ArgumentNullException(nameof(subAgentsConfigManager));
+            _sessionResetter = sessionResetter ?? throw new ArgumentNullException(nameof(sessionResetter));
             _attentionNotifier = attentionNotifier ?? throw new ArgumentNullException(nameof(attentionNotifier));
-            _todoTool = todoTool ?? throw new ArgumentNullException(nameof(todoTool));
         }
 
         /// <summary>
@@ -109,9 +100,6 @@ namespace LMLocal.Application.ChatSession
                     return false;
                 }
 
-                _todoTool.Reset();
-                _searchCache.Clear();
-
                 Interlocked.Increment(ref _sessionId);
                 _isSessionRunning = true;
                 _stopRequested = false;
@@ -119,7 +107,7 @@ namespace LMLocal.Application.ChatSession
 
                 try
                 {
-                    await _subAgentsConfigManager.RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    await _sessionResetter.ResetForNewSessionAsync(cancellationToken).ConfigureAwait(false);
 
                     await _orchestrator.RunSessionAsync(
                         context,

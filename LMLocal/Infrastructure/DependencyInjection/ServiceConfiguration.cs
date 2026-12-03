@@ -11,6 +11,7 @@ using LMLocal.Application.Usage;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Autocompletions;
+using LMLocal.Infrastructure.ChatSession;
 using LMLocal.Infrastructure.HttpWrapper;
 using LMLocal.Infrastructure.Instructions;
 using LMLocal.Infrastructure.LlmApi;
@@ -28,6 +29,7 @@ using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
@@ -98,6 +100,14 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IModelsConfigManager, ModelsConfigManager>();
             services.AddSingleton<IToolsConfigManager, ToolsConfigManager>();
             services.AddSingleton<IMcpToolManager, McpToolManager>();
+            services.AddSingleton<IToolApprovalJournal>(sp => new McpApprovalJournal(
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IFileSystem>(),
+                sp.GetRequiredService<IFileLockManager>(),
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
+                sp.GetRequiredService<ITimeProvider>()));
+            services.AddSingleton<IToolApprovalRules, McpToolApprovalRules>();
+            services.AddSingleton<IToolApprovalService, ToolApprovalService>();
             services.AddSingleton<ISettingsManager, SettingsManager>();
             services.AddSingleton<IRecentModelsManager, RecentModelsManager>();
             services.AddSingleton<IPathResolver, PathResolver>();
@@ -122,6 +132,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<ISnapshotPathsFactory, SnapshotPathsFactory>();
             services.AddSingleton<ISnapshotSolutionEvents, SnapshotSolutionEvents>();
             services.AddSingleton<ISnapshotManager, SnapshotManager>();
+            services.AddSingleton<IToolRoundSnapshots, ToolRoundSnapshots>();
             services.AddTransient<IChangesReader, ChangesService>();
 
             services.AddTransient<IBuiltInTool, BuildSolution>();
@@ -242,6 +253,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IStreamingRoundService, StreamingRoundService>();
             services.AddSingleton<IChatStreamService, ChatStreamService>();
             services.AddSingleton<IToolExecutionManager, ToolExecutionManager>();
+            services.AddSingleton<ISessionResetter, SessionResetter>();
             services.AddSingleton<ISessionManager, SessionManager>();
 
             services.AddSingleton<IInstructionsController, InstructionsController>();
@@ -256,7 +268,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IRecentModelsController>(sp => new RecentModelsController(sp.GetRequiredService<IRecentModelsManager>()));
             services.AddSingleton<IFileLinkResolver, FileLinkResolver>();
             services.AddSingleton<IFileLinksController>(sp => new FileLinksController(sp.GetRequiredService<IFileLinkResolver>()));
-            services.AddSingleton<IAutocompletionsController>(sp => new AutocompletionsController(sp.GetRequiredService<IAutocompletionsConfigManager>(), sp.GetRequiredService<IAutocompletionsService>(), sp.GetRequiredService<IModelsListService>()));
+            services.AddSingleton<IAutocompletionsController>(sp => new AutocompletionsController(sp.GetRequiredService<IAutocompletionsConfigManager>(), sp.GetRequiredService<IAutocompletionsService>(), sp.GetRequiredService<IModelsListService>(), sp.GetRequiredService<IProvidersConfigManager>()));
             services.AddSingleton<IChatSessionController>(sp => new ChatSessionController(sp.GetRequiredService<IChatHistoryManager>()));
             services.AddSingleton<IUsageController>(sp => new UsageController(sp.GetRequiredService<IUsageStatsService>(), sp.GetRequiredService<IChatHistoryManager>(), sp.GetRequiredService<ISettingsManager>()));
             services.AddSingleton<IWebViewHostController>(sp => new WebViewHostController(

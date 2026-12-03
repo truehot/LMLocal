@@ -80,7 +80,11 @@
     <Compile Include="Application\Abstractions\Ports\IInstructionsManager.cs" />
     <Compile Include="Application\Abstractions\Ports\IProjectInstructionsProvider.cs" />
     <Compile Include="Application\Abstractions\Ports\IProviderPolicy.cs" />
+    <Compile Include="Application\Abstractions\Ports\ISessionResetter.cs" />
+    <Compile Include="Application\Abstractions\Ports\IToolApprovalJournal.cs" />
+    <Compile Include="Application\Abstractions\Ports\IToolApprovalRules.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolResultMarkdownFormatter.cs" />
+    <Compile Include="Application\Abstractions\Ports\IToolRoundSnapshots.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolRouter.cs" />
     <Compile Include="Application\Abstractions\Ports\IUsageReader.cs" />
     <Compile Include="Application\Abstractions\Ports\IUsageRecorder.cs" />
@@ -111,6 +115,7 @@
     <Compile Include="Application\ChatSession\Messages\SessionRateLimitWaitMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionSnapshotMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionStreamMessage.cs" />
+    <Compile Include="Application\ChatSession\Messages\SessionToolApprovalMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionToolCallMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionToolGroupMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionToolTokensMessage.cs" />
@@ -160,6 +165,10 @@
     <Compile Include="Application\Tool\IToolExecutionOutcome.cs" />
     <Compile Include="Application\Tool\IToolUiData.cs" />
     <Compile Include="Application\Tool\ToolActivityEvent.cs" />
+    <Compile Include="Application\Tool\ToolApprovalDecision.cs" />
+    <Compile Include="Application\Tool\ToolApprovalJournalEntry.cs" />
+    <Compile Include="Application\Tool\ToolApprovalRequirement.cs" />
+    <Compile Include="Application\Tool\ToolApprovalService.cs" />
     <Compile Include="Application\Tool\ToolBudgetExhaustedException.cs" />
     <Compile Include="Application\Tool\ToolCallLoopDetector.cs" />
     <Compile Include="Application\Tool\ToolExecutionBudget.cs" />
@@ -216,11 +225,14 @@
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionManagerProvider.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionSource.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionSourceProvider.cs" />
+    <Compile Include="Infrastructure\ChatSession\SessionResetter.cs" />
     <Compile Include="Infrastructure\Instructions\ProjectInstructionsProvider.cs" />
+    <Compile Include="Infrastructure\LlmApi\ProviderHeadersBuilder.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ProviderPolicy.cs" />
     <Compile Include="Infrastructure\LlmApi\ToolCallProjection.cs" />
     <Compile Include="Infrastructure\Persistence\ChatPersistenceServiceFactory.cs" />
     <Compile Include="Infrastructure\Persistence\FileEncodingDetector.cs" />
+    <Compile Include="Infrastructure\Persistence\McpApprovalJournal.cs" />
     <Compile Include="Infrastructure\Persistence\UsageRecordSerializer.cs" />
     <Compile Include="Infrastructure\Persistence\UsageStore.cs" />
     <Compile Include="Infrastructure\SubAgents\SubAgentPipelineAvailability.cs" />
@@ -253,13 +265,18 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitStatusParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\MissingFileHint.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ProcessTreeKiller.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryFileList.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryPathMatcher.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryToolFiles.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgeQuery.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Snapshot\ToolRoundSnapshots.cs" />
     <Compile Include="Infrastructure\Tooling\ExecutablePath.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\FileProjectSettings.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectItemSettingsWriter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectBuildConfiguration.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\PrunedContentGuard.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\IToolFileOpenResult.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistoryTurnProjector.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryTurnProjector.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ToolPagination.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestAssemblyLocator.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ToolFileOpener.cs" />
@@ -268,6 +285,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GitRead.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\TodoWrite.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Snapshot\ChangesService.cs" />
+    <Compile Include="Infrastructure\Tooling\Mcp\McpToolApprovalRules.cs" />
     <Compile Include="Infrastructure\Tooling\ToolTimeoutPolicy.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContextService.cs" />
     <Compile Include="Infrastructure\VisualStudio\TaskbarAttentionNotifier.cs" />
@@ -276,6 +294,7 @@
     <Compile Include="Infrastructure\WebView\Models\UsageStatsResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2CompactionEndMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2RateLimitWaitMessage.cs" />
+    <Compile Include="Infrastructure\WebView\Models\WebView2ToolApprovalMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2ToolTokensMessage.cs" />
     <Compile Include="Infrastructure\WebView\Navigation\ExternalUriLauncher.cs" />
     <Compile Include="Infrastructure\WebView\WebView2SessionMessageMapper.cs" />
@@ -382,29 +401,29 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\SdkProjectDetector.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchResultCache.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ProjectMetadataProvider.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistoryScorer.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistorySearchModels.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ContentSearchMatcher.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ContentTermScanner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryScorer.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistorySearchModels.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\ContentSearchMatcher.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\ContentTermScanner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\LiteralListParameter.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchQueryFallback.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\DeclarationMatcher.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\KnowledgeSearchModels.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\QueryClassifier.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchGrouping.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchMatchKind.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchResultGrouper.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\SearchQueryFallback.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\DeclarationMatcher.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgeSearchModels.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\QueryClassifier.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\SearchGrouping.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\SearchMatchKind.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\SearchResultGrouper.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchResultModels.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchResultPaginator.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\SearchScopeResolver.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\SearchScopeResolver.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\DotnetProcessRunner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestArgumentsBuilder.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestOutputParser.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsFileFilter.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\VsFileFilter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfo.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\InspectType.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\KnowledgePartialMatcher.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\KnowledgeScorer.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgePartialMatcher.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgeScorer.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchChatHistory.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchKnowledge.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SetFileProjectStatus.cs" />
@@ -440,13 +459,13 @@
     <Compile Include="Infrastructure\Tooling\Mcp\Models\JsonRpcModels.cs" />
     <Compile Include="Infrastructure\Tooling\Abstractions\ITool.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\BuiltInVsToolProvider.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SolutionFileProvider.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\SolutionFileProvider.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\PathResolver.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\InspectTypes\SymbolSourceLocation.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\InspectTypes\TypeInspectionModels.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\InspectTypes\TypeInspector.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SolutionInspector.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsSolutionFilesScanner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\VsSolutionFilesScanner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsDependencies.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsUiThreadGuard.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetActiveDocument.cs" />
@@ -506,6 +525,10 @@
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
     <Content Include="Resources\js\chat\history.note.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="Resources\js\chat\tool.approval.js">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
@@ -968,6 +991,10 @@
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
     <Content Include="Resources\json\provider-base-urls.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="Resources\json\subagents-gemma4-e4b-it.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>

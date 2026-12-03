@@ -230,7 +230,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                     It.IsAny<CancellationToken>()));
             _fileSystemMock.Verify(f => f.EnsureDirectoryExistsForFile(AbsolutePath));
             _fileSystemMock.Verify(f =>
-                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, true,
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
                     It.IsAny<CancellationToken>()));
         }
 
@@ -273,7 +273,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.Success, Is.True);
 
             _fileSystemMock.Verify(f =>
-                f.WriteAllBytesWithEncodingAsync(AbsolutePath, expectedContent, Encoding.UTF8, true,
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, expectedContent, Encoding.UTF8, false,
                     It.IsAny<CancellationToken>()));
         }
 
@@ -333,7 +333,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(_tool.GetProcessingMessage(parameters), Is.EqualTo($"Creating file '{FilePath}'... "));
 
             _fileSystemMock.Verify(f =>
-                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, true,
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
                     It.IsAny<CancellationToken>()), Times.Once);
             _fileSystemMock.Verify(f => f.CopyFileAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -370,7 +370,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.Success, Is.True, resp.ErrorMessage);
 
             _fileSystemMock.Verify(f =>
-                f.WriteAllBytesWithEncodingAsync(AbsolutePath, "", Encoding.UTF8, true,
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, "", Encoding.UTF8, false,
                     It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -547,6 +547,333 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 Assert.That((second as CreateFileResponse).Success, Is.True);
                 Assert.That(File.ReadAllBytes(Path.Combine(tempDir, "copy16.cs")),
                     Is.EqualTo(File.ReadAllBytes(utf16SourcePath)));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EncodingUtf8_WritesWithoutBom()
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = "utf-8";
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.Null, "the content branch has nothing to note");
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
+                    It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EncodingUtf8Bom_WritesWithBom()
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = "utf-8-bom";
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, true,
+                    It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase("UTF-8")]
+        [TestCase(" utf-8 ")]
+        [TestCase("Utf-8")]
+        public async Task ExecuteAsync_EncodingCaseAndSpaces_Accepted(string encoding)
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
+                    It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase("utf8", false)]
+        [TestCase("UTF8", false)]
+        [TestCase("utf8-bom", true)]
+        [TestCase(" Utf8-Bom ", true)]
+        public async Task ExecuteAsync_EncodingAlias_Accepted(string encoding, bool expectedBom)
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, expectedBom,
+                    It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase("")]
+        [TestCase("   ")]
+        [TestCase(null)]
+        public async Task ExecuteAsync_EncodingEmpty_UsesDefault(string encoding)
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
+                    It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase("utf-16le")]
+        [TestCase("latin1")]
+        [TestCase("utf-8-sig")]
+        public async Task ExecuteAsync_EncodingUnknown_ReturnsError(string encoding)
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ErrorMessage, Does.Contain("'utf-8'"));
+            Assert.That(resp.ErrorMessage, Does.Contain("utf-8-bom"));
+
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+            _snapshotMock.Verify(s => s.SnapshotFileAsync(
+                It.IsAny<string>(), It.IsAny<SnapshotChangeStatus>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EncodingNotString_ReturnsError()
+        {
+            var parameters = CreateParams();
+            parameters["encoding"] = 8;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ErrorMessage, Does.Contain("encoding"));
+
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [TestCase("utf-8")]
+        [TestCase("utf-8-bom")]
+        [TestCase("latin1")]
+        public async Task ExecuteAsync_EncodingWithCopyFrom_IgnoredWithNote(string encoding)
+        {
+            SetupCopySource();
+
+            var parameters = CreateCopyParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.CopiedFrom, Is.EqualTo(SourcePath));
+            Assert.That(resp.Note, Does.Contain("encoding was ignored"));
+
+            _fileSystemMock.Verify(f => f.CopyFileAsync(AbsoluteSourcePath, AbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EncodingNotStringWithCopyFrom_IgnoredWithNote()
+        {
+            SetupCopySource();
+
+            var parameters = CreateCopyParams();
+            parameters["encoding"] = 8;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.Contain("encoding was ignored"));
+        }
+
+        [TestCase("")]
+        [TestCase("   ")]
+        [TestCase(null)]
+        public async Task ExecuteAsync_CopyFromWithEmptyEncoding_NoNote(string encoding)
+        {
+            SetupCopySource();
+
+            var parameters = CreateCopyParams();
+            parameters["encoding"] = encoding;
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.CopiedFrom, Is.EqualTo(SourcePath));
+            Assert.That(resp.Note, Is.Null);
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EncodingWithEmptyCopyFrom_UsesContentBranch()
+        {
+            var parameters = CreateParams();
+            parameters["copy_from"] = "";
+            parameters["encoding"] = "utf-8";
+
+            var result = await _tool.ExecuteAsync(parameters);
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.CopiedFrom, Is.Null);
+
+            _fileSystemMock.Verify(f =>
+                f.WriteAllBytesWithEncodingAsync(AbsolutePath, FileContent, Encoding.UTF8, false,
+                    It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(f => f.CopyFileAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public void GetToolInfo_HasOptionalEncodingParameter()
+        {
+            var info = _tool.GetToolInfo();
+
+            Assert.That(info.Parameters.Properties.ContainsKey("encoding"), Is.True);
+            Assert.That(info.Parameters.Properties["encoding"].Type, Is.EqualTo("string"));
+            Assert.That(info.Parameters.Required, Does.Not.Contain("encoding"));
+            string description = info.Parameters.Properties["encoding"].Description;
+            Assert.That(description, Does.Contain("'utf-8'"));
+            Assert.That(description, Does.Contain("'utf-8-bom'"));
+            Assert.That(description, Does.Contain("default (UTF-8 without BOM)"));
+            Assert.That(description, Does.Contain("leave empty"));
+            Assert.That(description, Does.Contain("copy_from"));
+            Assert.That(description, Does.Contain("Ignored with copy_from"));
+            Assert.That(description, Does.Not.Contain("utf8"), "only the canonical names are listed");
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealFileSystem_EncodingUtf8_WritesNoBom()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCreateEncodingTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealFileSystem(tempDir);
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "no_bom.json",
+                    ["content"] = "{}",
+                    ["encoding"] = "utf-8"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+                Assert.That(File.ReadAllBytes(Path.Combine(tempDir, "no_bom.json")),
+                    Is.EqualTo(Encoding.UTF8.GetBytes("{}")), "utf-8 must write the file without a BOM");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealFileSystem_DefaultEncoding_WritesNoBom()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCreateEncodingTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealFileSystem(tempDir);
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "default.json",
+                    ["content"] = "{}"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+                Assert.That(File.ReadAllBytes(Path.Combine(tempDir, "default.json")),
+                    Is.EqualTo(Encoding.UTF8.GetBytes("{}")), "the default must be UTF-8 without BOM");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealFileSystem_EncodingUtf8_KeepsCrlfAndCyrillic()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCreateEncodingTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealFileSystem(tempDir);
+                const string expectedText = "первая\r\nвторая";
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "cyrillic.txt",
+                    ["content"] = "первая\nвторая",
+                    ["encoding"] = "utf-8"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+
+                string targetPath = Path.Combine(tempDir, "cyrillic.txt");
+                Assert.That(File.ReadAllBytes(targetPath), Is.EqualTo(Encoding.UTF8.GetBytes(expectedText)));
+                Assert.That(File.ReadAllText(targetPath), Is.EqualTo(expectedText));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealFileSystem_EncodingUtf8Bom_WritesBom()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCreateEncodingTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealFileSystem(tempDir);
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "bom.json",
+                    ["content"] = "{}",
+                    ["encoding"] = "utf-8-bom"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+                Assert.That(File.ReadAllBytes(Path.Combine(tempDir, "bom.json")),
+                    Is.EqualTo(BuildUtf8BomCrlfBytes("{}")), "utf-8-bom must write the UTF-8 preamble");
             }
             finally
             {

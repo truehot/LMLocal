@@ -1651,6 +1651,7 @@
         line-height: 1.4;
     }
 
+    #providers-dialog textarea,
     #providers-dialog input[type="text"],
     #providers-dialog input[type="url"],
     #providers-dialog input[type="password"],
@@ -1668,8 +1669,26 @@
     }
 
         #providers-dialog input:focus,
+        #providers-dialog textarea:focus,
         #providers-dialog .settings-select:focus {
             border-color: var(--accent-color);
+        }
+
+    #providers-dialog textarea {
+        font-family: monospace;
+        line-height: 1.5;
+        resize: vertical;
+    }
+
+    #providers-dialog .provider-headers-error {
+        display: none;
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--danger-color);
+    }
+
+        #providers-dialog .provider-headers-error.visible {
+            display: block;
         }
 
     #providers-dialog .input-with-button,

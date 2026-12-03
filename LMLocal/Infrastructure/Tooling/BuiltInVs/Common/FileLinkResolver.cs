@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.VisualStudio;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common

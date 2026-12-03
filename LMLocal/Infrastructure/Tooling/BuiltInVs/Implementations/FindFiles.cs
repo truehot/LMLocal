@@ -7,10 +7,11 @@ using System.Threading.Tasks;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.VisualStudio.Shell;
 using Newtonsoft.Json;
-using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.VsSolutionFilesScanner;
+using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 {
@@ -120,10 +121,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 if (uncached.Count > 0)
                 {
-                    foreach (int i in uncached)
-                    {
-                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-                        var filter = new EnumerateSolutionFilesFilter
+                    // One listing for every uncached name: the hierarchy walk is the expensive part, and each name only filters the same files.
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+
+                    var filters = uncached
+                        .Select(i => new EnumerateSolutionFilesFilter
                         {
                             ExtensionFilter = request.FileExtension,
                             ReturnRelative = true,
@@ -131,26 +133,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             ProjectFilter = request.ProjectFilter,
                             Limit = MaxFilesToScan + 1,
                             IncludeProjects = true
-                        };
+                        })
+                        .ToList();
 
-                        var matchingFiles = (await _solutionFilesScanner.EnumerateSolutionFilesAsync(filter, cancellationToken)).ToList();
-                        bool limitReached = TrimToLimit(matchingFiles, MaxFilesToScan);
-                        string note = limitReached
-                            ? $"The search was limited: the limit of {MaxFilesToScan} matching files was reached, so more files match than are listed and the list is incomplete. Narrow the search with file_name, extension_filter and/or project_filter."
-                            : BuildFolderPatternNote(names[i], matchingFiles.Count);
-                        if (limitReached)
-                            InternalLogger.Warn($"{ToolName}: limit of {MaxFilesToScan} files reached for '{names[i]}'.");
+                    var listings = await _solutionFilesScanner.EnumerateSolutionFilesAsync(filters, cancellationToken);
 
-                        var cacheEntry = new CachedToolResults<FileSearchResult>
-                        {
-                            AllResults = matchingFiles.Select(file => new FileSearchResult { FilePath = file }).ToList(),
-                            ItemsScanned = matchingFiles.Count,
-                            Note = note,
-                            Subject = names[i]
-                        };
-                        string newKey = BuildCacheKey(names[i], request.FileExtension, request.ProjectFilter);
-                        _searchCache.Set(newKey, solutionDir, cacheEntry);
-                        pages[i] = BuildPageResponse(cacheEntry.AllResults, selection.Offset(pageSize, cacheEntry.AllResults.Count), pageSize, cacheEntry.Note, _searchCache.GetId(newKey), selection.Warning);
+                    for (int k = 0; k < uncached.Count; k++)
+                    {
+                        int i = uncached[k];
+                        pages[i] = BuildPageForName(names[i], listings[k], request, pageSize, selection, solutionDir);
                     }
                 }
 
@@ -167,6 +158,29 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 InternalLogger.Error($"Error in {ToolName}", ex);
                 return ErrorResponse(ex.Message);
             }
+        }
+
+        /// <summary>Trims the listing of one name to the scan limit, caches it under that name and builds the page of the request.</summary>
+        internal FileSearchResultsResponse BuildPageForName(string name, IList<string> matching, FindRequest request, int pageSize, PageSelection selection, string solutionDir)
+        {
+            var matchingFiles = matching.ToList();
+            bool limitReached = TrimToLimit(matchingFiles, MaxFilesToScan);
+            string note = limitReached
+                ? $"The search was limited: the limit of {MaxFilesToScan} matching files was reached, so more files match than are listed and the list is incomplete. Narrow the search with file_name, extension_filter and/or project_filter."
+                : BuildFolderPatternNote(name, matchingFiles.Count);
+            if (limitReached)
+                InternalLogger.Warn($"{ToolName}: limit of {MaxFilesToScan} files reached for '{name}'.");
+
+            var cacheEntry = new CachedToolResults<FileSearchResult>
+            {
+                AllResults = matchingFiles.Select(file => new FileSearchResult { FilePath = file }).ToList(),
+                ItemsScanned = matchingFiles.Count,
+                Note = note,
+                Subject = name
+            };
+            string cacheKey = BuildCacheKey(name, request.FileExtension, request.ProjectFilter);
+            _searchCache.Set(cacheKey, solutionDir, cacheEntry);
+            return BuildPageResponse(cacheEntry.AllResults, selection.Offset(pageSize, cacheEntry.AllResults.Count), pageSize, cacheEntry.Note, _searchCache.GetId(cacheKey), selection.Warning);
         }
 
         /// <summary>

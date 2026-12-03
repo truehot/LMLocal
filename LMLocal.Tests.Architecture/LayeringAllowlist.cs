@@ -27,17 +27,6 @@ namespace LMLocal.Tests.Architecture
                 "LMLocal.Infrastructure.LlmApi.Responses.SendChatResponse",
                 "LMLocal.Infrastructure.ModelsConfig.IModelsConfigManager",
             },
-            ["LMLocal.Application.ChatSession.ChatToolRoundRunner"] = new[]
-            {
-                "LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.ISnapshotManager",
-                "LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.SnapshotFileChange",
-            },
-            ["LMLocal.Application.ChatSession.SessionManager"] = new[]
-            {
-                "LMLocal.Infrastructure.SubAgents.ISubAgentsConfigManager",
-                "LMLocal.Infrastructure.Tooling.BuiltInVs.Common.ISearchResultCache",
-                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.ITodoTool",
-            },
             ["LMLocal.Application.ChatSessionStream.StreamingRoundService"] = new[]
             {
                 "LMLocal.Infrastructure.LlmApi.IOpenApiAdapter",

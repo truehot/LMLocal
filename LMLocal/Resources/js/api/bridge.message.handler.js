@@ -15,6 +15,7 @@ class BridgeMessageHandler {
         this.thoughtBuffer = new ChunkBuffer(Config.STREAM_BUFFER_INTERVAL_MS);
         this.onToolRoundStart = createCallback();
         this.onFinalRound = createCallback();
+        this.onToolApproval = createCallback();
 
         this.onReplaceRefused = createCallback();
         this.onProjectInstructionsChanged = createCallback();
@@ -225,6 +226,11 @@ class BridgeMessageHandler {
 
             return next;
         });
+    }
+
+    /** A tool call waits for the user's approval: the chat shows a card next to the call. */
+    handleStreamToolApproval(approval) {
+        this.onToolApproval.emit(approval);
     }
 
     /** Live token usage of a running SubAgent; ignored once its call ended, so a late event cannot revive it. */

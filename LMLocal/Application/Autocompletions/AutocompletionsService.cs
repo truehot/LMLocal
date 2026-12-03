@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,6 +41,7 @@ namespace LMLocal.Application.Autocompletions
         private const int TestMaxTokens = 80;
         private const double TestTemperature = 0;
         private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(15);
+        private static readonly IReadOnlyDictionary<string, string> NoHeaders = new Dictionary<string, string>();
 
         private readonly IAutocompletionsConfigManager _configManager;
         private readonly IProvidersConfigManager _providersConfigManager;
@@ -92,7 +94,8 @@ namespace LMLocal.Application.Autocompletions
                 Stop = parameters.Stop,
                 BaseUrl = provider?.CustomBaseUrl,
                 ApiKey = provider?.CustomApiKey,
-                ProviderType = config.ProviderType
+                ProviderType = config.ProviderType,
+                Headers = provider?.Headers ?? NoHeaders
             };
 
             var result = await GetCompletionDirectAsync(context, cancellationToken).ConfigureAwait(false);

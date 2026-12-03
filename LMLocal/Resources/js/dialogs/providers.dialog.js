@@ -5,6 +5,7 @@ import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
 
 const DEPRECATED_PROVIDER_TYPES = new Set(['githubmodelsazure']);
+const RESERVED_HEADER_NAMES = new Set(['authorization', 'content-type', 'content-length', 'host', 'user-agent']);
 
 export class ProvidersDialog {
     constructor() {
@@ -58,6 +59,8 @@ export class ProvidersDialog {
             urlInput: dialog.querySelector('[data-setting="customBaseUrl"]'),
             baseUrlList: dialog.querySelector('#provider-base-url-suggestions'),
             keyInput: dialog.querySelector('[data-setting="customApiKey"]'),
+            headersInput: dialog.querySelector('[data-setting="headers"]'),
+            headersError: dialog.querySelector('#provider-headers-error'),
             formCancelBtn: dialog.querySelector('#provider-form-cancel'),
             testBtn: dialog.querySelector('.test-connection-btn'),
             passwordToggle: dialog.querySelector('.password-toggle'),
@@ -281,7 +284,7 @@ export class ProvidersDialog {
 
     _showForm(provider = null) {
         const el = this._getElements();
-        const { listView, listActions, formView, formActions, idInput, nameInput, typeSelect, urlInput, baseUrlList, keyInput } = el;
+        const { listView, listActions, formView, formActions, idInput, nameInput, typeSelect, urlInput, baseUrlList, keyInput, headersInput } = el;
 
         if (!listView || !formView || !idInput) {
             console.error('Required elements not found for form view');
@@ -302,13 +305,17 @@ export class ProvidersDialog {
             typeSelect.value = provider.providerType || 'openai';
             urlInput.value = provider.customBaseUrl || '';
             keyInput.value = provider.customApiKey || '';
+            if (headersInput) headersInput.value = this._formatHeaders(provider.headers);
         } else {
             idInput.value = this._getNextId();
             nameInput.value = '';
             typeSelect.value = 'openai';
             urlInput.value = '';
             keyInput.value = '';
+            if (headersInput) headersInput.value = '';
         }
+
+        this._showHeadersError(null);
 
         const currentType = typeSelect.value;
         fillBaseUrlSuggestions(baseUrlList, currentType, this._baseUrlSuggestions);
@@ -346,6 +353,67 @@ export class ProvidersDialog {
 
     _showSaveError(message) {
         toast.show(message, 'error', 4000, this.el?.confirmBtn);
+    }
+
+    _formatHeaders(headers) {
+        if (!headers || typeof headers !== 'object') return '';
+        return Object.keys(headers).length === 0 ? '' : JSON.stringify(headers, null, 2);
+    }
+
+    _parseHeaders(text) {
+        const raw = (text || '').trim();
+        if (raw === '') return { headers: null, error: null };
+
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return { headers: null, error: 'Headers must be a valid JSON object.' };
+        }
+
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { headers: null, error: 'Headers must be a JSON object of name/value pairs.' };
+        }
+
+        const headers = {};
+        const seen = new Set();
+
+        for (const name of Object.keys(parsed)) {
+            const headerName = name.trim();
+            const value = parsed[name];
+
+            if (headerName === '') {
+                return { headers: null, error: 'A header name cannot be empty.' };
+            }
+            if (typeof value !== 'string') {
+                return { headers: null, error: `The value of "${headerName}" must be a string.` };
+            }
+            if (/[\r\n]/.test(headerName) || /[\r\n]/.test(value)) {
+                return { headers: null, error: `"${headerName}" must not contain line breaks.` };
+            }
+
+            const lower = headerName.toLowerCase();
+            if (RESERVED_HEADER_NAMES.has(lower)) {
+                return { headers: null, error: `"${headerName}" is set by the extension and can't be overridden.` };
+            }
+            if (seen.has(lower)) {
+                return { headers: null, error: `"${headerName}" is repeated; HTTP header names ignore case.` };
+            }
+
+            seen.add(lower);
+            headers[headerName] = value;
+        }
+
+        return { headers: Object.keys(headers).length === 0 ? null : headers, error: null };
+    }
+
+    _showHeadersError(message) {
+        const { headersInput, headersError } = this._getElements();
+        if (headersError) {
+            headersError.textContent = message || '';
+            headersError.classList.toggle('visible', !!message);
+        }
+        if (message && headersInput) headersInput.focus();
     }
 
     _resetTestButton() {
@@ -435,7 +503,7 @@ export class ProvidersDialog {
 
             const generation = ++this._testGeneration;
 
-            const { nameInput, urlInput, keyInput, testBtn, typeSelect } = this.el;
+            const { nameInput, urlInput, keyInput, testBtn, typeSelect, headersInput } = this.el;
             if (!nameInput || !urlInput || !keyInput || !testBtn) return;
 
             const name = nameInput.value.trim();
@@ -444,6 +512,14 @@ export class ProvidersDialog {
 
             if (!name) { nameInput.focus(); return; }
             if (!url) { urlInput.focus(); return; }
+
+            const parsedHeaders = this._parseHeaders(headersInput ? headersInput.value : '');
+            if (parsedHeaders.error) {
+                this._showHeadersError(parsedHeaders.error);
+                return;
+            }
+
+            this._showHeadersError(null);
 
             const iconSlot = testBtn.querySelector('.btn-icon-slot');
             if (!iconSlot) return;
@@ -456,7 +532,8 @@ export class ProvidersDialog {
                 const result = await this.onTestConnection.emitResult({
                     provider: typeSelect.value,
                     url: url,
-                    apiKey: key
+                    apiKey: key,
+                    headers: parsedHeaders.headers || {}
                 });
 
                 if (!this.el || generation !== this._testGeneration) return;
@@ -546,6 +623,15 @@ export class ProvidersDialog {
                     const typeSelect = form.querySelector('[name="providerType"]');
                     const urlInput = form.querySelector('[name="customBaseUrl"]');
                     const keyInput = form.querySelector('[name="customApiKey"]');
+                    const headersInput = form.querySelector('[name="headers"]');
+
+                    const parsedHeaders = this._parseHeaders(headersInput ? headersInput.value : '');
+                    if (parsedHeaders.error) {
+                        this._showHeadersError(parsedHeaders.error);
+                        return;
+                    }
+
+                    this._showHeadersError(null);
 
                     const idValue = parseInt(idInput.value, 10) || this._getNextId();
 
@@ -554,7 +640,8 @@ export class ProvidersDialog {
                         name: nameInput.value.trim(),
                         providerType: typeSelect.value,
                         customBaseUrl: urlInput.value.trim(),
-                        customApiKey: keyInput.value ? keyInput.value.trim() : ''
+                        customApiKey: keyInput.value ? keyInput.value.trim() : '',
+                        headers: parsedHeaders.headers
                     };
 
                     const existingIndex = this._providers.findIndex(p => (p.id === idValue || p.Id === idValue));

@@ -1,12 +1,15 @@
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Moq;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace LMLocal.Tests.Unit
 {
@@ -19,12 +22,13 @@ namespace LMLocal.Tests.Unit
         private Mock<IToolExecutionManager> _toolManager;
         private Mock<IHistoryCompactor> _compactor;
         private Mock<IChatHistoryManager> _history;
-        private Mock<ISnapshotManager> _snapshotManager;
+        private Mock<IToolRoundSnapshots> _snapshots;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicy;
         private Mock<IActiveModelContext> _activeModelContext;
         private Mock<ISettingsManager> _settingsManager;
         private Mock<IUsageRecorder> _usageRecorder;
         private Mock<IProjectInstructionsProvider> _projectInstructions;
+        private Mock<IToolApprovalService> _approvalService;
 
         /// <summary>Generation service of the rounds.</summary>
         public Mock<IChatStreamService> ChatService
@@ -54,11 +58,11 @@ namespace LMLocal.Tests.Unit
             set { _history = value; }
         }
 
-        /// <summary>Snapshot manager of the file changes of a tool round.</summary>
-        public Mock<ISnapshotManager> SnapshotManager
+        /// <summary>Snapshots of a tool round: the batch around it and the files it changed.</summary>
+        public Mock<IToolRoundSnapshots> Snapshots
         {
-            get { return _snapshotManager ?? (_snapshotManager = new Mock<ISnapshotManager>()); }
-            set { _snapshotManager = value; }
+            get { return _snapshots ?? (_snapshots = new Mock<IToolRoundSnapshots>()); }
+            set { _snapshots = value; }
         }
 
         /// <summary>Policy that says which tool calls may run in parallel; by default none.</summary>
@@ -99,6 +103,29 @@ namespace LMLocal.Tests.Unit
             set { _projectInstructions = value; }
         }
 
+        /// <summary>Approvals of the tool calls; by default a call is allowed without a card.</summary>
+        public Mock<IToolApprovalService> ApprovalService
+        {
+            get
+            {
+                if (_approvalService == null)
+                {
+                    _approvalService = new Mock<IToolApprovalService>();
+                    _approvalService
+                        .Setup(a => a.RequestAsync(
+                            It.IsAny<string>(),
+                            It.IsAny<string>(),
+                            It.IsAny<string>(),
+                            It.IsAny<Func<SessionMessage, Task>>(),
+                            It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(true);
+                }
+
+                return _approvalService;
+            }
+            set { _approvalService = value; }
+        }
+
         /// <summary>
         /// The orchestrator, built the way the DI container builds it.
         /// </summary>
@@ -110,7 +137,7 @@ namespace LMLocal.Tests.Unit
                 ChatService.Object,
                 Compactor.Object,
                 History.Object,
-                new ChatToolRoundRunner(ToolManager.Object, SnapshotManager.Object, ParallelPolicy.Object, parallelRunner),
+                new ChatToolRoundRunner(ToolManager.Object, Snapshots.Object, ParallelPolicy.Object, parallelRunner, ApprovalService.Object),
                 ActiveModelContext.Object,
                 new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object),
                 ProjectInstructions.Object);

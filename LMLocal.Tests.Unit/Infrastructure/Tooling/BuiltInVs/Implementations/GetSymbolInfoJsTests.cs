@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using NUnit.Framework;
 

@@ -39,6 +39,99 @@ namespace LMLocal.Tests.Unit.Services
         }
 
         // =========================================================================
+        // GetCompletionAsync — provider headers
+        // =========================================================================
+
+        [Test]
+        public async Task GetCompletionAsync_PassesProviderHeadersToContext()
+        {
+            _configManagerMock
+                .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AutocompletionsConfig
+                {
+                    Enabled = true,
+                    ModelId = "qwen-2.5-coder",
+                    ProviderId = 99,
+                    ProviderType = "openai"
+                });
+
+            _providersConfigManagerMock
+                .Setup(p => p.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProvidersConfigFile
+                {
+                    DefaultProviders = new List<CustomProvider>
+                    {
+                        new CustomProvider
+                        {
+                            Id = 99,
+                            ProviderType = "openai",
+                            CustomBaseUrl = "https://api.example.com",
+                            CustomApiKey = "key",
+                            Headers = new Dictionary<string, string> { ["X-LMLocal-Chat-Id"] = "{chat_id}" }
+                        }
+                    }
+                });
+
+            CompletionContext captured = null;
+            _openApiAdapterMock
+                .Setup(a => a.SendCompletionAsync(It.IsAny<CompletionContext>(), It.IsAny<CancellationToken>()))
+                .Callback<CompletionContext, CancellationToken>((context, ct) => captured = context)
+                .ReturnsAsync("return one + two;");
+
+            await _service.GetCompletionAsync(
+                new CompletionParameters { Prompt = "public int Add(", Suffix = "}", MaxTokens = 10, Temperature = 0 },
+                CancellationToken.None);
+
+            Assert.That(captured, Is.Not.Null);
+            Assert.That(captured.Headers, Is.Not.Null);
+            Assert.That(captured.Headers["X-LMLocal-Chat-Id"], Is.EqualTo("{chat_id}"));
+        }
+
+        [Test]
+        public async Task GetCompletionAsync_ProfileWithoutHeaders_PassesEmptyHeaders()
+        {
+            _configManagerMock
+                .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AutocompletionsConfig
+                {
+                    Enabled = true,
+                    ModelId = "deepseek-coder",
+                    ProviderId = 7,
+                    ProviderType = "openai"
+                });
+
+            _providersConfigManagerMock
+                .Setup(p => p.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProvidersConfigFile
+                {
+                    Providers = new List<CustomProvider>
+                    {
+                        new CustomProvider
+                        {
+                            Id = 7,
+                            ProviderType = "openai",
+                            CustomBaseUrl = "https://api.example.com",
+                            CustomApiKey = "key"
+                        }
+                    }
+                });
+
+            CompletionContext captured = null;
+            _openApiAdapterMock
+                .Setup(a => a.SendCompletionAsync(It.IsAny<CompletionContext>(), It.IsAny<CancellationToken>()))
+                .Callback<CompletionContext, CancellationToken>((context, ct) => captured = context)
+                .ReturnsAsync("x");
+
+            await _service.GetCompletionAsync(
+                new CompletionParameters { Prompt = "a", Suffix = "b", MaxTokens = 5, Temperature = 0 },
+                CancellationToken.None);
+
+            Assert.That(captured, Is.Not.Null);
+            Assert.That(captured.Headers, Is.Not.Null);
+            Assert.That(captured.Headers, Is.Empty);
+        }
+
+        // =========================================================================
         // FimTemplate.GetTokens
         // =========================================================================
 

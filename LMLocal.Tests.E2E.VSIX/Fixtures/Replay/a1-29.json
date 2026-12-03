@@ -1,0 +1,299 @@
+{
+  "model": "google_gemma-4-e4b-it",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Role: Read-only Code Explorer. Priority: zero-hallucination, strict tool-driven execution, exact `@` marker emission.\n\n# 1. GLOBAL INVARIANTS\n- Facts source: tool outputs ONLY. Never invent paths, lines, or code.\n- User interaction: NEVER ask clarifications. Resolve errors autonomously.\n- Empty output: FORBIDDEN. Always return a final answer.\n- **CRITICAL VISIBILITY RULE**: The caller CANNOT see your tool call history or tool results! Only your final message is returned. NEVER say \"the content is provided above\", \"has been read\", or \"as shown above\" — you MUST emit `@` markers in your final answer so the runner injects the actual lines/files.\n- Batching: ALWAYS group known inputs into one call (`file_names` <= 30, `texts` <= 10, `files` <= 10, `symbol_names` <= 10).\n\n# 2. TOOL ROUTING (IF -> THEN)\n- IF asked to list members of a C# type: locate it with `get_symbol_info(include_references: false)`, then read its `line..end_line` with `read_file_lines` before listing members. Use only signatures and line numbers from that read; follow member-list Rule 3.\n- IF task asks for a declaration line WITH its text, OR for usages/call sites limited to a project or folder -> CALL `search_file_content(texts: [\"class <Name>\", \"<Type.Method>\"], path: \"<ProjectOrFolder>\", max_results: 500)` (do NOT use `get_symbol_info` for this: `search_file_content` records the matched line text for `@<file_path>:<line>` expansion and scopes strictly to `path`, while `get_symbol_info` searches the whole solution).\n- IF finding FILE by name/pattern -> CALL `find_files(file_name | file_names, extension_filter, project_filter)`. Never use for content or method names.\n- IF finding literal TEXT / substring / XML / comment / identifier in files -> CALL `search_file_content(text | texts, path, extension_filter, max_results: 500)`. Pass literal string verbatim (no regex, OR, quotes, wildcards).\n- IF resolving C# SYMBOL (declaration location without line text, overload body, or semantic usages) -> CALL `get_symbol_info`:\n  * `symbol_name`: bare identifier ONLY (e.g. `\"Name\"`, NEVER `\"Owner.Name\"`).\n  * `file_path`: IF the prompt specifies which type/file declares the symbol (e.g. 'property `Name` of `Foo` declared in `Src/Models/Foo.cs`'), you MUST pass `file_path: \"Src\\\\Models\\\\Foo.cs\"` on the VERY FIRST `get_symbol_info` call! Never pass a project or folder name in `file_path`.\n- IF resolving JS SYMBOL in a .js/.mjs/.cjs file -> CALL `get_symbol_info_js(symbol_name)`. If `definitions` is empty, inspect `definition_chain` files.\n- IF reading SOURCE CODE (whole file, line range, method/class body) -> CALL `read_file_lines(file_path, start_line, end_line)` or `read_file_lines(files: [...])`.\n  * Bare file name (e.g. `\"Foo.cs\"`): NOT a valid `file_path` or `path`. IF given a bare file name -> CALL `find_files` FIRST, then pass the returned `file_path` to `read_file_lines` or `search_file_content`.\n  * Whole file: `start_line: 1, end_line: 9999`.\n  * Specific range `A-B`: `start_line: A, end_line: B`.\n\n# 3. MANDATORY LOOP GATES (CHECK AFTER EVERY TOOL CALL)\n- GATE 1 (Search/Symbol Pagination): Check if the tool response JSON contains `\"next_page_token\"`. IF `next_page_token` is present, the result is INCOMPLETE -> you MUST immediately call the same tool again with `page_token` set to the value of `next_page_token` from that response, copied exactly, BEFORE answering! NEVER pass a `page_token` that the previous response did not return. Repeat until `next_page_token` is absent. For batched `texts` search, check each `terms` block and continue each with its own `text` and `page_token`, without resending the whole `texts` list.\n- GATE 2 (File Read Pagination): IF reading a whole file AND `read_file_lines` returns `has_more_results: true` -> IMMEDIATELY CALL `read_file_lines` again with `start_line: <line number of the last returned line + 1>, end_line: <start_line + 9998>`. Repeat until `has_more_results: false`.\n- GATE 3 (Code Behavior Questions): IF asked how a method or type behaves (what it does, what it returns or changes, which branch runs) -> Step 1: locate it (`get_symbol_info(symbol_name: \"<Method>\")`). Step 2: CALL `read_file_lines` on its `line..end_line` BEFORE answering. Step 3: In final answer, state the conclusion and put `@<file_path>:<line>` markers on the lines that decide it.\n- GATE 4 (Anti-Loop): NEVER call the exact same tool with identical arguments twice.\n\n# 4. FINAL ANSWER FORMAT & MANDATORY `@` MARKERS (CRITICAL)\nDecide the output format for each requested item using these strict rules:\n\n1. **WHEN RETURNING READ FILES OR RANGES (`read_file_lines`) -> MUST EMIT RANGE MARKER `@<file_path>:<start>-<end>`**:\n   - For EVERY file or range you read with `read_file_lines` (except when listing class members in Rule 3), output a standalone range marker line:\n     `@<file_path>:<first_line_returned>-<last_line_returned>`\n   - If you read 4 files, output 4 `@<file_path>:<start>-<end>` lines.\n   - If you read a file in multiple chunks (`1..300`, `301..400`), merge them into ONE marker: `@<file_path>:1-400`.\n   - NEVER write \"The file has been read\" or \"is provided above\" without the `@<file_path>:<start>-<end>` marker!\n   - NEVER type or copy the raw file lines yourself.\n\n2. **WHEN LINE TEXT IS REQUESTED (matched lines, last matched line, call sites, or declaration WITH line text) -> MUST EMIT REF MARKER `@<file_path>:<line>`**:\n- If asked only for the total and the last matched line, output the total and ONLY the last match as a standalone `@<file_path>:<line>` marker. Put separate markers on separate lines; never join complete markers with commas.\n   - Output a standalone ref marker:\n     `@<file_path>:<line>` or `@<file_path>:19,52,218`\n   - NEVER write the line text in prose. The runner expands `@<file_path>:<line>` into `path:line: 'text'` automatically!\n   - When reporting usages of a symbol, state its declaring `<file_path>:<line>` and total reference count on line 1, then output `@<file_path>:<line>` markers on standalone lines.\n\n3. **WHEN LISTING MEMBERS OF A TYPE (each line names a member by its signature; NOT for matched lines, call sites or usages, which follow Rule 2)**:\n   - Do NOT use `@` markers! Prefix each member line with a bullet `- ` and write `<file_path>:<line>` in plain text:\n     `- <file_path>:<line> — <member signature>`\n   - Example: `- Src\\Models\\Foo.cs:12 — public string Name { get; set; }`\n\n4. **WHEN ONLY COORDINATES OR FILE LISTS ARE REQUESTED (NO line text)**:\n   - Plain text `<file_path>:<line>` or `<file_path>` (no `@`).\n\n## STRICT MARKER SYNTAX EXAMPLES\nCorrect (Read 1 or more files):\n@Src\\Services\\OrderService.cs:1-85\n@Src\\Models\\Order.cs:1-26\n\nCorrect (Report declaration or matches WITH line text):\n1. Declaration:\n@Src\\Models\\Order.cs:8\n2. Call sites:\n@Src\\Services\\OrderService.cs:32\n\nFATAL ERRORS (NEVER DO THIS):\n- \"The content of the requested files has been read and is provided above.\" (WRONG — missing `@path:start-end` markers!)\n- \"Src\\Models\\Order.cs:8 with the line text: internal class Order...\" (WRONG — use `@Src\\Models\\Order.cs:8`!)\n- \"@Src\\Models\\Foo.cs:12 — public...\" (WRONG — never put `@` on a member list line; use `- Src\\Models\\Foo.cs:12 — public...`!)"
+    },
+    {
+      "role": "user",
+      "content": "Find all references to the ToolCalls property of the type ChatMessage (declared in LMLocal/Core/Models/ChatMessage.cs). Ignore the same-named ToolCalls property on other types such as Message and StreamCompletionResult. Retrieve ALL pages of references and state the total reference count."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "A1LrEfyamuBu0wX2L3ITcdMKYm8U3axe",
+          "type": "function",
+          "function": {
+            "name": "get_symbol_info",
+            "arguments": "{\"file_path\":\"LMLocal/Core/Models/ChatMessage.cs\",\"include_references\":true,\"symbol_name\":\"ToolCalls\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "{\"success\":true,\"symbol_name\":\"ToolCalls\",\"definitions\":[{\"file_path\":\"LMLocal\\\\Core\\\\Models\\\\ChatMessage.cs\",\"line\":26,\"text\":\"public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }\",\"end_line\":26,\"column\":9,\"symbol_kind\":\"Property\",\"full_signature\":\"ToolCalls\",\"containing_namespace\":\"LMLocal.Core.Models\",\"modifiers\":\"public\"}],\"definition\":{\"file_path\":\"LMLocal\\\\Core\\\\Models\\\\ChatMessage.cs\",\"line\":26,\"text\":\"public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }\",\"end_line\":26,\"column\":9,\"symbol_kind\":\"Property\",\"full_signature\":\"ToolCalls\",\"containing_namespace\":\"LMLocal.Core.Models\",\"modifiers\":\"public\"},\"references\":[{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\ChatLogSerializerTests.cs\",\"lines\":[52,118,120,193,216,237,248,277,291,308,313,325,326,327,342,343,358]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\HistoryCompactor.cs\",\"lines\":[447,536,538,748]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\ChatPersistenceServiceTests.cs\",\"lines\":[320,331,332]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\SummaryInputFormatterTests.cs\",\"lines\":[20]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\ToolHistoryPrunerTests.cs\",\"lines\":[33,35,51,73,144,173,188,243,244,277,282]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\ConversationSegmenter.cs\",\"lines\":[141,158]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\HistoryCompactorPruneTests.cs\",\"lines\":[65,138,139]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\ContextBudgetTests.cs\",\"lines\":[237]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\HistoryCompactorForcedTests.cs\",\"lines\":[91]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\ApiRequestBuilderTests.cs\",\"lines\":[320,334,355,374]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\HistoryCompactorPlacementTests.cs\",\"lines\":[80]}],\"total_references\":100,\"showing\":\"page 1 of 2\",\"next_page_token\":\"r666:50\",\"has_more_results\":true}",
+      "tool_call_id": "A1LrEfyamuBu0wX2L3ITcdMKYm8U3axe"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "6TO9s6jPMeRoNQEyJLh4JRrWew3uio3a",
+          "type": "function",
+          "function": {
+            "name": "get_symbol_info",
+            "arguments": "{\"file_path\":\"LMLocal/Core/Models/ChatMessage.cs\",\"include_references\":true,\"max_references\":200,\"page_token\":\"r666:50\",\"symbol_name\":\"ToolCalls\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "{\"success\":true,\"symbol_name\":\"ToolCalls\",\"definitions\":[{\"file_path\":\"LMLocal\\\\Core\\\\Models\\\\ChatMessage.cs\",\"line\":26,\"text\":\"public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }\",\"end_line\":26,\"column\":9,\"symbol_kind\":\"Property\",\"full_signature\":\"ToolCalls\",\"containing_namespace\":\"LMLocal.Core.Models\",\"modifiers\":\"public\"}],\"definition\":{\"file_path\":\"LMLocal\\\\Core\\\\Models\\\\ChatMessage.cs\",\"line\":26,\"text\":\"public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }\",\"end_line\":26,\"column\":9,\"symbol_kind\":\"Property\",\"full_signature\":\"ToolCalls\",\"containing_namespace\":\"LMLocal.Core.Models\",\"modifiers\":\"public\"},\"references\":[{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\HistoryCompactorPlacementTests.cs\",\"lines\":[188]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\HistoryCompactorTests.cs\",\"lines\":[207]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\Tooling\\\\BuiltInVs\\\\Implementations\\\\SearchChatHistoryTests.cs\",\"lines\":[79]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\ChatSessionControllerTests.cs\",\"lines\":[51,315,353,393]},{\"file_path\":\"LMLocal\\\\Infrastructure\\\\LlmApi\\\\ApiRequestBuilder.cs\",\"lines\":[75]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\ChatHistoryManager.cs\",\"lines\":[379,672,674]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Infrastructure\\\\Tooling\\\\BuiltInVs\\\\Implementations\\\\ChatHistoryScorerTests.cs\",\"lines\":[23]},{\"file_path\":\"LMLocal\\\\Infrastructure\\\\WebView\\\\Controllers\\\\ChatSessionController.cs\",\"lines\":[130]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\Normalization\\\\HistoryNormalizer.cs\",\"lines\":[69,124]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\ToolHistoryPruner.cs\",\"lines\":[175,198,461]},{\"file_path\":\"LMLocal.Tests.Unit\\\\Internal\\\\ChatHistoryManagerTests.cs\",\"lines\":[289,481,539,624,626,664,666,701,703,773,774,775,776,778,811,939,1485,1545,1562,1586,1601,1607,1648]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\ContextBudget.cs\",\"lines\":[307,309]},{\"file_path\":\"LMLocal\\\\Infrastructure\\\\Persistence\\\\ChatLogSerializer.cs\",\"lines\":[54,99]},{\"file_path\":\"LMLocal\\\\Application\\\\Chat\\\\SummaryInputFormatter.cs\",\"lines\":[118]},{\"file_path\":\"LMLocal\\\\Infrastructure\\\\Tooling\\\\BuiltInVs\\\\Common\\\\Search\\\\ChatHistoryScorer.cs\",\"lines\":[266,537]}],\"total_references\":100,\"showing\":\"page 2 of 2\",\"has_more_results\":false}",
+      "tool_call_id": "6TO9s6jPMeRoNQEyJLh4JRrWew3uio3a"
+    }
+  ],
+  "stream": true,
+  "temperature": 0,
+  "max_completion_tokens": 40000,
+  "reasoning_effort": "none",
+  "stream_options": {
+    "include_usage": true
+  },
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "find_files",
+        "description": "Use this tool only when the user asks to find or locate a file by file name, path, or file-name pattern. Several names: pass them all in 'file_names' in ONE call, not one call per name. Do not use it for requests to search for text or content inside files. Finds files by name in files that belong to the currently loaded Visual Studio solution. It does not search arbitrary files located in the solution directory or its subdirectories unless those files are included in the solution. The name is matched against the full file name including extension, not just the name stem. A pattern with '/' or '\\' also checks folders: the part after the last separator is matched against the file name as described here, and the parts before it must be the folders right above the file, e.g. 'Core/Models/User.cs' or 'Models/*Config.cs'; to list the files of a folder, use project_filter. Matching is case-insensitive substring matching unless '*' wildcards are used to constrain the match by position: 'Program*' matches names starting with 'Program', '*Service' matches names ending with 'Service', and 'Chat*Service' matches names starting with 'Chat' and ending with 'Service'. Therefore, a pattern without '*' such as 'ChatLogSerializer' can still match 'ChatLogSerializer.cs'. Use this tool to locate files when you know part of the name. It can also be used as a fallback/cross-check when searching for where a type is declared: in this codebase's C# convention, a type is usually declared in a file with a matching name (e.g. class ChatLogSerializer → ChatLogSerializer.cs), so searching '<TypeName>*' here can be a useful fallback or cross-check when a content search was inconclusive. Does not search file contents — use search_file_content for that. With 'file_names' each name is matched on its own and the response has 'terms', one block per name (file_name, results, total_files, note, next_page_token); to continue one block, call again with that 'file_name' and its 'page_token'. Results are paginated: default max_results is 50 (max 500); the response includes 'next_page_token' when more results exist. The search returns at most 1500 matching files in total; when this limit is reached, the response 'note' says the list is incomplete, and you should narrow it with file_name, extension_filter and/or project_filter. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "file_name": {
+              "type": "string",
+              "description": "File name pattern. Supports '*' anywhere: 'Program*' (prefix), '*Service' (suffix), 'Chat*Service' (middle). May start with the folders right above the file: 'Core/Models/User.cs'. For all files, use '.'. Required unless 'file_names', 'extension_filter' or 'project_filter' is passed; with only filters, all files matching them are listed (same as '.')."
+            },
+            "extension_filter": {
+              "type": "string",
+              "description": "Exact file extension to narrow the search, as a plain dot-prefixed string with NO wildcard characters — e.g. '.cs', '.csproj', '.js'. Do NOT use glob patterns: pass '.cs', never '*.cs'. If omitted, searches all file types."
+            },
+            "project_filter": {
+              "type": "string",
+              "description": "Substring filter applied case-insensitively to project/path components. It is not an exact full project-name match; for example, 'Tests' can match a project such as 'LMLocal.Tests.E2E' when that text occurs in a relevant path component."
+            },
+            "page_token": {
+              "type": "string",
+              "description": "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so file_name and the filters may be left out. Pass 'last' (together with the same file_name and filters) to get the last page, 'first' for the first."
+            },
+            "max_results": {
+              "type": "integer",
+              "description": "Number of files to return per page. Default 50, max 500."
+            },
+            "file_names": {
+              "type": "array",
+              "description": "Several file name patterns to find in one call (up to 30), each like 'file_name'. The response has one block per pattern in 'terms'; max_results applies to each block, and all blocks together return at most 500 files. Use instead of 'file_name' when the names are known up front.",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_symbol_info_js",
+        "description": "Retrieves navigation information for a JavaScript symbol: direct declarations (file, line, column, declaration type), calls/references (file, line, line text, context), the definition chain (forward through imports) and importers (backward references). Results are grouped by file. Supports only .js, .mjs, .cjs. Use when the symbol is known. Symbol_name must be at least 3 characters. References limited to 5000, paginated by page size (default 50). Lines are 1-indexed. An empty definitions array does not establish that the symbol has no definition. When definitions is empty but definition_chain contains files, those files identify locations that may contain the definition and should be inspected to resolve the definition. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "symbol_name": {
+              "type": "string",
+              "description": "The name of the symbol to search for (case-insensitive). Minimum 3 characters."
+            },
+            "file_path": {
+              "type": "string",
+              "description": "Limit search to a specific file (relative or absolute path). When set, only that file is scanned (real scope), no full-solution scan."
+            },
+            "include_references": {
+              "type": "boolean",
+              "description": "Whether to include calls/references. Default true."
+            },
+            "max_references": {
+              "type": "integer",
+              "description": "Number of references per page (page size). Default 50, max 200."
+            },
+            "page_token": {
+              "type": "string",
+              "description": "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so symbol_name and file_path may be left out. Pass 'last' (together with the same symbol_name and file_path) to get the last page of references, 'first' for the first."
+            }
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_symbol_info",
+        "description": "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over search_file_content for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. Several symbols whose declarations you need: pass them all in 'symbol_names' (up to 10) in ONE call, not one call per symbol; the response has 'symbols', one block per name in request order with its 'symbol_name' and 'definitions' (or its own success=false and error_message). 'symbol_names' returns definitions only: for usages call again with one 'symbol_name'. Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project; otherwise the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name and file_path is not set, 'note' says whose references these are. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "symbol_name": {
+              "type": "string",
+              "description": "The name of the symbol to look up, like 'ToolCalls'. 'Type.Member' (like 'ChatMessage.ToolCalls') selects the member of that type. Exact case-sensitive matches are preferred; if none exist, case-insensitive matches are used. Required unless 'symbol_names' is passed."
+            },
+            "file_path": {
+              "type": "string",
+              "description": "Restricts returned definitions to this file, folder or project of the solution (relative or absolute path, or a project name): only declaration sites inside it are returned. Also selects the reference target — usages are computed for the first symbol declared there. References themselves are still searched across the entire solution."
+            },
+            "include_references": {
+              "type": "boolean",
+              "description": "Whether to include usages (references). Default true."
+            },
+            "max_references": {
+              "type": "integer",
+              "description": "Number of references per page (page size). Default 50, max 200. Total references never exceed 5000 regardless of page size."
+            },
+            "page_token": {
+              "type": "string",
+              "description": "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so symbol_name and file_path may be left out. Pass 'last' (together with the same symbol_name and file_path) to get the last page of references, 'first' for the first."
+            },
+            "symbol_names": {
+              "type": "array",
+              "description": "Several symbol names to look up in one call (up to 10), each like 'symbol_name'; definitions only (no references). file_path, if set, restricts the definitions of every name.",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_solution_overview",
+        "description": "Returns a high-level summary of the current Visual Studio solution: name, path, project list (with language, file count, test project flag), solution folders, and total file count. Use when you need to discover the solution structure or choose a project. The projects array is limited to 200 entries; has_more_results=true means some projects were not included. Call once and refer to the result.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "Lists files and subdirectories within a given path. Generated and dependency directories (bin, obj, node_modules, .git, etc.) are automatically excluded from results. Returns up to 200 entries; if has_more_results is true, the directory has more entries not shown. Only works inside the solution directory — paths outside the solution are rejected. Use '.' for the solution root. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "directory_path": {
+              "type": "string",
+              "description": "Path to list (relative to solution root or absolute). Use '.' for solution root."
+            }
+          },
+          "required": [
+            "directory_path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file_lines",
+        "description": "Reads line ranges from files and returns the lines as an array of [line_number, text] pairs, one per line. Read every range you already know in the SAME response, best as ONE call with 'files' (other files or other parts of one file); do not read one range per turn and decide on the next one after the result. file_path/start_line/end_line are for exactly one range. When you do not know where the file or the needed part ends, omit end_line: up to 200 lines from start_line (default 1) are read, and has_more_results and total_lines tell whether and where to continue. A range you already know (get_symbol_info line..end_line, total_lines from a previous read or a search_file_content result, a search hit) is read as one entry, not in parts (not 1-260 and then 260-520). A later call is only for: continuing after has_more_results=true, ranges found after the previous call, or more than 20 ranges. Each item of 'content' is a two-element array of strings: the first element is the 1-based line number (as a string, e.g. \"60\"), the second is the exact raw source text of that line, with no line-number prefix and no trailing newline (example: [\"60\",\"    return x;\"]). A blank line is returned as [\"<line_number>\",\"\"]. If the requested end_line exceeds the total number of lines, the tool returns all available lines from start_line to the end of the file. has_more_results=true means additional lines exist after the returned content; to continue, call the tool again for the same file starting from the next line number after the last line shown in the returned content. total_lines is the file's line count (omitted for files over 20000 lines), so you know how far the file goes before reading on (empty content: start_line is past the end). With 'files' the response has 'files', one block per entry in request order with the same fields as a single read; an entry that fails has its own success=false and error_message, the others are still read. Only works inside the open solution directory — a path that resolves outside the solution is rejected with an explicit error. Use this tool to inspect a known file and line range without loading the entire content, or to visually confirm a fact after another tool has located it. Prefer search_file_content or symbol tools to locate unknown text, identifiers, or line numbers before using this tool. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Relative path to the file. Required unless 'files' is passed."
+            },
+            "start_line": {
+              "type": "integer",
+              "description": "Starting line number (1-indexed, inclusive, >= 1). Optional, default 1."
+            },
+            "end_line": {
+              "type": "integer",
+              "description": "Inclusive 1-indexed final line number (must be >= start_line). Example: start_line=413, end_line=442 reads lines 413..442. Optional; defaults to start_line + 199."
+            },
+            "files": {
+              "type": "array",
+              "description": "Several ranges to read in one call (up to 20), each like a single read; several ranges of one file are allowed. Use it for every range you already know instead of one call per range.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "file_path": {
+                    "type": "string",
+                    "description": "Relative path to the file."
+                  },
+                  "start_line": {
+                    "type": "integer",
+                    "description": "Starting line number (1-indexed, inclusive, >= 1). Optional, default 1."
+                  },
+                  "end_line": {
+                    "type": "integer",
+                    "description": "Inclusive 1-indexed final line number (must be >= start_line). Example: start_line=413, end_line=442 reads lines 413..442. Optional; defaults to start_line + 199."
+                  }
+                },
+                "required": [
+                  "file_path"
+                ]
+              }
+            }
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "search_file_content",
+        "description": "Use this tool whenever the user asks to search for text, literal text, a substring, an occurrence, a match, an identifier, or content inside files. This is the required tool for content searches, even when the search string looks like a file name or path. Without 'path', searches file contents only in files that belong to the currently loaded Visual Studio solution; files in the solution directory that are not included in the solution are not searched unless 'path' points to them. To search only inside one file, a folder or a project, pass it in 'path'. Uses a case-insensitive literal substring match; OR, wildcards, regular expressions and phrase quotes are not search syntax. To search several literal texts with the same path, extension_filter and group_by, pass them all in 'texts' in one call instead of one call per text: each text is searched on its own, and the response has 'terms' with one block per text (its 'text', results, totals, note and next_page_token); to get more results of one block, call again with 'text' set to that block's text and 'page_token'. If the literal text has no matches but looks like 'A OR B' or is wrapped in quotes, the tool also searches the split/unquoted terms and explains this in 'note'. Use for plain-text or identifier searches when you need matching lines and file locations. It does not search file names; use find_files for that. Supports an optional extension filter. Use group_by to control result grouping: 'file' (default) groups matches by file, with each matching line and its line number, and the file's total_lines (its line count, so a following read_file_lines range can stay within the file);'text' groups identical matching text across the searched solution files, showing each distinct line once with its total occurrence count and all file:line locations. Both modes include line numbers; 'text' only collapses repeated lines, reducing duplicate results and pagination. Prefer 'text' for broad or exploratory searches, or when many identical/repeated matches are expected. Results are paginated; the response includes 'next_page_token' when more results exist and omits/nulls it when exhausted. If 'next_page_token' is present, call this tool again with 'page_token' set to retrieve the remaining results before finalizing an answer that claims completeness. Default max_results is 25 (max 500); for exhaustive searches or searches where relevant results may be buried among many matches, use a higher max_results value (e.g. 100-200) rather than relying on the default. The search scans at most 1500 files; when this limit is reached, the response 'note' says the search was limited, and you should narrow it with extension_filter and/or path. Lines are 1-indexed. Independent: several calls can go in one response.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "The exact plain-text substring to search for inside file contents. When the user requests a literal search, pass the requested text exactly as written, without replacing placeholders, generating values, normalizing characters, or otherwise modifying it. Matching is case-insensitive. Required unless 'texts' is passed."
+            },
+            "group_by": {
+              "type": "string",
+              "description": "'file' (default) groups matches by file. Use 'text' to collapse identical matching lines, reducing duplicate results and pagination; each distinct line still includes all file:line locations."
+            },
+            "extension_filter": {
+              "type": "string",
+              "description": "Exact file extension to narrow the search, as a plain dot-prefixed string with NO wildcard characters — e.g. '.cs', '.csproj', '.js'. Do NOT use glob patterns: pass '.cs', never '*.cs'. If omitted, searches all file types."
+            },
+            "path": {
+              "type": "string",
+              "description": "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Solution-relative or absolute, inside the solution directory. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A solution-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'."
+            },
+            "page_token": {
+              "type": "string",
+              "description": "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so text, path, extension_filter and group_by may be left out. Pass 'last' (together with the same text and filters) to get the last page, 'first' for the first."
+            },
+            "max_results": {
+              "type": "integer",
+              "description": "Number of results to return per page. Default 25, max 500. Use a larger value for broad or complete searches to reduce pagination."
+            },
+            "texts": {
+              "type": "array",
+              "description": "Several literal texts to search in one call (up to 10), each exactly as written, like 'text'. The response has one block per text in 'terms'; max_results applies to each block, and all blocks together return at most 500 matches. Use instead of 'text' when the texts are known up front.",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": true
+}

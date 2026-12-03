@@ -1,13 +1,9 @@
-using LMLocal.Application.ChatSession.Messages;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.SubAgents;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
-using LMLocal.Infrastructure.WebView;
 using Moq;
 using NUnit.Framework;
 
@@ -36,11 +32,7 @@ namespace LMLocal.Tests.Unit.Internal
                         await firstGate.Task.ConfigureAwait(false);
                 });
 
-            var cache = new Mock<ISearchResultCache>();
-            var config = new Mock<ISubAgentsConfigManager>();
-            config.Setup(c => c.RefreshAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-
-            var manager = new SessionManager(orchestrator.Object, cache.Object, config.Object, new Mock<IAttentionNotifier>().Object, new Mock<ITodoTool>().Object);
+            var manager = new SessionManager(orchestrator.Object, new Mock<ISessionResetter>().Object, new Mock<IAttentionNotifier>().Object);
 
             var first = manager.TryStartSessionAsync(new GenerateStreamContext { Prompt = "one", ModelId = "m" }, _ => Task.CompletedTask, CancellationToken.None);
 
@@ -75,11 +67,7 @@ namespace LMLocal.Tests.Unit.Internal
                         await unwinding.Task.ConfigureAwait(false);
                 });
 
-            var cache = new Mock<ISearchResultCache>();
-            var config = new Mock<ISubAgentsConfigManager>();
-            config.Setup(c => c.RefreshAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-
-            var manager = new SessionManager(orchestrator.Object, cache.Object, config.Object, new Mock<IAttentionNotifier>().Object, new Mock<ITodoTool>().Object);
+            var manager = new SessionManager(orchestrator.Object, new Mock<ISessionResetter>().Object, new Mock<IAttentionNotifier>().Object);
 
             var first = manager.TryStartSessionAsync(new GenerateStreamContext { Prompt = "first", ModelId = "m" }, _ => Task.CompletedTask, CancellationToken.None);
             await Task.Delay(50);

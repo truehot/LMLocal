@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -16,12 +17,16 @@ namespace LMLocal.Application.ModelsList
     /// </summary>
     internal interface ITestConnectionService
     {
+        /// <summary>
+        /// Probes the endpoint; null headers mean the headers of the provider profile that serves the base URL.
+        /// </summary>
         Task<TestConnectionResult> TestAsync(
             string providerName,
             string baseUrl,
             string apiKey,
             string certificatePath,
-            CancellationToken cancellationToken);
+            CancellationToken cancellationToken,
+            IReadOnlyDictionary<string, string> headers = null);
     }
 
     internal sealed class TestConnectionService : ITestConnectionService
@@ -36,7 +41,7 @@ namespace LMLocal.Application.ModelsList
         }
 
         public async Task<TestConnectionResult> TestAsync(
-            string providerName, string baseUrl, string apiKey, string certificatePath, CancellationToken cancellationToken)
+            string providerName, string baseUrl, string apiKey, string certificatePath, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
         {
             if (string.IsNullOrWhiteSpace(baseUrl))
                 return TestConnectionResult.Fail("Base URL is required");
@@ -48,7 +53,7 @@ namespace LMLocal.Application.ModelsList
                 ModelProvider provider = ProviderResolver.ResolveProvider(providerName);
                 string endpoint = ProviderResolver.GetListModelsEndpoint(provider);
 
-                await _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken, certificatePath);
+                await _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken, certificatePath, headers);
 
                 return TestConnectionResult.Ok();
             }

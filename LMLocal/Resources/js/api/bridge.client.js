@@ -73,6 +73,13 @@ class BridgeClient {
         return await this._callHost("StopExecutionAsync");
     }
 
+    /**
+     * Answers the approval card of a tool call: "once", "session", "always" or "deny".
+     */
+    async resolveToolApprovalAsync(callId, decision) {
+        return await this._callHost("ResolveToolApprovalAsync", callId, decision);
+    }
+
     async resetHistoryWithActionAsync(action) {
         return await this._callHost("ResetHistoryWithActionAsync", action);
     }
