@@ -222,6 +222,8 @@ namespace LMLocal.Infrastructure.WebView
                     return WebView2MessageType.StreamToolTokens;
                 case SessionMessageType.ProjectInstructionsChanged:
                     return WebView2MessageType.ProjectInstructionsChanged;
+                case SessionMessageType.SolutionChanged:
+                    return WebView2MessageType.SolutionChanged;
                 default:
                     throw new ArgumentOutOfRangeException(
                         nameof(type), type, "No WebView2 message type for this session message type.");

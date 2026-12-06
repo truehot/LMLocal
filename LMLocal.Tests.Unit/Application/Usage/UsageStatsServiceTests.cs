@@ -45,6 +45,7 @@ namespace LMLocal.Tests.Unit.Application.Usage
         {
             public List<UsageRecord> Records = new List<UsageRecord>();
             public DateTime? LastFromUtc;
+            public DateTime? LastSessionCreatedUtc;
             public string LastSessionId;
 
             public Task<IReadOnlyList<UsageRecord>> ReadAsync(DateTime fromUtc, CancellationToken cancellationToken = default)
@@ -54,9 +55,10 @@ namespace LMLocal.Tests.Unit.Application.Usage
                 return Task.FromResult<IReadOnlyList<UsageRecord>>(Records);
             }
 
-            public Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+            public Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, DateTime? createdUtc = null, CancellationToken cancellationToken = default)
             {
                 LastSessionId = sessionId;
+                LastSessionCreatedUtc = createdUtc;
                 return Task.FromResult<IReadOnlyList<UsageRecord>>(Records.Where(r => r.SessionId == sessionId).ToList());
             }
         }

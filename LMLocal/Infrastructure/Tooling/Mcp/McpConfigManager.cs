@@ -108,12 +108,11 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             }
 
             var json = config.ToJson();
-            byte[] data = Encoding.UTF8.GetBytes(json);
 
             await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => content.FromJson<McpConfigFile>()).ConfigureAwait(false);
             }
             finally
             {
@@ -155,9 +154,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 config.McpServersJson = serversJson;
                 config.McpApprovalMode = ResolveApprovalMode(fileContent, config.McpApprovalMode);
 
-                byte[] data = Encoding.UTF8.GetBytes(config.ToJson());
-
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, config.ToJson(), cancellationToken).ConfigureAwait(false);
             }
             finally
             {

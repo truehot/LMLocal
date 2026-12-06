@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using LMLocal.Application.Solutions;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 
@@ -16,24 +18,12 @@ namespace LMLocal.Application.Chat
         private const string AssistantRole = "assistant";
 
         /// <summary>
-        /// Builds summaries of the sessions with the most recent activity, newest first, at most
-        /// <paramref name="limit"/> of them. Logs without entries are skipped.
+        /// The cards of the sessions with the most recent activity first, at most <paramref name="limit"/> of them.
         /// </summary>
-        public static List<ChatSessionSummary> Build(
-            IReadOnlyList<ChatSessionLog> logs,
-            int limit = ChatLogConstants.DefaultSessionListLimit)
+        public static List<ChatSessionSummary> Order(IEnumerable<ChatSessionSummary> summaries, int limit = ChatLogConstants.DefaultSessionListLimit)
         {
-            if (logs == null || logs.Count == 0 || limit <= 0)
+            if (summaries == null || limit <= 0)
                 return new List<ChatSessionSummary>();
-
-            var summaries = new List<ChatSessionSummary>(logs.Count);
-
-            foreach (var log in logs)
-            {
-                var summary = BuildOne(log);
-                if (summary != null)
-                    summaries.Add(summary);
-            }
 
             return summaries
                 .OrderByDescending(summary => summary.Timestamp, StringComparer.Ordinal)
@@ -43,16 +33,15 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Builds one summary from a session whose entries are already in chronological order, so the model list is
-        /// a plain dedupe and needs no timestamp bookkeeping.
+        /// Builds one summary from a single session whose entries are already in chronological order, so the model list is a plain dedupe and needs no timestamp bookkeeping; null for a session without entries.
         /// </summary>
-        private static ChatSessionSummary BuildOne(ChatSessionLog log)
+        public static ChatSessionSummary BuildOne(ChatSessionLog log)
         {
             if (log?.Entries == null || log.Entries.Count == 0)
                 return null;
 
-            string prompt = string.Empty;
-            string servicePrompt = string.Empty;
+            var userTexts = new List<string>();
+            var serviceTexts = new List<string>();
             DateTime lastActivity = DateTime.MinValue;
             var models = new List<string>();
             var seenModels = new HashSet<string>(StringComparer.Ordinal);
@@ -74,10 +63,10 @@ namespace LMLocal.Application.Chat
                     if (text.Length == 0)
                         continue;
 
-                    if (IsServicePromptText(text))
-                        servicePrompt = text;
+                    if (ChatMessagePlaceholders.IsServiceText(text))
+                        serviceTexts.Add(text);
                     else
-                        prompt = text;
+                        userTexts.Add(text);
                 }
                 else if (string.Equals(role, AssistantRole, StringComparison.OrdinalIgnoreCase))
                 {
@@ -90,22 +79,50 @@ namespace LMLocal.Application.Chat
             return new ChatSessionSummary
             {
                 SessionId = log.SessionId ?? string.Empty,
-                Prompt = PromptText.TruncatePrompt(prompt.Length > 0 ? prompt : servicePrompt),
+                Prompt = BuildName(userTexts, serviceTexts),
                 Timestamp = lastActivity == DateTime.MinValue ? string.Empty : lastActivity.ToString("o"),
                 MessageCount = log.Entries.Count,
-                Models = models
+                Models = models,
+                Solution = SolutionOf(log.Info)
             };
         }
 
         /// <summary>
-        /// True for the texts the app writes instead of the user's own words: the summary request that starts a
-        /// compacted session and the placeholder that carries a forced mid-session summary
-        /// (<see cref="ChatMessagePlaceholders"/>).
+        /// The solution of the card, read off the first line of the session; null when the session records none.
         /// </summary>
-        private static bool IsServicePromptText(string text)
+        private static SolutionIdentity SolutionOf(ChatSessionInfo info)
         {
-            return text == ChatMessagePlaceholders.SummaryRequest
-                || text == ChatMessagePlaceholders.ForcedSummaryUser;
+            string path = info?.Solution;
+
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            SolutionReference reference = ToReference(path);
+
+            return SolutionGroups.Create(new[] { reference }).Resolve(reference);
+        }
+
+        /// <summary>
+        /// A recorded solution path is either the .sln file or, for a folder opened without one, the folder itself.
+        /// </summary>
+        private static SolutionReference ToReference(string solutionPath)
+        {
+            string path = solutionPath.Trim().TrimEnd('\\', '/');
+
+            return path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
+                ? new SolutionReference(Path.GetDirectoryName(path), path)
+                : new SolutionReference(path, null);
+        }
+
+        /// <summary>
+        /// The name the card shows: built from the words and the last attached document of the session, and from the
+        /// service texts only for a compacted session the user never wrote in, where an empty name would be worse.
+        /// </summary>
+        private static string BuildName(List<string> userTexts, List<string> serviceTexts)
+        {
+            string name = SessionNameBuilder.Build(userTexts, fromLastMessage: true);
+
+            return name.Length > 0 ? name : SessionNameBuilder.Build(serviceTexts, fromLastMessage: true);
         }
     }
 }

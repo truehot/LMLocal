@@ -199,6 +199,7 @@ export class UsageStatsDialog {
         blocks.push(this._renderTotals(this.data.totals || {}));
         blocks.push(this._renderSources(this.data.sources));
         blocks.push(this._renderModels(this.data.models));
+        blocks.push(this._renderSolutions(this.data.solutions));
 
         if (this.period !== 'current') {
             blocks.push(this._renderSessions(this.data.days));
@@ -325,6 +326,34 @@ export class UsageStatsDialog {
         `;
     }
 
+    /** BY SOLUTION block, shown only when the selection holds more than one solution. */
+    _renderSolutions(solutions) {
+        const rows = Array.isArray(solutions) ? solutions : [];
+        if (rows.length <= 1) return '';
+
+        const body = rows.map(row => {
+            const name = row.name || 'No solution';
+            const nameTitle = row.path ? ` title="${escapeHtml(row.path)}"` : '';
+            const duration = row.durationMs > 0 ? formatDuration(row.durationMs) : '—';
+
+            return `
+                <div class="usage-row usage-grid">
+                    <span class="usage-row-name"><span class="usage-row-label"${nameTitle}>${escapeHtml(name)}</span></span>
+                    <span class="usage-num usage-in" title="${exactTokens(row.prompt)}">${formatTokens(row.prompt || 0)}</span>
+                    <span class="usage-num usage-out" title="${exactTokens(row.completion)}">${formatTokens(row.completion || 0)}</span>
+                    <span class="usage-num usage-extra" title="From sending a prompt to its answer, subagent runs included">${duration}</span>
+                </div>
+            `;
+        }).join('');
+
+        return `
+            <div class="usage-block usage-card">
+                ${renderGridHead('BY SOLUTION', ['In', 'Out', 'Time'])}
+                ${body}
+            </div>
+        `;
+    }
+
     _renderSessions(days) {
         const groups = Array.isArray(days) ? days : [];
         if (groups.length === 0) return '';
@@ -379,6 +408,7 @@ export class UsageStatsDialog {
         const title = session.title || 'Untitled';
         const time = this._formatTime(session.first);
         const model = session.model ? `<span class="usage-badge">${escapeHtml(session.model)}</span>` : '';
+        const solutions = this._renderSolutionsBadge(session.solutions);
 
         const failed = session.failed > 0
             ? ` <span class="usage-failed">⚠ ${session.failed} failed</span>`
@@ -392,17 +422,43 @@ export class UsageStatsDialog {
             : '';
 
         return `
-            <div class="usage-session-card" data-session="${escapeHtml(sessionId)}" data-model="${escapeHtml(session.model || '')}">
+            <div class="usage-session-card" data-session="${escapeHtml(sessionId)}" data-model="${escapeHtml(session.model || '')}" data-solutions="${escapeHtml(this._solutionsFilterText(session.solutions))}">
                 <div class="usage-session-row">
                     <span class="usage-session-caret">${expanded ? '▾' : '▸'}</span>
                     <span class="usage-session-title">${escapeHtml(title)}</span>
                 </div>
                 <div class="usage-session-meta">
-                    <span>${time}</span>${model}<span>${formatTokens(session.prompt || 0)} in · ${session.requests || 0} req</span>${failed}
+                    <span>${time}</span>${model}${solutions}<span>${formatTokens(session.prompt || 0)} in · ${session.requests || 0} req</span>${failed}
                 </div>
                 ${detail}
             </div>
         `;
+    }
+
+    /** Solution badge of a session card: the first solution and +N, every path in the tooltip; empty when none. */
+    _renderSolutionsBadge(solutions) {
+        const list = this._filterableSolutions(solutions);
+        if (list.length === 0) return '';
+
+        const tooltip = list.map(solution => solution.path || solution.name).join(', ');
+        const label = list.length > 1 ? `${list[0].name} +${list.length - 1}` : list[0].name;
+
+        return `<span class="usage-badge" title="${escapeHtml(tooltip)}">${escapeHtml(label)}</span>`;
+    }
+
+    /**
+     * Text the session filter matches besides the title and the model: the names and the paths of the solutions.
+     */
+    _solutionsFilterText(solutions) {
+        return this._filterableSolutions(solutions)
+            .map(solution => `${solution.name} ${solution.path || ''}`)
+            .join(' ');
+    }
+
+    _filterableSolutions(solutions) {
+        return Array.isArray(solutions)
+            ? solutions.filter(solution => solution && typeof solution.name === 'string' && solution.name.length > 0)
+            : [];
     }
 
     _formatDayLabel(date) {
@@ -446,7 +502,8 @@ export class UsageStatsDialog {
         this.el.container.querySelectorAll('.usage-session-card').forEach(card => {
             const title = (card.querySelector('.usage-session-title')?.textContent || '').toLowerCase();
             const model = (card.dataset.model || '').toLowerCase();
-            const matches = filter.length === 0 || title.includes(filter) || model.includes(filter);
+            const solutions = (card.dataset.solutions || '').toLowerCase();
+            const matches = filter.length === 0 || title.includes(filter) || model.includes(filter) || solutions.includes(filter);
 
             card.classList.toggle('usage-hidden', !matches);
         });

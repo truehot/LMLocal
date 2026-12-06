@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
 using LMLocal.Infrastructure.Syntax;
 using NUnit.Framework;
 
@@ -8,6 +10,26 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
     public class JsSyntaxCheckerTests
     {
         private JsSyntaxChecker _checker;
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void SharedChecker_HandlesParallelInputs(int mode)
+        {
+            var checker = CreateChecker((JsParseMode)mode);
+            var failures = new ConcurrentQueue<int>();
+            Parallel.For(0, 200, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i =>
+            {
+                bool expected = i % 2 == 0;
+                int line = i % 7 + 2;
+                string source = expected ? "const value = 1;" : new string('\n', line - 1) + "const value = (;";
+                bool actual = checker.IsSyntaxValid(source, out List<SyntaxError> errors);
+                if (actual != expected || (expected && errors.Count != 0) ||
+                    (!expected && (errors.Count != 1 || errors[0].StartLine != line)))
+                    failures.Enqueue(i);
+            });
+            Assert.That(failures, Is.Empty);
+        }
 
         [SetUp]
         public void SetUp()

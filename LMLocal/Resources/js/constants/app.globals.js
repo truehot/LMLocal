@@ -109,6 +109,7 @@ export const UIText = Object.freeze({
     FILES_UNSUPPORTED: 'Unsupported file type',
 
     // Providers dialog
+    NO_ACTIVE_PROVIDER: 'No active provider selected',
     PROVIDERS_EMPTY_FILTERED: 'No providers match the current filter.',
     PROVIDERS_EMPTY: 'No custom providers added yet. Click " + Add Profile" to create one.',
     PROVIDERS_SAVE_FAILED: 'Failed to save providers',
@@ -127,6 +128,29 @@ export const UIText = Object.freeze({
     CONNECTION_TEST_FAILED: 'Connection test failed',
     CERTIFICATE_VALID: 'Certificate valid',
     CERTIFICATE_TEST_FAILED: 'Certificate test failed',
+
+    // API key storage
+    API_KEY_UNREADABLE: 'This key cannot be decrypted on this computer or Windows account. Enter it again.',
+    API_KEY_MODE_PLAIN_DONE: 'API keys are stored as plain text now',
+    API_KEY_MODE_DPAPI_DONE: 'API keys are encrypted with Windows DPAPI now',
+    API_KEY_MODE_FAILED: 'Failed to change the API key storage mode',
+    API_KEY_MODE_STATUS_FAILED: 'Failed to read the API key storage mode',
+    API_KEY_FILE_UNREADABLE: '{file}: the file cannot be read',
+    API_KEY_FILE_INVALID_JSON: '{file}: not valid JSON, fix it before changing the mode',
+    API_KEY_FILE_MISMATCH: '{file}: {count} key(s) are not in the selected mode yet, they will be converted the next time the extension saves this file',
+    API_KEY_KEYS_UNREADABLE: '{file}: {count} key(s) cannot be decrypted here, enter them again',
+    SETTINGS_SAVE_FAILED: 'Failed to save settings',
+
+    // Chat history of earlier versions
+    EARLIER_HISTORY_IMPORTING: 'Importing…',
+    EARLIER_HISTORY_DONE: 'Imported {count} conversations. The old log files were moved to ChatHistory_Old.',
+    EARLIER_HISTORY_NOTHING: 'Nothing left to import.',
+    EARLIER_HISTORY_PARTIAL: 'Imported {count} conversations. Some old log files could not be moved to ChatHistory_Old; press Import again.',
+    EARLIER_HISTORY_NOT_MOVED: 'Some old log files could not be moved to ChatHistory_Old; press Import again.',
+    EARLIER_HISTORY_FAILED: 'Import failed: {error}. Nothing was moved; you can try again.',
+    EARLIER_HISTORY_REQUEST_FAILED: 'Import failed: the host did not answer.',
+
+    PROVIDER_REMOVED: 'Removed provider',
 });
 
 export const Config = {

@@ -112,6 +112,7 @@ function __startMock() {
         window.__bridgeOverride = __mockBridge;
         window.__hostOverride = {
             CopyToClipboardAsync: async (text) => true,
+            GetProjectInstructionsInfoAsync: async () => 'null',
             FocusAsync: async () => {},
         };
         window.__settingsOverride = {

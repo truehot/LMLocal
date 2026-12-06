@@ -161,8 +161,7 @@ namespace LMLocal.Infrastructure.Tooling
             try
             {
                 var json = config.ToJson();
-                byte[] data = Encoding.UTF8.GetBytes(json);
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => content.FromJson<ToolsConfigFile>()).ConfigureAwait(false);
 
                 lock (_lock)
                 {

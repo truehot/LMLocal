@@ -33,6 +33,14 @@ namespace LMLocal.Tests.Unit.Application.Usage
             };
         }
 
+        private static UsageRecord InSolution(UsageRecord record, string directory, string file)
+        {
+            record.SolutionDir = directory;
+            record.SolutionFile = file;
+
+            return record;
+        }
+
         [Test]
         public void Aggregate_NoRecords_HasNoData()
         {
@@ -226,6 +234,86 @@ namespace LMLocal.Tests.Unit.Application.Usage
             Assert.That(session.Requests, Is.EqualTo(1));
             Assert.That(session.Failed, Is.EqualTo(1));
             Assert.That(session.Sources.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void Aggregate_SolutionRows_SumTokensAndCountOnlyMainTime()
+        {
+            var firstMain = InSolution(Main(durationMs: 4000), @"D:\Work\a", @"D:\Work\a\A.sln");
+
+            var firstSubagent = InSolution(
+                new UsageRecord
+                {
+                    Timestamp = firstMain.Timestamp.AddSeconds(5),
+                    SessionId = "s1",
+                    Source = UsageSource.Subagent,
+                    Prompt = 500,
+                    Completion = 50,
+                    DurationMs = 9000
+                },
+                @"D:\Work\a",
+                @"D:\Work\a\A.sln");
+
+            var secondMain = InSolution(Main(session: "s2", durationMs: 2000), @"D:\Work\b", @"D:\Work\b\B.sln");
+            secondMain.Prompt = 3000;
+            secondMain.Completion = 300;
+
+            UsageStats stats = UsageAggregator.Aggregate(new[] { firstMain, firstSubagent, secondMain });
+
+            Assert.That(stats.Solutions.Count, Is.EqualTo(2));
+            Assert.That(stats.Solutions[0].Name, Is.EqualTo("B"), "the largest prompt comes first, as in BY MODEL");
+            Assert.That(stats.Solutions[1].Name, Is.EqualTo("A"));
+
+            UsageSolutionRow row = stats.Solutions[1];
+            Assert.That(row.Prompt, Is.EqualTo(1500), "the subagent tokens belong to the solution of the request");
+            Assert.That(row.Completion, Is.EqualTo(150));
+            Assert.That(row.DurationMs, Is.EqualTo(4000), "a subagent runs inside the main request, as the Main row counts it");
+        }
+
+        [Test]
+        public void Aggregate_RecordsWithoutSolution_AreOneRowWithoutName()
+        {
+            UsageStats stats = UsageAggregator.Aggregate(new[]
+            {
+                Main(),
+                Main(session: "s2"),
+                InSolution(Main(session: "s3"), @"D:\Work\a", @"D:\Work\a\A.sln")
+            });
+
+            Assert.That(stats.Solutions.Count, Is.EqualTo(2));
+            Assert.That(stats.Solutions.Single(row => row.Name == null).Prompt, Is.EqualTo(2000));
+        }
+
+        [Test]
+        public void Aggregate_SessionCarriesItsSolutions()
+        {
+            UsageStats stats = UsageAggregator.Aggregate(new[]
+            {
+                InSolution(Main(), @"D:\Work\a", @"D:\Work\a\A.sln"),
+                InSolution(Main(), @"D:\Work\b", @"D:\Work\b\B.sln")
+            });
+
+            UsageSessionRow session = stats.Days.SelectMany(day => day.Sessions).Single();
+
+            Assert.That(session.Solutions.Count, Is.EqualTo(2));
+            Assert.That(session.Solutions[0].Name, Is.EqualTo("A"));
+            Assert.That(session.Solutions[1].Name, Is.EqualTo("B"));
+        }
+
+        [Test]
+        public void Aggregate_FolderOnlyRecord_JoinsTheSolutionOfTheSelection()
+        {
+            var legacy = Main();
+            legacy.SolutionDir = @"D:\Work\a";
+
+            UsageStats stats = UsageAggregator.Aggregate(new[]
+            {
+                legacy,
+                InSolution(Main(session: "s2"), @"D:\Work\a", @"D:\Work\a\A.sln")
+            });
+
+            Assert.That(stats.Solutions.Count, Is.EqualTo(1), "an old record belongs to the only solution of its folder");
+            Assert.That(stats.Solutions[0].Name, Is.EqualTo("A"));
         }
     }
 }

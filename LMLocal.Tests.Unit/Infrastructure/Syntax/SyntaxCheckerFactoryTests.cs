@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
 using LMLocal.Infrastructure.Syntax;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Syntax
@@ -7,6 +9,31 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
     [TestFixture]
     public class SyntaxCheckerFactoryTests
     {
+        [TestCase("file.cs")]
+        [TestCase("file.vb")]
+        public void RoslynCheckers_KeepParallelResultsSeparate(string path)
+        {
+            var checker = CreateFactory().GetChecker(path);
+            bool isCSharp = path.EndsWith(".cs");
+            var failures = new ConcurrentQueue<int>();
+
+            Parallel.For(0, 400, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i =>
+            {
+                bool expected = i % 2 == 0;
+                int line = i % 7 + 2;
+                string source = new string('\n', line - 1) + (isCSharp
+                    ? (expected ? "class C { int x = 1; }" : "class C { int x = ; }")
+                    : (expected ? "Module M : Dim x As Integer = 1 : End Module" : "Module M : Dim x As = 1 : End Module"));
+                bool actual = checker.IsSyntaxValid(source, out List<SyntaxError> errors);
+                if (actual != expected || (expected && errors.Count != 0) ||
+                    (!expected && (errors.Count == 0 || errors[0].StartLine != line ||
+                                   errors[0].StartColumn < 1 || string.IsNullOrEmpty(errors[0].Message))))
+                    failures.Enqueue(i);
+            });
+
+            Assert.That(failures, Is.Empty);
+        }
+
         [Test]
         public void GetChecker_ReturnsJsChecker_ForJsExtensions()
         {
@@ -101,7 +128,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
 
         private static SyntaxCheckerFactory CreateFactory()
         {
-            return new SyntaxCheckerFactory(new CSharpSyntaxChecker(), new VisualBasicSyntaxChecker());
+            return new SyntaxCheckerFactory();
         }
     }
 }

@@ -3,6 +3,7 @@ import { fillBaseUrlSuggestions, loadBaseUrlSuggestions, resolveBaseUrlOnTypeCha
 import { createCallback } from '@app/lib/callback.js';
 import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
+import settingsStore from '@app/store/settings.store.js';
 
 const DEPRECATED_PROVIDER_TYPES = new Set(['githubmodelsazure']);
 const RESERVED_HEADER_NAMES = new Set(['authorization', 'content-type', 'content-length', 'host', 'user-agent']);
@@ -15,10 +16,13 @@ export class ProvidersDialog {
         this._providers = [];
         this._providerTypes = [];
         this._defaultProviders = [];
+        this._activeProviderId = null;
         this._baseUrlSuggestions = null;
         this._prevProviderType = null;
         this._toggleHandler = null;
+        this._apiKeyInputHandler = null;
         this._addBtnClickHandler = null;
+        this._adjustCurrentBtnClickHandler = null;
         this._typeChangeHandler = null;
         this._testBtnClickHandler = null;
         this._testBtnTimeout = null;
@@ -53,6 +57,7 @@ export class ProvidersDialog {
             formView: dialog.querySelector('#provider-form-view'),
             listContainer: dialog.querySelector('#providers-list-container'),
             addBtn: dialog.querySelector('#provider-add-btn'),
+            adjustCurrentBtn: dialog.querySelector('#provider-adjust-current-btn'),
             idInput: dialog.querySelector('[data-setting="id"]'),
             nameInput: dialog.querySelector('[data-setting="name"]'),
             typeSelect: dialog.querySelector('[data-setting="providerType"]'),
@@ -72,7 +77,7 @@ export class ProvidersDialog {
     }
 
     _attachEvents() {
-        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn, typeSelect } = this.el;
+        const { addBtn, adjustCurrentBtn, testBtn, passwordToggle, keyInput, filterInput, sortBtn, typeSelect } = this.el;
 
         if (typeSelect && this._typeChangeHandler) {
             typeSelect.addEventListener('change', this._typeChangeHandler);
@@ -80,11 +85,17 @@ export class ProvidersDialog {
         if (addBtn && this._addBtnClickHandler) {
             addBtn.addEventListener('click', this._addBtnClickHandler);
         }
+        if (adjustCurrentBtn && this._adjustCurrentBtnClickHandler) {
+            adjustCurrentBtn.addEventListener('click', this._adjustCurrentBtnClickHandler);
+        }
         if (testBtn && this._testBtnClickHandler) {
             testBtn.addEventListener('click', this._testBtnClickHandler);
         }
         if (passwordToggle && this._toggleHandler) {
             passwordToggle.addEventListener('click', this._toggleHandler);
+        }
+        if (keyInput && this._apiKeyInputHandler) {
+            keyInput.addEventListener('input', this._apiKeyInputHandler);
         }
         if (filterInput && this._filterInputHandler) {
             filterInput.addEventListener('input', this._filterInputHandler);
@@ -96,7 +107,7 @@ export class ProvidersDialog {
 
     _detachEvents() {
         if (!this.el) return;
-        const { addBtn, testBtn, passwordToggle, filterInput, sortBtn, typeSelect } = this.el;
+        const { addBtn, adjustCurrentBtn, testBtn, passwordToggle, keyInput, filterInput, sortBtn, typeSelect } = this.el;
 
         if (typeSelect && this._typeChangeHandler) {
             typeSelect.removeEventListener('change', this._typeChangeHandler);
@@ -104,11 +115,17 @@ export class ProvidersDialog {
         if (addBtn && this._addBtnClickHandler) {
             addBtn.removeEventListener('click', this._addBtnClickHandler);
         }
+        if (adjustCurrentBtn && this._adjustCurrentBtnClickHandler) {
+            adjustCurrentBtn.removeEventListener('click', this._adjustCurrentBtnClickHandler);
+        }
         if (testBtn && this._testBtnClickHandler) {
             testBtn.removeEventListener('click', this._testBtnClickHandler);
         }
         if (passwordToggle && this._toggleHandler) {
             passwordToggle.removeEventListener('click', this._toggleHandler);
+        }
+        if (keyInput && this._apiKeyInputHandler) {
+            keyInput.removeEventListener('input', this._apiKeyInputHandler);
         }
         if (filterInput && this._filterInputHandler) {
             filterInput.removeEventListener('input', this._filterInputHandler);
@@ -157,7 +174,9 @@ export class ProvidersDialog {
         this._baseUrlSuggestions = null;
         this._prevProviderType = null;
         this._toggleHandler = null;
+        this._apiKeyInputHandler = null;
         this._addBtnClickHandler = null;
+        this._adjustCurrentBtnClickHandler = null;
         this._testBtnClickHandler = null;
         this._typeChangeHandler = null;
         this._filterInputHandler = null;
@@ -168,8 +187,61 @@ export class ProvidersDialog {
     }
 
     _getNextId() {
-        const maxId = this._providers.reduce((max, p) => Math.max(max, p.id || p.Id || 0), 0);
+        const activeId = this._activeProviderId != null ? (Number(this._activeProviderId) || 0) : 0;
+        const maxId = this._providers.reduce((max, p) => Math.max(max, p.id || p.Id || 0), activeId);
         return maxId + 1;
+    }
+
+    _suggestProfileName(typeKey, baseUrl) {
+        const typeName = this._getDisplayName(typeKey).replace(/\s*\((?:local|cloud)\)$/i, '');
+        const isLocal = this._isLocalBaseUrl(baseUrl);
+        return isLocal === null ? typeName : `${typeName} (${isLocal ? 'local' : 'cloud'})`;
+    }
+
+    // True for localhost, loopback, private-network, link-local and machine-name hosts, false for any other host, null when the URL cannot be parsed.
+    _isLocalBaseUrl(url) {
+        const raw = (url || '').trim();
+        if (raw === '') return null;
+
+        let host;
+        try {
+            host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        } catch {
+            return null;
+        }
+        if (host === '') return null;
+
+        if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+        if (host === '::1' || host === '0.0.0.0') return true;
+
+        const ipv4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+        if (ipv4) {
+            const first = Number(ipv4[1]);
+            const second = Number(ipv4[2]);
+            return first === 127
+                || first === 10
+                || (first === 192 && second === 168)
+                || (first === 172 && second >= 16 && second <= 31)
+                || (first === 169 && second === 254);
+        }
+
+        if (host.includes(':')) {
+            const group = parseInt(host.split(':')[0], 16);
+            if (Number.isNaN(group)) return false;
+            return (group & 0xfe00) === 0xfc00 || (group & 0xffc0) === 0xfe80;
+        }
+
+        return !host.includes('.');
+    }
+
+    _updateApiKeyHint() {
+        const keyInput = document.getElementById('settingsCustomApiKey');
+        const hint = document.getElementById('settings-custom-api-key-unreadable');
+        if (!keyInput || !hint) return;
+
+        const unreadable = String(keyInput.value || '').startsWith('dpapi:v1:');
+        hint.textContent = unreadable ? UIText.API_KEY_UNREADABLE : '';
+        hint.hidden = !unreadable;
     }
 
     _getDisplayName(typeKey) {
@@ -315,6 +387,8 @@ export class ProvidersDialog {
             if (headersInput) headersInput.value = '';
         }
 
+        this._updateApiKeyHint();
+
         this._showHeadersError(null);
 
         const currentType = typeSelect.value;
@@ -452,10 +526,12 @@ export class ProvidersDialog {
                 this._providers = config.providers || [];
                 this._providerTypes = config.providerTypes || [];
                 this._defaultProviders = config.defaultProviders || [];
+                this._activeProviderId = config.ProviderId ?? null;
             } else if (result && result.providers) {
                 this._providers = result.providers;
                 this._providerTypes = result.providerTypes || [];
                 this._defaultProviders = result.defaultProviders || [];
+                this._activeProviderId = result.ProviderId ?? null;
             } else {
                 this._providers = [];
                 this._providerTypes = [];
@@ -480,7 +556,41 @@ export class ProvidersDialog {
             }
         };
 
+        this._apiKeyInputHandler = () => this._updateApiKeyHint();
+
         this._addBtnClickHandler = () => { this._showForm(); };
+
+        this._adjustCurrentBtnClickHandler = () => {
+            const settings = settingsStore.getState();
+            const activeType = settings.Provider;
+            const activeProviderId = settings.ProviderId ?? null;
+            const activeUrl = settings.LmStudioBaseUrl || '';
+            const activeKey = settings.ApiKey || '';
+
+            if (!activeType) {
+                toast.show(UIText.NO_ACTIVE_PROVIDER, 'error', 4000, this.el?.adjustCurrentBtn);
+                return;
+            }
+
+            const existing = this._providers.find(p => {
+                if (p.providerType !== activeType) return false;
+                if (activeProviderId != null) return (p.id ?? p.Id ?? null) === activeProviderId;
+                return (p.customBaseUrl || '') === activeUrl && (!p.customApiKey || p.customApiKey === activeKey);
+            });
+
+            if (existing) {
+                this._showForm(existing);
+                return;
+            }
+
+            this._showForm({
+                id: this._getNextId(),
+                name: this._suggestProfileName(activeType, activeUrl),
+                providerType: activeType,
+                customBaseUrl: activeUrl,
+                customApiKey: activeKey
+            });
+        };
 
         this._typeChangeHandler = () => {
             const { typeSelect, urlInput, baseUrlList } = this.el || {};

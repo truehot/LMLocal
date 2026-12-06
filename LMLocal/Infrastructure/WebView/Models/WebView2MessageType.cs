@@ -120,6 +120,9 @@ namespace LMLocal.Infrastructure.WebView
         StreamToolTokens,
 
         /// <summary>The solution changed: the page asks the host for the project instructions again; no data.</summary>
-        ProjectInstructionsChanged
+        ProjectInstructionsChanged,
+
+        /// <summary>A solution was opened or closed and the conversation of the previous one is over; carries whether a solution is now open.</summary>
+        SolutionChanged
     }
 }

@@ -27,20 +27,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private const int DefaultMaxResults = 3;
         private const int MaxMaxResults = 5;
 
-        private const string AllScope = "all";
-        private const string CurrentSolutionScope = "current_solution";
-
         /// <summary>
-        /// Version of the projected-session cache: the projection now carries the turn's tool-call files, so an entry of an older build must not be reused.
+        /// Version of the projected-session cache: the projection now carries the turn's changed files and the title of an attached document, so an entry of an older build must not be reused.
         /// </summary>
-        internal const string SessionsCacheKey = "chat_history_sessions|v3";
+        internal const string SessionsCacheKey = "chat_history_sessions|v4";
 
         private const string CachePartition = "";
 
         /// <summary>
-        /// Upper bound on the number of sessions projected and scored per search.
+        /// Upper bound on the number of chats projected and scored per search: the scan stops here, so only the newest chats of the opened sessions are found.
         /// </summary>
-        internal const int MaxSessionsToScan = 1000;
+        internal const int MaxChatsToScan = 250;
 
         private readonly IChatPersistenceService _persistence;
         private readonly ISearchResultCache _searchCache;
@@ -61,7 +58,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Searches archived, completed chat sessions from previous conversations. Use this tool when the current request may depend on something discussed in an earlier conversation, especially when the user refers to previous work, decisions, code, configuration, tests, prompts, or asks to continue, recover, verify, or recall something from before. It is also useful for checking whether the current request is a continuation of an earlier conversation. Search when the context is unclear or may have been lost because the current chat was cleared or restarted. The current active session is never returned. Prefer specific keyword phrases, technical terms, identifiers, or topics over full sentences. Whole-phrase or all-words matches come first, newest first; then partial matches, most matched words first. Each result gives the user question of the matched turn, the opening of its final answer (where the conclusion is), a fragment around the match when it lies deeper in the text, and the paths of the files the turn worked with, those whose path contains a query word first. Code blocks and files inserted into a message are not returned and are not searched. Results that carry matched_terms are weaker matches: only some of the query words were found. If the needed information is not found in past sessions, do not guess. Independent: several calls can go in one response.",
+                Description = "Searches archived, completed chat sessions from previous conversations. Use this tool when the current request may depend on something discussed in an earlier conversation, especially when the user refers to previous work, decisions, code, configuration, tests, prompts, or asks to continue, recover, verify, or recall something from before. It is also useful for checking whether the current request is a continuation of an earlier conversation. Search when the context is unclear or may have been lost because the current chat was cleared or restarted. The current active session is never returned. Prefer specific keyword phrases, technical terms, identifiers, or topics over full sentences. Whole-phrase or all-words matches come first, newest first; then partial matches, most matched words first. Each result gives doc_title (the document attached to the request), the question and the answer, both shortened; last_answer, the session's final answer when the match is in an earlier one; a snippet around the match when it is not visible in the question or answer; changed_files (created or changed, at most five; changed_total is the full count) and context_files (other files it worked with). Code blocks and files inserted into a message are not returned and are not searched. Results that carry matched_terms are weaker matches: only some of the query words were found. If the needed information is not found in past sessions, do not guess. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -77,11 +74,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
-            var (query, scope, maxResults, error) = ExtractAndValidateParameters(parameters);
+            var (query, maxResults, error) = ExtractAndValidateParameters(parameters);
             if (error != null)
                 return Failure(error);
 
-            string cacheKey = BuildCacheKey(query, scope);
+            string cacheKey = BuildCacheKey(query);
             if (_searchCache.TryGet(cacheKey, CachePartition, out CachedToolResults<ChatHistoryMatchResult> cachedResults)
                 && cachedResults?.AllResults != null)
             {
@@ -145,7 +142,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Returns the parsed and projected sessions, from the session cache when available, otherwise via a single read-only scan of the chat logs.
+        /// Returns the projected sessions, from the session cache when available, otherwise by projecting the chats the log reader streams newest first; the log reader passes over the file of the live session, so it takes no place of the scan limit.
         /// </summary>
         private async Task<List<ChatHistorySession>> GetSessionsAsync(CancellationToken cancellationToken)
         {
@@ -155,32 +152,38 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return cachedSessions.AllResults;
             }
 
-            var logs = await _persistence.ReadAllSessionsAsync(cancellationToken).ConfigureAwait(false);
-
             string currentSessionId = _persistence.CurrentSessionId?.ToString();
-            var sessions = new List<ChatHistorySession>(logs.Count);
+            var bySession = new Dictionary<string, ChatHistorySession>(StringComparer.Ordinal);
+            int chatsTaken = 0;
 
-            foreach (var log in logs)
+            await _persistence.ReadChatsAsync(SearchSolutionKey(), currentSessionId, chat =>
             {
-                if (log?.Entries == null || log.Entries.Count == 0)
-                    continue;
+                if (chat?.Entries == null || chat.Entries.Count == 0)
+                    return true;
 
-                if (currentSessionId != null && string.Equals(log.SessionId, currentSessionId, StringComparison.Ordinal))
-                    continue;
+                var projected = ChatHistoryScorer.ProjectSession(chat.SessionId, chat.Entries);
+                if (projected.Turns.Count == 0)
+                    return true;
 
-                sessions.Add(ChatHistoryScorer.ProjectSession(log.SessionId, log.Entries));
-            }
+                chatsTaken++;
 
-            if (sessions.Count > MaxSessionsToScan)
-            {
-                sessions.Sort((a, b) =>
+                // The chats arrive newest first, so an older chat goes in front: the scorer ranks a newer turn above an older one.
+                if (bySession.TryGetValue(chat.SessionId, out ChatHistorySession session))
                 {
-                    int c = b.TimestampUtc.CompareTo(a.TimestampUtc);
-                    return c != 0 ? c : string.CompareOrdinal(a.SessionId, b.SessionId);
-                });
+                    session.Turns.InsertRange(0, projected.Turns);
 
-                sessions = sessions.Take(MaxSessionsToScan).ToList();
-            }
+                    if (projected.TimestampUtc > session.TimestampUtc)
+                        session.TimestampUtc = projected.TimestampUtc;
+                }
+                else
+                {
+                    bySession[chat.SessionId] = projected;
+                }
+
+                return chatsTaken < MaxChatsToScan;
+            }, cancellationToken).ConfigureAwait(false);
+
+            var sessions = new List<ChatHistorySession>(bySession.Values);
 
             _searchCache.Set(SessionsCacheKey, CachePartition, new CachedToolResults<ChatHistorySession>
             {
@@ -190,9 +193,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return sessions;
         }
 
+        /// <summary>
+        /// Folder of the sessions to search: the folder of the open solution, or null for every folder when no solution is open.
+        /// </summary>
+        private string SearchSolutionKey()
+        {
+            string key = _persistence.CurrentSolutionKey;
+
+            return string.IsNullOrEmpty(key) || string.Equals(key, ChatLogConstants.NoSolutionKey, StringComparison.Ordinal)
+                ? null
+                : key;
+        }
+
         private static ChatHistoryMatchResult BuildResult(ChatHistorySession session, ChatHistoryScoreResult score, ChatHistoryQuery query)
         {
             var turn = session.Turns[score.TurnIndex];
+            var files = ChatHistoryFileList.Build(session, turn, query);
+            string question = ChatHistoryExcerpt.Question(turn.Question);
+            string answer = ChatHistoryExcerpt.Answer(turn.Answer);
 
             return new ChatHistoryMatchResult
             {
@@ -202,65 +220,59 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 TurnIndex = score.TurnIndex,
                 Timestamp = turn.TimestampUtc == DateTime.MinValue ? null : turn.TimestampUtc.ToString("o"),
                 MatchedTerms = score.MatchedTerms == null ? null : new List<string>(score.MatchedTerms),
-                Question = TruncateForPresentation(turn.Question, ChatHistoryScorer.MaxHeadingLength, "question"),
-                AnswerStart = TruncateForPresentation(turn.Answer, ChatHistoryScorer.MaxAnswerStartLength, "answer_start"),
-                Snippet = BuildSnippetText(turn, score),
-                Files = ChatHistoryFileList.Build(session, turn, query),
-                LastAnswerStart = LastAnswerStart(session, score.TurnIndex)
+                DocTitle = turn.DocTitle,
+                Question = question,
+                Answer = answer,
+                Snippet = BuildSnippetText(turn, score, question, answer),
+                ChangedFiles = files?.Changed,
+                ChangedTotal = files?.ChangedTotal,
+                ContextFiles = files?.Context,
+                LastAnswer = LastAnswer(session, score.TurnIndex)
             };
         }
 
         /// <summary>
-        /// Keeps the fragment around the match only when it adds something: a match wholly inside the returned question or
-        /// the answer's opening is already visible there, and one inside the file names has no readable context.
+        /// Fragment around the match, or null when the match is already visible in the shown question or answer.
         /// </summary>
-        private static string BuildSnippetText(ChatHistoryTurn turn, ChatHistoryScoreResult score)
+        private static string BuildSnippetText(ChatHistoryTurn turn, ChatHistoryScoreResult score, string shownQuestion, string shownAnswer)
         {
             if (string.IsNullOrEmpty(score.Snippet) || score.MatchIndex < 0)
                 return null;
 
             bool inQuestion = string.Equals(score.Role, "user", StringComparison.Ordinal);
             string content = inQuestion ? (turn.Question ?? string.Empty) : (turn.Answer ?? string.Empty);
-            int shownLength = inQuestion ? ChatHistoryScorer.MaxHeadingLength : ChatHistoryScorer.MaxAnswerStartLength;
 
-            // A match cut by the truncation is only partly visible, so the fragment is still returned.
-            int matchEnd = score.MatchIndex + Math.Max(score.MatchLength, 1);
-            return matchEnd <= Math.Min(content.Length, shownLength) ? null : score.Snippet;
+            int available = content.Length - score.MatchIndex;
+            if (available <= 0)
+                return score.Snippet;
+
+            string matched = content.Substring(score.MatchIndex, Math.Min(Math.Max(score.MatchLength, 1), available));
+            return ShowsMatch(shownQuestion, matched) || ShowsMatch(shownAnswer, matched) ? null : score.Snippet;
         }
 
         /// <summary>
-        /// Opening of the session's last answer, when the matched turn is not that answer: a later turn ("продолжи")
-        /// holds the outcome of the work the earlier match started.
+        /// True when the shown text has the match at the start of a word: "File" inside "ErrorLogFile" is not the match.
         /// </summary>
-        private static string LastAnswerStart(ChatHistorySession session, int turnIndex)
+        private static bool ShowsMatch(string shown, string matched)
+        {
+            return !string.IsNullOrEmpty(shown)
+                && KnowledgePartialMatcher.IndexOfWordStart(shown, matched, 0, shown.Length) >= 0;
+        }
+
+        /// <summary>
+        /// The session's last answer, when the matched turn is not that answer.
+        /// </summary>
+        private static string LastAnswer(ChatHistorySession session, int turnIndex)
         {
             for (int i = session.Turns.Count - 1; i >= 0; i--)
             {
                 if (string.IsNullOrWhiteSpace(session.Turns[i].Answer))
                     continue;
 
-                return i == turnIndex
-                    ? null
-                    : TruncateForPresentation(session.Turns[i].Answer, ChatHistoryScorer.MaxAnswerStartLength, "last_answer_start");
+                return i == turnIndex ? null : ChatHistoryExcerpt.Answer(session.Turns[i].Answer);
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Truncates a field for presentation; an empty value is left out of the response entirely.
-        /// </summary>
-        private static string TruncateForPresentation(string text, int maxLength, string field)
-        {
-            if (string.IsNullOrWhiteSpace(text))
-                return null;
-
-            string truncated = PromptText.Truncate(text, maxLength);
-
-            if (text.Length > maxLength)
-                InternalLogger.Debug($"search_chat_history: truncated {field} from {text.Length} to {truncated.Length} chars.");
-
-            return truncated;
         }
 
         /// <summary>
@@ -299,7 +311,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Collapses results with the same question and answer into the newest one, counting how many sessions it stands for.
+        /// Collapses results with the same question, answer and attached document into the newest one, counting how many sessions it stands for.
         /// </summary>
         private static List<ChatHistoryMatchResult> CollapseDuplicates(List<ChatHistoryMatchResult> sorted)
         {
@@ -308,7 +320,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             foreach (var match in sorted)
             {
-                string key = (match.Question ?? string.Empty) + "\u0000" + (match.AnswerStart ?? string.Empty);
+                string key = (match.Question ?? string.Empty) + "\u0000" + (match.Answer ?? string.Empty) + "\u0000" + (match.DocTitle ?? string.Empty);
 
                 if (byContent.TryGetValue(key, out ChatHistoryMatchResult existing))
                 {
@@ -377,40 +389,28 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return null;
         }
 
-        private static string BuildCacheKey(string query, string scope)
+        private static string BuildCacheKey(string query)
         {
-            return $"search_chat|{scope}|{query}";
+            return $"search_chat|{query}";
         }
 
-        private (string query, string scope, int maxResults, string error) ExtractAndValidateParameters(Dictionary<string, object> parameters)
+        private (string query, int maxResults, string error) ExtractAndValidateParameters(Dictionary<string, object> parameters)
         {
             if (parameters == null)
-                return (null, AllScope, DefaultMaxResults, "Parameters cannot be null.");
+                return (null, DefaultMaxResults, "Parameters cannot be null.");
 
             if (!parameters.TryGetValue("query", out object queryObj) || !(queryObj is string queryStr))
-                return (null, AllScope, DefaultMaxResults, "Parameter 'query' is required and must be a string.");
+                return (null, DefaultMaxResults, "Parameter 'query' is required and must be a string.");
 
             queryStr = queryStr.Trim();
             if (queryStr.Length == 0)
-                return (null, AllScope, DefaultMaxResults, "Parameter 'query' must be a non-empty string.");
-
-            string scope = AllScope;
-            if (parameters.TryGetValue("scope", out object scopeObj) && scopeObj is string scopeStr && scopeStr.Trim().Length > 0)
-            {
-                scopeStr = scopeStr.Trim();
-                if (string.Equals(scopeStr, AllScope, StringComparison.OrdinalIgnoreCase))
-                    scope = AllScope;
-                else if (string.Equals(scopeStr, CurrentSolutionScope, StringComparison.OrdinalIgnoreCase))
-                    scope = CurrentSolutionScope;
-                else
-                    return (null, AllScope, DefaultMaxResults, $"Parameter 'scope' must be '{AllScope}' or '{CurrentSolutionScope}'.");
-            }
+                return (null, DefaultMaxResults, "Parameter 'query' must be a non-empty string.");
 
             int maxResults = DefaultMaxResults;
             if (parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int max))
                 maxResults = Math.Min(Math.Max(max, 1), MaxMaxResults);
 
-            return (queryStr, scope, maxResults, null);
+            return (queryStr, maxResults, null);
         }
 
         private static ChatHistorySearchResponse Failure(string message)

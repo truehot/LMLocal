@@ -5,34 +5,105 @@ using System.Linq;
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
 {
     /// <summary>
-    /// Builds the files field of one search result: the files the turn was about, bare names restored to their path from the turn's calls,
-    /// and the files with a path word starting with a query word first.
+    /// Files of one search result: the ones the turn created or changed, and the ones it only read or named.
+    /// </summary>
+    internal sealed class ChatHistoryFileSelection
+    {
+        /// <summary>Files the turn changed, capped; null when it changed nothing.</summary>
+        public List<string> Changed { get; set; }
+
+        /// <summary>Number of changed files, when more of them exist than <see cref="Changed"/> lists; otherwise null.</summary>
+        public int? ChangedTotal { get; set; }
+
+        /// <summary>Other files the turn worked with, capped; null when there are none.</summary>
+        public List<string> Context { get; set; }
+    }
+
+    /// <summary>
+    /// Builds the file fields of one search result: the files the turn changed and the rest, those matching the query first.
     /// </summary>
     internal static class ChatHistoryFileList
     {
+        /// <summary>Maximum number of changed files listed in one result.</summary>
+        public const int MaxChangedFiles = 5;
+
+        /// <summary>Maximum number of unchanged files listed next to the changed ones.</summary>
+        public const int MaxContextFiles = 3;
+
+        /// <summary>Maximum number of files listed when the turn changed nothing, so one result still shows the whole picture.</summary>
+        public const int MaxContextFilesWithoutChanges = 8;
+
         /// <summary>
-        /// Files of the matched turn, capped; null when the turn left no file behind.
+        /// Files of the matched turn split into the changed and the remaining ones; null when the turn left no file behind.
         /// </summary>
-        public static List<string> Build(ChatHistorySession session, ChatHistoryTurn turn, ChatHistoryQuery query)
+        public static ChatHistoryFileSelection Build(ChatHistorySession session, ChatHistoryTurn turn, ChatHistoryQuery query)
         {
             if (turn == null)
                 return null;
 
             List<string> turnFiles = CollectTurnFiles(turn);
             List<string> current = ResolveBareNames(CollectCurrentFiles(session, turn), turnFiles);
-            List<string> ranked = LiftByQuery(turnFiles, current, query?.FileTerms);
 
-            var files = new List<string>(ranked.Count);
-            foreach (string path in ranked)
+            List<string> changedSource = CollectChangedFiles(turn);
+            List<string> changed = Rank(changedSource, changedSource, turn, query);
+            List<string> context = Rank(turnFiles, current, turn, query);
+
+            context.RemoveAll(path => Contains(changed, path));
+
+            List<string> changedFiles = Take(changed, MaxChangedFiles);
+            List<string> contextFiles = Take(context, changed.Count > 0 ? MaxContextFiles : MaxContextFilesWithoutChanges);
+
+            if (changedFiles == null && contextFiles == null)
+                return null;
+
+            return new ChatHistoryFileSelection
+            {
+                Changed = changedFiles,
+                ChangedTotal = changed.Count > MaxChangedFiles ? changed.Count : (int?)null,
+                Context = contextFiles
+            };
+        }
+
+        /// <summary>
+        /// Files in result order: those whose path word starts with a query word first, deleted ones dropped, duplicates by path collapsed.
+        /// </summary>
+        private static List<string> Rank(List<string> candidates, List<string> files, ChatHistoryTurn turn, ChatHistoryQuery query)
+        {
+            var ranked = new List<string>();
+
+            if (files == null)
+                return ranked;
+
+            foreach (string path in LiftByQuery(candidates, files, query?.FileTerms))
             {
                 if (!IsDeleted(turn, path))
-                    AddUnique(files, path);
+                    AddUnique(ranked, path);
             }
 
-            if (files.Count > ChatHistoryScorer.MaxFilesInResult)
-                files = files.Take(ChatHistoryScorer.MaxFilesInResult).ToList();
+            return ranked;
+        }
 
-            return files.Count == 0 ? null : files;
+        /// <summary>
+        /// The first <paramref name="max"/> files, or null when there are none.
+        /// </summary>
+        private static List<string> Take(List<string> files, int max)
+        {
+            if (files.Count == 0)
+                return null;
+
+            return files.Count <= max ? files : files.GetRange(0, max);
+        }
+
+        /// <summary>
+        /// Files the turn created or changed, in order of first appearance.
+        /// </summary>
+        private static List<string> CollectChangedFiles(ChatHistoryTurn turn)
+        {
+            var files = new List<string>();
+
+            Append(files, turn.ChangedFiles);
+
+            return files;
         }
 
         /// <summary>

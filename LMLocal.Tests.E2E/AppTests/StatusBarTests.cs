@@ -66,7 +66,7 @@ public partial class StatusBarTests : AppTestBase
     [Category("StatusBar")]
     public async Task StatusBar_ShowsGeneratingAnimationWhenStreaming()
     {
-        await GotoWithMockAsync("webview-mock-streaming.js");
+        await GotoWithMockAsync("webview-mock-persistent-streaming.js");
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 

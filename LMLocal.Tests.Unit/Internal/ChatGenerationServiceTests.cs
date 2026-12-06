@@ -151,7 +151,7 @@ namespace LMLocal.Tests.Unit
             public Task<TruncateLastExchangeOutcome> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null) => Task.FromResult(TruncateLastExchangeOutcome.Replaced);
             public Task MoveLastExchangeToNewSessionAsync() => Task.CompletedTask;
             public Task ConsolidateLastExchangeAsync() => Task.CompletedTask;
-            public Task<List<ChatSessionSummary>> GetChatSessionsAsync(int limit = 200) => Task.FromResult(new List<ChatSessionSummary>());
+            public Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey) => Task.FromResult(new List<ChatSessionSummary>());
             public Task<List<ChatMessage>> LoadSessionByIdAsync(string sessionId) => Task.FromResult(new List<ChatMessage>());
             public Task ClearAndSaveMessagesAsync(IEnumerable<ChatMessage> messages) => Task.CompletedTask;
 

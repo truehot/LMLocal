@@ -49,12 +49,24 @@ namespace LMLocal.Infrastructure.Persistence
 
         /// <summary>Reads the file line by line synchronously on the calling thread and returns a completed task; call it from a pool thread, never from the UI thread.</summary>
         Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Reads the first line of the file without touching the rest of it, so the header of a large log costs one buffer.
+        /// </summary>
+        Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default);
+
         void ReplaceOrCreate(string sourceFileName, string destinationFileName);
 
         /// <summary>
         /// Returns the names of files (including their paths) that match the specified search pattern in the given directory.
         /// </summary>
         string[] GetFiles(string path, string searchPattern);
+
+        /// <summary>
+        /// Returns the paths of the immediate subdirectories of the given directory.
+        /// </summary>
+        string[] GetDirectories(string path);
+
         string GetFileExtension(string filePath);
 
         /// <summary>
@@ -372,6 +384,29 @@ namespace LMLocal.Infrastructure.Persistence
             if (string.IsNullOrEmpty(path)) return Array.Empty<string>();
             if (!Directory.Exists(path)) return Array.Empty<string>();
             return Directory.GetFiles(path, searchPattern);
+        }
+
+        public string[] GetDirectories(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return Array.Empty<string>();
+            if (!Directory.Exists(path)) return Array.Empty<string>();
+            return Directory.GetDirectories(path);
+        }
+
+        public async Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
+
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: false))
+            {
+                var detection = FileEncodingDetector.Detect(fs);
+
+                using (var sr = new StreamReader(fs, detection.Encoding, detectEncodingFromByteOrderMarks: false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return await sr.ReadLineAsync().ConfigureAwait(false);
+                }
+            }
         }
 
         public string GetFileExtension(string filePath)

@@ -47,4 +47,16 @@ namespace LMLocal.Infrastructure.WebView.Models
         [JsonProperty("timestamp", NullValueHandling = NullValueHandling.Ignore)]
         public DateTime? Timestamp { get; set; }
     }
+
+    /// <summary>
+    /// One tool call of a restored step: only its id and name, because the page draws the number of steps and the models and nothing else of the call.
+    /// </summary>
+    public class ChatToolCallResponse
+    {
+        [JsonProperty("id")]
+        public string Id { get; set; }
+
+        [JsonProperty("name")]
+        public string Name { get; set; }
+    }
 }

@@ -191,5 +191,9 @@ export function wrapAsCodeFence(filename, content) {
         comment = `${commentChar} file: ${filename}`;
     }
 
-    return `\n\`\`\`\`${lang}\n${comment}\n${content}\n\`\`\`\`\n`;
+    // Longer than any backtick run inside, so the content cannot close the fence.
+    const longestRun = (content.match(/`+/g) || []).reduce((max, run) => Math.max(max, run.length), 3);
+    const fence = '`'.repeat(longestRun + 1);
+
+    return `\n${fence}${lang}\n${comment}\n${content}\n${fence}\n`;
 }

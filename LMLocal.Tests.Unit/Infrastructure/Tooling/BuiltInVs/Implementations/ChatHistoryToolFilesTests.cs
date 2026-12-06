@@ -215,5 +215,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(turn.ToolFiles, Is.Empty);
         }
+
+        // ---------------------------------------------------------------
+        // A write makes the path a changed file; a read does not.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void Collect_WriteCall_MakesThePathAChangedFile()
+        {
+            var turn = Collected("replace_file_content", "{\"file_path\":\"src/App.cs\"}", Successful);
+
+            Assert.That(turn.ToolFiles, Is.EqualTo(new[] { "src/App.cs" }));
+            Assert.That(turn.ChangedFiles, Is.EqualTo(new[] { "src/App.cs" }));
+        }
+
+        [Test]
+        public void Collect_ReadCall_LeavesTheChangedFilesEmpty()
+        {
+            var turn = Collected("read_file_lines", "{\"file_path\":\"src/App.cs\"}", Successful);
+
+            Assert.That(turn.ToolFiles, Is.EqualTo(new[] { "src/App.cs" }));
+            Assert.That(turn.ChangedFiles, Is.Empty);
+        }
     }
 }

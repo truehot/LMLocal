@@ -290,5 +290,28 @@ namespace LMLocal.Tests.Unit
                 Assert.That(outcome, Is.EqualTo(CompactionOutcome.Cancelled));
             }
         }
+
+        [Test]
+        public void CompactForced_RewritesTheMessagesOfTheStep()
+        {
+            var history = new List<ChatMessage> { new ChatMessage("user", "do the work") };
+
+            for (int i = 1; i <= 6; i++)
+            {
+                var call = AssistantWithToolCalls("c" + i, "{\"file_path\":\"src/A" + i + ".cs\"}");
+
+                history.Add(call);
+                history.Add(new ChatMessage("tool", "body " + i, "c" + i));
+            }
+
+            _history.Setup(h => h.GetHistoryCopy()).Returns(history);
+
+            var (outcome, messages) = Run();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Success));
+            Assert.That(messages, Is.Not.Null);
+            Assert.That((string)messages[1].Content, Does.StartWith("Progress so far:"),
+                "the summary rides on a rewritten assistant message, which is one of the copies");
+        }
     }
 }

@@ -318,5 +318,28 @@ namespace LMLocal.Tests.Unit
             Assert.That(assistant.ModelId, Is.EqualTo("qwen-7b"),
                 "pruning tool-call arguments must not drop the assistant message's model id");
         }
+
+        [Test]
+        public void Prune_RebuiltMessages_PreserveSolutionDir()
+        {
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "do the work"),
+                ReadCall(1, "src/A.cs"),
+                new ChatMessage("tool", Body(200), "c1"),
+                WriteCall(2, "src/B.cs", 60),
+                new ChatMessage("tool", "{\"success\":true}", "w2")
+            };
+
+            foreach (var message in messages)
+                message.ModelId = "qwen3-coder";
+
+            var result = ToolHistoryPruner.Prune(messages, Options(), FlatCost, 0);
+
+            Assert.That(result.Messages[2], Is.Not.SameAs(messages[2]), "the tool result must have been rebuilt");
+            Assert.That(result.Messages[3], Is.Not.SameAs(messages[3]), "the write call must have been rebuilt");
+            Assert.That(result.Messages.Select(m => m.ModelId), Is.All.EqualTo("qwen3-coder"),
+                "a rebuilt message keeps the fields the pruner does not change");
+        }
     }
 }

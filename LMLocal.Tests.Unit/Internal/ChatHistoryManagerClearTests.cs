@@ -97,6 +97,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(history[1].Content, Is.EqualTo("final answer"));
         }
 
+
         [Test]
         public async Task MoveLastExchangeToNewSession_AwaitsAtomicSessionWrite()
         {

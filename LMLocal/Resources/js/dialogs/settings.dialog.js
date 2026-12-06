@@ -7,12 +7,18 @@ import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
 
 const DEFAULT_TAB = 'connection';
 
+const formatText = (template, values) => template.replace(/\{(\w+)\}/g, (match, key) => (values[key] !== undefined ? String(values[key]) : match));
+
 export class SettingsDialog {
     constructor() {
         this.onLoad = createCallback();
         this.onSave = createCallback();
         this.onTestConnection = createCallback();
         this.onTestCertificate = createCallback();
+        this.onGetKeyProtection = createCallback();
+        this.onSetKeyProtection = createCallback();
+        this.onGetEarlierHistory = createCallback();
+        this.onImportEarlierHistory = createCallback();
         this.el = {};
         this._toggleHandler = null;
         this._providerChangeHandler = null;
@@ -22,8 +28,14 @@ export class SettingsDialog {
         this._certTestBtnClickHandler = null;
         this._certTestBtnTimeout = null;
         this._certTestGeneration = 0;
+        this._earlierHistoryClickHandler = null;
         this._tabClickHandler = null;
         this._dependencyChangeHandler = null;
+        this._keyModeChangeHandler = null;
+        this._apiKeyInputHandler = null;
+        this._keyModeBusy = false;
+        this._keyModeProtected = null;
+        this._loadedSettings = {};
     }
 
     _getElements() {
@@ -43,8 +55,196 @@ export class SettingsDialog {
             baseUrlInput: dialog.querySelector('[data-setting="LmStudioBaseUrl"]'),
             certPathInput: dialog.querySelector('[data-setting="TrustedServerCertificatePath"]'),
             testBtn: dialog.querySelector('.test-connection-btn'),
-            certTestBtn: dialog.querySelector('.test-certificate-btn')
+            certTestBtn: dialog.querySelector('.test-certificate-btn'),
+            apiKeyHint: dialog.querySelector('#settings-api-key-unreadable'),
+            keyModeStatus: dialog.querySelector('#api-key-mode-status'),
+            keyModePlainRadio: dialog.querySelector('#api-key-mode-plain'),
+            keyModeDpapiRadio: dialog.querySelector('#api-key-mode-dpapi'),
+            earlierHistoryBlock: dialog.querySelector('#earlier-history-block'),
+            earlierHistoryBtn: dialog.querySelector('#earlier-history-import'),
+            earlierHistoryStatus: dialog.querySelector('#earlier-history-status')
         };
+    }
+
+    _updateApiKeyHint() {
+        const { apiKeyInput, apiKeyHint } = this.el;
+        if (!apiKeyInput || !apiKeyHint) return;
+
+        const unreadable = String(apiKeyInput.value || '').startsWith('dpapi:v1:');
+        apiKeyHint.textContent = unreadable ? UIText.API_KEY_UNREADABLE : '';
+        apiKeyHint.hidden = !unreadable;
+    }
+
+    _setKeyModeBusy(busy) {
+        this._keyModeBusy = busy;
+
+        const { keyModePlainRadio, keyModeDpapiRadio } = this.el;
+        if (keyModePlainRadio) keyModePlainRadio.disabled = busy;
+        if (keyModeDpapiRadio) keyModeDpapiRadio.disabled = busy;
+    }
+
+    /** Selects the option stored on disk, or none when the mode is unknown. */
+    _syncKeyModeRadios() {
+        const { keyModePlainRadio, keyModeDpapiRadio } = this.el;
+        if (keyModePlainRadio) keyModePlainRadio.checked = this._keyModeProtected === false;
+        if (keyModeDpapiRadio) keyModeDpapiRadio.checked = this._keyModeProtected === true;
+    }
+
+    async _refreshKeyProtection() {
+        if (!this.el || !this.el.keyModeStatus) return;
+
+        try {
+            const result = await this.onGetKeyProtection.emitResult();
+            if (!this.el || !this.el.keyModeStatus) return;
+
+            if (result && result.success && result.data) {
+                this._renderKeyProtection(result.data);
+            } else {
+                this.el.keyModeStatus.textContent = UIText.API_KEY_MODE_STATUS_FAILED;
+            }
+        } catch (err) {
+            console.error('Failed to read the API key storage mode', err);
+            if (this.el && this.el.keyModeStatus) this.el.keyModeStatus.textContent = UIText.API_KEY_MODE_STATUS_FAILED;
+        }
+    }
+
+    async _applyKeyMode(protect) {
+        if (this._keyModeBusy || !this.el || !this.el.keyModeStatus) return;
+
+        const radio = protect ? this.el.keyModeDpapiRadio : this.el.keyModePlainRadio;
+        const target = radio.closest('.radio-card');
+        this._setKeyModeBusy(true);
+
+        try {
+            const result = await this.onSetKeyProtection.emitResult({ protect });
+            if (!this.el || !this.el.keyModeStatus) return;
+
+            const response = result && result.success ? result.data : null;
+            if (response && response.Status) this._renderKeyProtection(response.Status);
+
+            if (response && response.Success) {
+                toast.show(protect ? UIText.API_KEY_MODE_DPAPI_DONE : UIText.API_KEY_MODE_PLAIN_DONE, 'success', 3000, target);
+            } else {
+                toast.show((response && response.Error) || UIText.API_KEY_MODE_FAILED, 'error', 6000, target);
+            }
+        } catch (err) {
+            console.error('Failed to change the API key storage mode', err);
+            toast.show(err?.message || UIText.API_KEY_MODE_FAILED, 'error', 4000);
+        } finally {
+            if (this.el) {
+                this._setKeyModeBusy(false);
+                this._syncKeyModeRadios();
+            }
+        }
+    }
+
+    _renderKeyProtection(status) {
+        const { keyModeStatus } = this.el;
+        if (!keyModeStatus) return;
+
+        this._keyModeProtected = status && !status.Error ? Boolean(status.Protected) : null;
+        this._syncKeyModeRadios();
+
+        const lines = [];
+        if (status && status.Error) lines.push(status.Error);
+
+        ((status && status.Files) || []).forEach(file => {
+            if (!file) return;
+
+            const name = file.FileName || '';
+
+            if (!file.Readable) {
+                lines.push(formatText(UIText.API_KEY_FILE_UNREADABLE, { file: name }));
+            } else if (file.InvalidJson) {
+                lines.push(formatText(UIText.API_KEY_FILE_INVALID_JSON, { file: name }));
+            } else if (file.MismatchedKeys) {
+                lines.push(formatText(UIText.API_KEY_FILE_MISMATCH, { file: name, count: file.MismatchedKeys }));
+            }
+
+            if (file.UnreadableKeys) {
+                lines.push(formatText(UIText.API_KEY_KEYS_UNREADABLE, { file: name, count: file.UnreadableKeys }));
+            }
+        });
+
+        keyModeStatus.textContent = lines.join(' ');
+    }
+
+    /** Reads whether the hourly chat logs of an earlier version wait to be imported and shows the block only then. */
+    async _refreshEarlierHistory() {
+        const { earlierHistoryBlock } = this.el;
+        if (!earlierHistoryBlock) return;
+
+        try {
+            const result = await this.onGetEarlierHistory.emitResult();
+            if (!this.el || !this.el.earlierHistoryBlock) return;
+
+            this._setEarlierHistoryVisible(Boolean(result && result.success && result.data && result.data.pending));
+        } catch (err) {
+            console.error('Failed to read the chat history of earlier versions', err);
+            if (this.el && this.el.earlierHistoryBlock) this._setEarlierHistoryVisible(false);
+        }
+    }
+
+    _setEarlierHistoryVisible(visible) {
+        const { earlierHistoryBlock } = this.el;
+        if (!earlierHistoryBlock) return;
+
+        earlierHistoryBlock.hidden = !visible;
+    }
+
+    async _importEarlierHistory() {
+        const { earlierHistoryBtn, earlierHistoryStatus } = this.el;
+        if (!earlierHistoryBtn || earlierHistoryBtn.disabled) return;
+
+        const label = earlierHistoryBtn.textContent;
+        earlierHistoryBtn.disabled = true;
+        earlierHistoryBtn.textContent = UIText.EARLIER_HISTORY_IMPORTING;
+        if (earlierHistoryStatus) earlierHistoryStatus.textContent = '';
+
+        try {
+            const result = await this.onImportEarlierHistory.emitResult();
+
+            if (!this.el || !this.el.earlierHistoryBtn) return;
+
+            const response = (result && (result.data || result)) || {};
+            const errorText = response.error ? String(response.error.message || response.error) : null;
+
+            if (errorText) {
+                earlierHistoryStatus.textContent = formatText(UIText.EARLIER_HISTORY_FAILED, { error: errorText });
+                return;
+            }
+
+            if (!result || !result.success) {
+                console.error('Importing the chat history of earlier versions failed', result && result.error);
+                earlierHistoryStatus.textContent = UIText.EARLIER_HISTORY_REQUEST_FAILED;
+                return;
+            }
+
+            if (response.oldLogsLeft) {
+                earlierHistoryStatus.textContent = response.imported > 0
+                    ? formatText(UIText.EARLIER_HISTORY_PARTIAL, { count: response.imported })
+                    : UIText.EARLIER_HISTORY_NOT_MOVED;
+                return;
+            }
+
+            earlierHistoryStatus.textContent = response.nothingToImport
+                ? UIText.EARLIER_HISTORY_NOTHING
+                : formatText(UIText.EARLIER_HISTORY_DONE, { count: response.imported });
+
+            earlierHistoryBtn.hidden = true;
+        } catch (err) {
+            console.error('Failed to import the chat history of earlier versions', err);
+            if (this.el && this.el.earlierHistoryStatus) {
+                this.el.earlierHistoryStatus.textContent = err && err.message
+                    ? formatText(UIText.EARLIER_HISTORY_FAILED, { error: err.message })
+                    : UIText.EARLIER_HISTORY_REQUEST_FAILED;
+            }
+        } finally {
+            if (this.el && this.el.earlierHistoryBtn) {
+                this.el.earlierHistoryBtn.disabled = false;
+                this.el.earlierHistoryBtn.textContent = label;
+            }
+        }
     }
 
     _selectTab(name) {
@@ -86,7 +286,7 @@ export class SettingsDialog {
     }
 
     _attachEvents() {
-        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form } = this.el;
+        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form, apiKeyInput, keyModePlainRadio, keyModeDpapiRadio, earlierHistoryBtn } = this.el;
 
         if (sidebar && this._tabClickHandler) {
             sidebar.addEventListener('click', this._tabClickHandler);
@@ -106,10 +306,22 @@ export class SettingsDialog {
         if (certTestBtn && this._certTestBtnClickHandler) {
             certTestBtn.addEventListener('click', this._certTestBtnClickHandler);
         }
+        if (keyModePlainRadio && this._keyModeChangeHandler) {
+            keyModePlainRadio.addEventListener('change', this._keyModeChangeHandler);
+        }
+        if (keyModeDpapiRadio && this._keyModeChangeHandler) {
+            keyModeDpapiRadio.addEventListener('change', this._keyModeChangeHandler);
+        }
+        if (apiKeyInput && this._apiKeyInputHandler) {
+            apiKeyInput.addEventListener('input', this._apiKeyInputHandler);
+        }
+        if (earlierHistoryBtn && this._earlierHistoryClickHandler) {
+            earlierHistoryBtn.addEventListener('click', this._earlierHistoryClickHandler);
+        }
     }
 
     _detachEvents() {
-        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form } = this.el;
+        const { toggleBtn, providerSelect, testBtn, certTestBtn, sidebar, form, apiKeyInput, keyModePlainRadio, keyModeDpapiRadio, earlierHistoryBtn } = this.el;
 
         if (sidebar && this._tabClickHandler) {
             sidebar.removeEventListener('click', this._tabClickHandler);
@@ -129,6 +341,18 @@ export class SettingsDialog {
         if (certTestBtn && this._certTestBtnClickHandler) {
             certTestBtn.removeEventListener('click', this._certTestBtnClickHandler);
         }
+        if (keyModePlainRadio && this._keyModeChangeHandler) {
+            keyModePlainRadio.removeEventListener('change', this._keyModeChangeHandler);
+        }
+        if (keyModeDpapiRadio && this._keyModeChangeHandler) {
+            keyModeDpapiRadio.removeEventListener('change', this._keyModeChangeHandler);
+        }
+        if (apiKeyInput && this._apiKeyInputHandler) {
+            apiKeyInput.removeEventListener('input', this._apiKeyInputHandler);
+        }
+        if (earlierHistoryBtn && this._earlierHistoryClickHandler) {
+            earlierHistoryBtn.removeEventListener('click', this._earlierHistoryClickHandler);
+        }
     }
 
     _cleanup() {
@@ -136,6 +360,10 @@ export class SettingsDialog {
         this.onSave.off();
         this.onTestConnection.off();
         this.onTestCertificate.off();
+        this.onGetKeyProtection.off();
+        this.onSetKeyProtection.off();
+        this.onGetEarlierHistory.off();
+        this.onImportEarlierHistory.off();
         this._detachEvents();
         if (this._testBtnTimeout) {
             clearTimeout(this._testBtnTimeout);
@@ -147,6 +375,7 @@ export class SettingsDialog {
         }
         this._testGeneration += 1;
         this._certTestGeneration += 1;
+        this._earlierHistoryClickHandler = null;
         this.el = {};
         this._toggleHandler = null;
         this._providerChangeHandler = null;
@@ -154,6 +383,11 @@ export class SettingsDialog {
         this._certTestBtnClickHandler = null;
         this._tabClickHandler = null;
         this._dependencyChangeHandler = null;
+        this._keyModeChangeHandler = null;
+        this._apiKeyInputHandler = null;
+        this._keyModeBusy = false;
+        this._keyModeProtected = null;
+        this._loadedSettings = {};
     }
 
     _resetTestButton() {
@@ -234,7 +468,10 @@ export class SettingsDialog {
                     }
                 });
 
-                populateProviderSelect(providerSelect, result.data || {}, settings);
+                this._loadedSettings = result.data || {};
+
+                populateProviderSelect(providerSelect, result.data || {}, settings, { showRemovedProvider: true });
+                this._updateApiKeyHint();
 
                 providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
             }
@@ -248,7 +485,9 @@ export class SettingsDialog {
         this._tabClickHandler = (e) => {
             const btn = e.target.closest('.tab-btn');
             const name = btn ? btn.getAttribute('data-tab') : null;
-            if (name) this._selectTab(name);
+            if (!name) return;
+            this._selectTab(name);
+            if (name === 'api-keys') this._refreshKeyProtection();
         };
 
         this._dependencyChangeHandler = (e) => {
@@ -265,6 +504,15 @@ export class SettingsDialog {
             toggleBtn.style.color = isPassword ? 'var(--accent-color)' : 'var(--muted-color)';
         };
 
+        this._apiKeyInputHandler = () => this._updateApiKeyHint();
+
+        this._earlierHistoryClickHandler = (e) => {
+            e.preventDefault();
+            this._importEarlierHistory();
+        };
+
+        this._refreshEarlierHistory();
+
         this._providerChangeHandler = (e) => {
             const selectedOption = e.target.options[e.target.selectedIndex];
 
@@ -273,6 +521,8 @@ export class SettingsDialog {
                 baseUrlInput.value = provider.customBaseUrl || '';
                 apiKeyInput.value = provider.customApiKey || '';
             }
+
+            this._updateApiKeyHint();
         };
 
         this._testBtnClickHandler = async (e) => {
@@ -304,6 +554,8 @@ export class SettingsDialog {
                 if (selectedOption._providerData) {
                     const type = selectedOption._providerData.providerType;
                     if (type) providerType = type;
+                } else if (this._loadedSettings && this._loadedSettings.Provider) {
+                    providerType = this._loadedSettings.Provider;
                 }
 
                 const result = await this.onTestConnection.emitResult({
@@ -388,6 +640,11 @@ export class SettingsDialog {
             }
         };
 
+        this._keyModeChangeHandler = (e) => {
+            this._applyKeyMode(Boolean(e.currentTarget) && e.currentTarget.id === 'api-key-mode-dpapi');
+        };
+
+        this._syncKeyModeRadios();
         this._selectTab(DEFAULT_TAB);
 
         this._attachEvents();
@@ -430,19 +687,25 @@ export class SettingsDialog {
                         if (selectedOption._providerData) {
                             newSettings.Provider = selectedOption._providerData.providerType || 'openai';
                             newSettings.ProviderId = selectedOption._providerData.id ?? null;
+                        } else if (this._loadedSettings && this._loadedSettings.Provider) {
+                            newSettings.Provider = this._loadedSettings.Provider;
+                            newSettings.ProviderId = this._loadedSettings.ProviderId ?? null;
                         }
                     }
 
                     const result = await this.onSave.emitResult(newSettings);
+                    if (!result || !result.success) {
+                        toast.show(UIText.SETTINGS_SAVE_FAILED, 'error', 5000, confirmBtn);
+                        return;
+                    }
+
                     resolved = true;
                     dialog.close();
-                    resolve(result.success);
+                    resolve(true);
                 }
                 catch (err) {
                     console.error('Failed to save settings', err);
-                    resolved = true;
-                    dialog.close();
-                    resolve(false);
+                    toast.show(err?.message || UIText.SETTINGS_SAVE_FAILED, 'error', 5000, confirmBtn);
                 }
             };
 

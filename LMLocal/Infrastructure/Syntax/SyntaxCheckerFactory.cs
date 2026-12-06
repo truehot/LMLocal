@@ -19,19 +19,28 @@ namespace LMLocal.Infrastructure.Syntax
     {
         private readonly Dictionary<string, ISyntaxChecker> _map;
 
-        public SyntaxCheckerFactory(CSharpSyntaxChecker csChecker, VisualBasicSyntaxChecker vbChecker)
+        public SyntaxCheckerFactory()
         {
-            var jsChecker = new JsSyntaxChecker(JsParseMode.Auto);
-            var mjsChecker = new JsSyntaxChecker(JsParseMode.ModuleOnly);
-            var cjsChecker = new JsSyntaxChecker(JsParseMode.ScriptOnly);
+            var htmlChecker = new HtmlSyntaxChecker();
+            var xmlChecker = new XmlSyntaxChecker();
 
             _map = new Dictionary<string, ISyntaxChecker>(StringComparer.OrdinalIgnoreCase)
             {
-                [".cs"] = csChecker,
-                [".vb"] = vbChecker,
-                [".js"] = jsChecker,
-                [".mjs"] = mjsChecker,
-                [".cjs"] = cjsChecker
+                [".cs"] = new CSharpSyntaxChecker(),
+                [".vb"] = new VisualBasicSyntaxChecker(),
+                [".html"] = htmlChecker,
+                [".htm"] = htmlChecker,
+                [".css"] = new CssSyntaxChecker(),
+                [".xml"] = xmlChecker,
+                [".csproj"] = xmlChecker,
+                [".xaml"] = xmlChecker,
+                [".props"] = xmlChecker,
+                [".targets"] = xmlChecker,
+                [".config"] = xmlChecker,
+                [".json"] = new JsonSyntaxChecker(),
+                [".js"] = new JsSyntaxChecker(JsParseMode.Auto),
+                [".mjs"] = new JsSyntaxChecker(JsParseMode.ModuleOnly),
+                [".cjs"] = new JsSyntaxChecker(JsParseMode.ScriptOnly)
             };
         }
 

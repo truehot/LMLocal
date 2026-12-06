@@ -131,6 +131,7 @@
     <Compile Include="Application\Chat\ToolHistoryPruner.cs" />
     <Compile Include="Application\ModelsList\TestConnectionResult.cs" />
     <Compile Include="Application\ModelsList\TestConnectionService.cs" />
+    <Compile Include="Application\Solutions\SolutionGroups.cs" />
     <Compile Include="Application\SubAgents\ISubAgentPipelineRunner.cs" />
     <Compile Include="Application\SubAgents\ISubAgentsParallelPolicy.cs" />
     <Compile Include="Application\SubAgents\ISubAgentsParallelRunner.cs" />
@@ -201,8 +202,13 @@
     <Compile Include="Core\Common\OpenDocumentsPromptBuilder.cs" />
     <Compile Include="Core\Common\PromptContentLimits.cs" />
     <Compile Include="Core\Common\PromptText.cs" />
+    <Compile Include="Core\Common\SessionNameBuilder.cs" />
+    <Compile Include="Core\Common\SolutionHash.cs" />
     <Compile Include="Core\Common\StreamedTokenEstimator.cs" />
     <Compile Include="Core\Common\TaskObserver.cs" />
+    <Compile Include="Core\Models\ChatHistoryImportResult.cs" />
+    <Compile Include="Core\Models\ChatLog.cs" />
+    <Compile Include="Core\Models\ChatSessionInfo.cs" />
     <Compile Include="Core\Models\ChatSessionSummary.cs" />
     <Compile Include="Core\Models\ChatToolCall.cs" />
     <Compile Include="Core\Models\DebugExceptionInfo.cs" />
@@ -213,6 +219,8 @@
     <Compile Include="Core\Models\ModelProfileLookup.cs" />
     <Compile Include="Core\Models\RetryAfterSource.cs" />
     <Compile Include="Core\Models\ReviewModes.cs" />
+    <Compile Include="Core\Models\SolutionIdentity.cs" />
+    <Compile Include="Core\Models\SolutionListing.cs" />
     <Compile Include="Core\Models\SubAgentPipelineDefinition.cs" />
     <Compile Include="Core\Models\ToolDefinition.cs" />
     <Compile Include="Core\Models\ToolQueue.cs" />
@@ -230,11 +238,19 @@
     <Compile Include="Infrastructure\LlmApi\ProviderHeadersBuilder.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ProviderPolicy.cs" />
     <Compile Include="Infrastructure\LlmApi\ToolCallProjection.cs" />
+    <Compile Include="Infrastructure\Persistence\ChatHistoryMigration.cs" />
     <Compile Include="Infrastructure\Persistence\ChatPersistenceServiceFactory.cs" />
+    <Compile Include="Infrastructure\Persistence\ChatSessionFile.cs" />
+    <Compile Include="Infrastructure\Persistence\ConfigFileWriter.cs" />
     <Compile Include="Infrastructure\Persistence\FileEncodingDetector.cs" />
     <Compile Include="Infrastructure\Persistence\McpApprovalJournal.cs" />
     <Compile Include="Infrastructure\Persistence\UsageRecordSerializer.cs" />
     <Compile Include="Infrastructure\Persistence\UsageStore.cs" />
+    <Compile Include="Infrastructure\Security\ApiKeyFileLock.cs" />
+    <Compile Include="Infrastructure\Security\ApiKeyProtection.cs" />
+    <Compile Include="Infrastructure\Security\ApiKeyProtectionService.cs" />
+    <Compile Include="Infrastructure\Security\ApiKeyProtectionStatus.cs" />
+    <Compile Include="Infrastructure\Security\IApiKeyFile.cs" />
     <Compile Include="Infrastructure\SubAgents\SubAgentPipelineAvailability.cs" />
     <Compile Include="Infrastructure\SubAgents\SubAgentToolAccess.cs" />
     <Compile Include="Infrastructure\Tooling\Abstractions\ToolExecutionLimits.cs" />
@@ -265,6 +281,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitStatusParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\MissingFileHint.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ProcessTreeKiller.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryExcerpt.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryFileList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryPathMatcher.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryToolFiles.cs" />
@@ -291,9 +308,14 @@
     <Compile Include="Infrastructure\VisualStudio\TaskbarAttentionNotifier.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\FileLinksController.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\UsageController.cs" />
+    <Compile Include="Infrastructure\WebView\Models\EarlierHistoryResponses.cs" />
+    <Compile Include="Infrastructure\WebView\Models\SetApiKeyProtectionRequest.cs" />
+    <Compile Include="Infrastructure\WebView\Models\SolutionOptionResponse.cs" />
+    <Compile Include="Infrastructure\WebView\Models\SolutionSummaryResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\UsageStatsResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2CompactionEndMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2RateLimitWaitMessage.cs" />
+    <Compile Include="Infrastructure\WebView\Models\WebView2SolutionChangedMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2ToolApprovalMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2ToolTokensMessage.cs" />
     <Compile Include="Infrastructure\WebView\Navigation\ExternalUriLauncher.cs" />
@@ -388,6 +410,9 @@
     <Compile Include="Infrastructure\SubAgents\SubAgentsParallelRunner.cs" />
     <Compile Include="Infrastructure\SubAgents\SubAgentsToolSource.cs" />
     <Compile Include="Infrastructure\Syntax\ISyntaxChecker.cs" />
+    <Compile Include="Infrastructure\Syntax\HtmlCssSyntaxChecker.cs" />
+    <Compile Include="Infrastructure\Syntax\XmlSyntaxChecker.cs" />
+    <Compile Include="Infrastructure\Syntax\JsonSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Syntax\JsSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Syntax\SyntaxCheckerFactory.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Abstractions\IBuiltInTool.cs" />
@@ -1013,6 +1038,7 @@
     <Reference Include="System.DirectoryServices" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml" />
@@ -1022,6 +1048,9 @@
     <PackageReference Include="Acornima">
       <Version>1.7.0</Version>
     </PackageReference>
+    <PackageReference Include="AngleSharp" Version="1.9.0" />
+    <PackageReference Include="AngleSharp.Css" Version="1.3.2" />
+    <PackageReference Include="MessagePack" Version="2.5.307" />
     <PackageReference Include="Microsoft.CodeAnalysis">
       <Version>4.14.0</Version>
     </PackageReference>

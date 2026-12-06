@@ -240,7 +240,7 @@ namespace LMLocal.Tests.E2E.VSIX
         public void LocationScenarios_AreJudgedByLocationsNotByYes()
         {
             var all = BuildExplorerScenarios().Concat(BuildReviewerArchitectScenarios()).Concat(BuildBuildScenarios()).Concat(BuildKnowledgeScenarios()).ToList();
-            foreach (var id in new[] { "A1.1", "A1.2", "A1.3", "A1.13", "A1.27", "A1.29", "A1.30", "A1.31", "B1.2", "A8.2" })
+            foreach (var id in new[] { "A1.1", "A1.2", "A1.3", "A1.13", "A1.27", "A1.29", "A1.30", "A1.31", "B1.2", "B1.7", "A8.2" })
             {
                 var s = all.Single(x => x.Id == id);
                 Assert.IsTrue(

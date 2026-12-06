@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using LMLocal.Application.Solutions;
+using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 
 namespace LMLocal.Application.Usage
@@ -16,6 +18,9 @@ namespace LMLocal.Application.Usage
 
         /// <summary>Unknown model name shown instead of an empty cell.</summary>
         private const string UnknownModel = "unknown";
+
+        /// <summary>Grouping key of the records that know no solution; no path can collide with it.</summary>
+        private const string NoSolutionKey = "\u001fno-solution";
 
         /// <summary>
         /// Aggregates the records. <paramref name="localTimeZone"/> is the zone local days are counted in; null means the
@@ -36,7 +41,11 @@ namespace LMLocal.Application.Usage
             stats.Totals = BuildTotals(list);
             stats.Sources = BuildSourceRows(list);
             stats.Models = BuildModelRows(list);
-            stats.Days = BuildDayGroups(list, localTimeZone ?? TimeZoneInfo.Local);
+
+            SolutionGroups solutions = SolutionGroups.Create(list.Select(ToSolutionReference));
+
+            stats.Solutions = BuildSolutionRows(list, solutions);
+            stats.Days = BuildDayGroups(list, localTimeZone ?? TimeZoneInfo.Local, solutions);
 
             return stats;
         }
@@ -182,12 +191,12 @@ namespace LMLocal.Application.Usage
             return rows;
         }
 
-        private static List<UsageDayGroup> BuildDayGroups(IReadOnlyList<UsageRecord> records, TimeZoneInfo localTimeZone)
+        private static List<UsageDayGroup> BuildDayGroups(IReadOnlyList<UsageRecord> records, TimeZoneInfo localTimeZone, SolutionGroups solutions)
         {
             var sessions = new List<UsageSessionRow>();
 
             foreach (var group in records.GroupBy(r => r.SessionId ?? string.Empty))
-                sessions.Add(BuildSessionRow(group.ToList()));
+                sessions.Add(BuildSessionRow(group.ToList(), solutions));
 
             var days = new List<UsageDayGroup>();
 
@@ -214,7 +223,7 @@ namespace LMLocal.Application.Usage
             return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone);
         }
 
-        private static UsageSessionRow BuildSessionRow(IReadOnlyList<UsageRecord> records)
+        private static UsageSessionRow BuildSessionRow(IReadOnlyList<UsageRecord> records, SolutionGroups solutions)
         {
             var ordered = records.OrderBy(r => r.Timestamp).ToList();
 
@@ -237,7 +246,8 @@ namespace LMLocal.Application.Usage
                 Requests = ordered.Count(r => r.Source == UsageSource.Main),
                 Failed = ordered.Count(IsFailure),
                 Sources = BuildSourceRows(ordered),
-                Models = BuildModelRows(ordered)
+                Models = BuildModelRows(ordered),
+                Solutions = solutions.Distinct(ordered.Select(ToSolutionReference))
             };
         }
 
@@ -246,6 +256,43 @@ namespace LMLocal.Application.Usage
             return (record.Provider ?? string.Empty) + KeySeparator
                 + (record.BaseUrl ?? string.Empty) + KeySeparator
                 + (record.Model ?? string.Empty);
+        }
+
+        /// <summary>One row per solution, largest prompt first; Time counts main requests only, as the Main row does.</summary>
+        private static List<UsageSolutionRow> BuildSolutionRows(IReadOnlyList<UsageRecord> records, SolutionGroups solutions)
+        {
+            var rows = new List<UsageSolutionRow>();
+            var byKey = new Dictionary<string, UsageSolutionRow>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (UsageRecord record in records)
+            {
+                SolutionIdentity identity = solutions.Resolve(ToSolutionReference(record));
+                string key = identity != null ? identity.Key : NoSolutionKey;
+
+                UsageSolutionRow row;
+
+                if (!byKey.TryGetValue(key, out row))
+                {
+                    row = new UsageSolutionRow { Name = identity?.Name, Path = identity?.Path, Folder = identity?.Folder };
+                    byKey.Add(key, row);
+                    rows.Add(row);
+                }
+
+                row.Prompt += record.Prompt ?? 0;
+                row.Completion += record.Completion ?? 0;
+
+                if (record.Source == UsageSource.Main)
+                    row.DurationMs += record.DurationMs;
+            }
+
+            rows.Sort((a, b) => b.Prompt.CompareTo(a.Prompt));
+
+            return rows;
+        }
+
+        private static SolutionReference ToSolutionReference(UsageRecord record)
+        {
+            return new SolutionReference(record.SolutionDir, record.SolutionFile);
         }
     }
 }

@@ -17,8 +17,8 @@ namespace LMLocal.Application.Abstractions.Ports
         Task<IReadOnlyList<UsageRecord>> ReadAsync(DateTime fromUtc, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// All records of one session.
+        /// Reads every usage record of one session; with <paramref name="createdUtc"/> the months are read from the month of its creation to the current one, empty months included, so a session continued after a long break keeps its early records.
         /// </summary>
-        Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, DateTime? createdUtc = null, CancellationToken cancellationToken = default);
     }
 }

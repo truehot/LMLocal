@@ -4,4 +4,9 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>7.3</LangVersion>
   </PropertyGroup>
+
+  <!-- Keeps the build running for B1.7, which plants the marker in Calculator.cs. -->
+  <Target Name="SlowBuild" BeforeTargets="CoreCompile" Condition="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Calculator.cs').Contains('// slow-build'))">
+    <Exec Command="ping -n 45 127.0.0.1 &gt; nul" />
+  </Target>
 </Project>

@@ -8,10 +8,11 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Security;
 
 namespace LMLocal.Infrastructure.Settings
 {
-    internal class SettingsManager : ISettingsManager, IDisposable
+    internal class SettingsManager : ISettingsManager, IApiKeyFile, IDisposable
     {
         private readonly string _filePath;
         private readonly IFileSystem _fileSystem;
@@ -19,6 +20,7 @@ namespace LMLocal.Infrastructure.Settings
         private readonly object _lock = new object();
         private bool _isLoaded;
         private readonly SemaphoreSlim _saveSemaphore = new SemaphoreSlim(1, 1);
+        private readonly ApiKeyFileLock _keyFileLock;
         private bool _disposed;
 
         // Default configuration constants
@@ -55,9 +57,11 @@ namespace LMLocal.Infrastructure.Settings
                     DefaultLocalAppDataFolder,
                     DefaultLocalAppSettingFileName
                   ),
+                  null,
                   null
               )
         {
+            _keyFileLock = ApiKeyFileLock.ForSettingsFile(_filePath);
         }
 
         public SettingsManager(string filePath)
@@ -66,11 +70,17 @@ namespace LMLocal.Infrastructure.Settings
         }
 
         public SettingsManager(string filePath, IFileSystem fileSystem)
+            : this(filePath, fileSystem, null)
+        {
+        }
+
+        public SettingsManager(string filePath, IFileSystem fileSystem, ApiKeyFileLock keyFileLock)
         {
             _fileSystem = fileSystem ?? new DefaultFileSystem();
             _fileSystem.ValidateFilePath(filePath);
             _fileSystem.EnsureDirectoryExistsForFile(filePath);
             _filePath = filePath;
+            _keyFileLock = keyFileLock;
         }
 
         /// <summary>
@@ -125,69 +135,24 @@ namespace LMLocal.Infrastructure.Settings
                 throw new ValidationException(msg);
             }
 
-            await _saveSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-            string tempPath = null;
+            FileStream keyLock = null;
+            bool semaphoreTaken = false;
             try
             {
+                if (_keyFileLock != null)
+                    keyLock = await _keyFileLock.AcquireAsync(cancellationToken).ConfigureAwait(false);
+
+                await _saveSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                semaphoreTaken = true;
+
+                bool protect = await ApiKeyProtection.ResolveWriteModeAsync(_fileSystem, _filePath, cancellationToken).ConfigureAwait(false);
+                settings.ProtectApiKeysOnDisk = protect;
+
                 string json = settings.ToJsonIndented();
-                tempPath = _filePath + ".tmp";
-                byte[] data = Encoding.UTF8.GetBytes(json);
+                if (protect)
+                    json = ApiKeyProtection.ProtectJson(json);
 
-                await _fileSystem.WriteAllBytesAsync(tempPath, data, cancellationToken).ConfigureAwait(false);
-
-                bool replaced = false;
-                if (_fileSystem.FileExists(_filePath))
-                {
-                    try
-                    {
-                        _fileSystem.Replace(tempPath, _filePath);
-                        replaced = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        InternalLogger.Error("Replace failed, will attempt backup-and-move.", ex);
-                    }
-                }
-
-                if (!replaced)
-                {
-                    string backupPath = _filePath + ".bak";
-                    bool hasBackup = false;
-                    try
-                    {
-                        if (_fileSystem.FileExists(_filePath))
-                        {
-                            _fileSystem.Move(_filePath, backupPath);
-                            hasBackup = true;
-                        }
-
-                        _fileSystem.Move(tempPath, _filePath);
-
-                        if (hasBackup)
-                        {
-                            try { _fileSystem.Delete(backupPath); }
-                            catch (Exception ex) { InternalLogger.Error("Failed to delete backup file.", ex); }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        InternalLogger.Error("Fallback backup-and-move failed while saving settings.", ex);
-
-                        try
-                        {
-                            if (_fileSystem.FileExists(backupPath) && !_fileSystem.FileExists(_filePath))
-                            {
-                                _fileSystem.Move(backupPath, _filePath);
-                            }
-                        }
-                        catch (Exception ex2)
-                        {
-                            InternalLogger.Error("Failed to restore backup after failed save.", ex2);
-                        }
-
-                        throw;
-                    }
-                }
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => ParseSettings(content)).ConfigureAwait(false);
 
                 AppSettings previous;
                 lock (_lock)
@@ -206,8 +171,8 @@ namespace LMLocal.Infrastructure.Settings
             }
             finally
             {
-                try { if (!string.IsNullOrEmpty(tempPath) && _fileSystem.FileExists(tempPath)) _fileSystem.Delete(tempPath); } catch { }
-                _saveSemaphore.Release();
+                if (semaphoreTaken) _saveSemaphore.Release();
+                keyLock?.Dispose();
             }
         }
 
@@ -306,6 +271,67 @@ namespace LMLocal.Infrastructure.Settings
             }
         }
 
+        /// <summary>
+        /// Path of settings.json.
+        /// </summary>
+        public string FilePath => _filePath;
+
+        public async Task<string> ReadRawAsync(CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            if (!_fileSystem.FileExists(_filePath))
+                return null;
+
+            return await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Rewrites the API keys of settings.json and stores the mode in the same write; the lock shared with the other Visual Studio instances is held by the caller.
+        /// </summary>
+        public async Task<bool> RewriteKeysAsync(bool protect, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            await _saveSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                string raw = await ReadRawAsync(cancellationToken).ConfigureAwait(false);
+                if (raw == null)
+                {
+                    AppSettings current;
+                    lock (_lock)
+                    {
+                        current = _isLoaded ? _cachedSettings : new AppSettings();
+                    }
+
+                    raw = current.ToJsonIndented();
+                }
+
+                string withFlag = ApiKeyProtection.SetModeFlag(raw, protect);
+                if (withFlag == null)
+                {
+                    InternalLogger.Error("settings.json is not valid JSON; the API key mode is not changed.");
+                    return false;
+                }
+
+                string rewritten = protect ? ApiKeyProtection.ProtectJson(withFlag) : ApiKeyProtection.UnprotectJson(withFlag);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, rewritten, cancellationToken).ConfigureAwait(false);
+
+                lock (_lock)
+                {
+                    if (_isLoaded)
+                        _cachedSettings.ProtectApiKeysOnDisk = protect;
+                }
+
+                return true;
+            }
+            finally
+            {
+                _saveSemaphore.Release();
+            }
+        }
+
         private async Task<(AppSettings previous, AppSettings loaded)> ReadAndUpdateCacheAsync(CancellationToken cancellationToken)
         {
             AppSettings previous = null;
@@ -322,7 +348,7 @@ namespace LMLocal.Infrastructure.Settings
                 try
                 {
                     var content = await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
-                    loaded = DeserializeAndValidate(content);
+                    loaded = DeserializeAndValidate(ApiKeyProtection.UnprotectJson(content));
                 }
                 catch (OperationCanceledException)
                 {
@@ -359,24 +385,29 @@ namespace LMLocal.Infrastructure.Settings
 
             try
             {
-                var loaded = content.FromJson<AppSettings>();
-                if (loaded == null) return new AppSettings();
-
-                EnsureValidSettings(loaded);
-
-                if (!TryValidateSettings(loaded, out var _errors))
-                {
-                    InternalLogger.Error("Settings validation failed during load; falling back to defaults: " + string.Join("; ", _errors));
-                    return new AppSettings();
-                }
-
-                return loaded;
+                return ParseSettings(content);
             }
             catch (Exception ex)
             {
-                InternalLogger.Error("Failed to deserialize settings content; falling back to defaults.", ex);
+                InternalLogger.Error("Failed to parse settings content; falling back to defaults.", ex);
                 return new AppSettings();
             }
+        }
+
+        /// <summary>
+        /// Deserializes the settings text; throws when the text or a value in it is not valid.
+        /// </summary>
+        private AppSettings ParseSettings(string content)
+        {
+            var loaded = content.FromJson<AppSettings>();
+            if (loaded == null) return new AppSettings();
+
+            EnsureValidSettings(loaded);
+
+            if (!TryValidateSettings(loaded, out var errors))
+                throw new ValidationException("Settings validation failed: " + string.Join("; ", errors));
+
+            return loaded;
         }
 
         /// <summary>

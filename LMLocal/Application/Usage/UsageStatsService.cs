@@ -17,11 +17,13 @@ namespace LMLocal.Application.Usage
     {
         private readonly IUsageReader _reader;
         private readonly ITimeProvider _timeProvider;
+        private readonly IChatPersistenceService _persistence;
 
-        public UsageStatsService(IUsageReader reader, ITimeProvider timeProvider)
+        public UsageStatsService(IUsageReader reader, ITimeProvider timeProvider, IChatPersistenceService persistence = null)
         {
             _reader = reader ?? throw new ArgumentNullException(nameof(reader));
             _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+            _persistence = persistence;
         }
 
         public async Task<UsageStats> GetSessionStatsAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -30,10 +32,11 @@ namespace LMLocal.Application.Usage
                 return new UsageStats();
 
             IReadOnlyList<UsageRecord> records;
+            DateTime? created = await FindSessionCreationAsync(sessionId, cancellationToken).ConfigureAwait(false);
 
             try
             {
-                records = await _reader.ReadSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
+                records = await _reader.ReadSessionAsync(sessionId, created, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -46,6 +49,31 @@ namespace LMLocal.Application.Usage
             }
 
             return UsageAggregator.Aggregate(ForDialog(records, null, null), _timeProvider.LocalTimeZone);
+        }
+
+        /// <summary>
+        /// Month of the first line of the session, so its usage is read from there even when the months in between are empty; null when the session file is gone.
+        /// </summary>
+        private async Task<DateTime?> FindSessionCreationAsync(string sessionId, CancellationToken cancellationToken)
+        {
+            if (_persistence == null)
+                return null;
+
+            try
+            {
+                var info = await _persistence.FindSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
+
+                return info?.Created == DateTime.MinValue ? null : info?.Created;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn($"UsageStatsService: failed to read the header of session '{sessionId}'", ex);
+                return null;
+            }
         }
 
         public async Task<UsageStats> GetPeriodStatsAsync(UsagePeriod period, CancellationToken cancellationToken = default)

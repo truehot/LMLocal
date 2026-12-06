@@ -22,6 +22,12 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         Task<string> TestCertificateAsync(string payload);
         Task<bool> SetAiToolsAsync(string json);
         Task<bool> SetSubAgentsAsync(string json);
+
+        /// <summary>Switches the API key storage mode and returns the result with the state of every file as JSON.</summary>
+        Task<string> SetApiKeyProtectionAsync(string json);
+
+        /// <summary>Returns the current API key storage mode and the files that do not match it as JSON.</summary>
+        Task<string> GetApiKeyProtectionStatusAsync();
     }
 
     [System.Runtime.InteropServices.ComVisible(true)]
@@ -30,12 +36,18 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private readonly ISettingsManager _settingsManager;
         private readonly ITestConnectionService _testConnectionService;
         private readonly ICertificatePathValidator _certificatePathValidator;
+        private readonly IApiKeyProtectionService _apiKeyProtectionService;
 
-        internal SettingsController(ISettingsManager settingsManager, ITestConnectionService testConnectionService, ICertificatePathValidator certificatePathValidator)
+        internal SettingsController(
+            ISettingsManager settingsManager,
+            ITestConnectionService testConnectionService,
+            ICertificatePathValidator certificatePathValidator,
+            IApiKeyProtectionService apiKeyProtectionService)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _testConnectionService = testConnectionService ?? throw new ArgumentNullException(nameof(testConnectionService));
             _certificatePathValidator = certificatePathValidator ?? throw new ArgumentNullException(nameof(certificatePathValidator));
+            _apiKeyProtectionService = apiKeyProtectionService ?? throw new ArgumentNullException(nameof(apiKeyProtectionService));
         }
 
         public Task<string> GetSettingsAsync()
@@ -118,6 +130,44 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             {
                 InternalLogger.Error("SetSubAgentsAsync failed", ex);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Switches the API key storage mode; the response carries the outcome and the state of every file.
+        /// </summary>
+        public async Task<string> SetApiKeyProtectionAsync(string json)
+        {
+            try
+            {
+                var request = string.IsNullOrWhiteSpace(json) ? null : json.FromJson<SetApiKeyProtectionRequest>();
+                if (request == null)
+                    return new ApiKeyProtectionResult { Success = false, Error = "Invalid parameters" }.ToJson();
+
+                ApiKeyProtectionResult result = await _apiKeyProtectionService.SetModeAsync(request.Protect).ConfigureAwait(false);
+                return result.ToJson();
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("SetApiKeyProtectionAsync failed", ex);
+                return new ApiKeyProtectionResult { Success = false, Error = ex.Message }.ToJson();
+            }
+        }
+
+        /// <summary>
+        /// Returns the API key storage mode and the files that do not match it.
+        /// </summary>
+        public async Task<string> GetApiKeyProtectionStatusAsync()
+        {
+            try
+            {
+                ApiKeyProtectionStatus status = await _apiKeyProtectionService.GetStatusAsync().ConfigureAwait(false);
+                return status.ToJson();
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("GetApiKeyProtectionStatusAsync failed", ex);
+                return new ApiKeyProtectionStatus { Error = ex.Message }.ToJson();
             }
         }
 

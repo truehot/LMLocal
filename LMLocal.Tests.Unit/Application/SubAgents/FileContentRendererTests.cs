@@ -143,5 +143,43 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             Assert.That(sb.ToString(), Is.EqualTo("File: LICENSE, lines 1-1\n````text\nhello\n````"));
         }
+
+        // ---------------------------------------------------------------------
+        // Fence length: content holding the fence must not close the block early
+        // ---------------------------------------------------------------------
+
+        [Test]
+        public void AppendRefContentBlock_LineMadeOfBackticks_LengthensTheFence()
+        {
+            var sb = new StringBuilder();
+
+            FileContentRenderer.AppendRefContentBlock(sb, "Doc.md", 1, 2, Lines((1, "````"), (2, "text")));
+
+            Assert.That(
+                sb.ToString(),
+                Is.EqualTo("File: Doc.md, lines 1-2\n`````markdown\n````\ntext\n`````"));
+        }
+
+        [Test]
+        public void AppendFileBlock_UnnumberedLineMadeOfBackticks_LengthensTheFence()
+        {
+            var sb = new StringBuilder();
+
+            FileContentRenderer.AppendFileBlock(sb, "Doc.md", Lines((0, "````")), hasMore: false);
+
+            var text = sb.ToString().Replace("\r\n", "\n");
+            Assert.That(text, Does.Contain("\n`````markdown\n````\n`````\n"), "the fence must be longer than the backticks it contains");
+        }
+
+        [Test]
+        public void AppendFileBlock_BackticksInsideNumberedLines_AreCountedToo()
+        {
+            var sb = new StringBuilder();
+
+            FileContentRenderer.AppendFileBlock(sb, "Doc.md", Lines((1, "`````")), hasMore: false);
+
+            var text = sb.ToString().Replace("\r\n", "\n");
+            Assert.That(text, Does.Contain("\n``````markdown\n1: `````\n``````\n"));
+        }
     }
 }

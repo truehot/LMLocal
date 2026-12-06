@@ -327,7 +327,7 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.LoadSessionByIdAsync("sid", It.IsAny<System.Threading.CancellationToken>()))
+                .Setup(p => p.LoadSessionByIdAsync("sid", It.IsAny<bool>(), It.IsAny<System.Threading.CancellationToken>()))
                 .ReturnsAsync(new List<ChatMessage>
                 {
                     new ChatMessage("user", "q1"),
@@ -372,7 +372,7 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.LoadSessionByIdAsync("empty", It.IsAny<System.Threading.CancellationToken>()))
+                .Setup(p => p.LoadSessionByIdAsync("empty", It.IsAny<bool>(), It.IsAny<System.Threading.CancellationToken>()))
                 .ReturnsAsync(new List<ChatMessage>());
 
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());

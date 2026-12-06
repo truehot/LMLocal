@@ -89,7 +89,9 @@ namespace LMLocal.Infrastructure.Tooling
             }
 
             string body = sb.ToString().TrimEnd();
-            return body.Length == 0 ? string.Empty : "## Tool Results" + Environment.NewLine + Environment.NewLine + body;
+            return body.Length == 0
+                ? string.Empty
+                : ChatMessagePlaceholders.ToolResultsHeading + Environment.NewLine + Environment.NewLine + body;
         }
 
         private static bool Failed(JObject json)
@@ -346,12 +348,13 @@ namespace LMLocal.Infrastructure.Tooling
             var filePath = obj["file_path"]?.Value<string>() ?? "unknown";
             var content = obj["content"]?.Value<string>() ?? "";
             var lang = MarkdownLanguageHelper.GetLanguageFromExtension(filePath);
+            var fence = MarkdownCodeBlockFormatter.BuildFenceDelimiter(content);
 
             sb.AppendLine($"**Active Document: `{filePath}`**");
             sb.AppendLine();
-            sb.AppendLine($"````{lang}");
+            sb.AppendLine($"{fence}{lang}");
             sb.AppendLine(content);
-            sb.AppendLine("````");
+            sb.AppendLine(fence);
             sb.AppendLine();
         }
 

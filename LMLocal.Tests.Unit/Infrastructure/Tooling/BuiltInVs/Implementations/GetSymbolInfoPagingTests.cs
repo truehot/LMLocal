@@ -319,17 +319,17 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void ReferenceTargetNote_NamesTheTargetAndHowToChooseAnother()
         {
-            string note = GetSymbolInfo.BuildReferenceTargetNote("Name", 3, "global::Src.Models.Foo.Name", @"Src\Models\Foo.cs", 12);
+            string note = GetSymbolInfo.BuildReferenceTargetNote("Name", 3, "global::Src.Models.Foo.Name", @"Src\Models\Foo.cs", 12, @"Src\Other\Bar.cs", 40);
 
-            Assert.That(note, Does.Contain("3 different symbols named 'Name'"));
-            Assert.That(note, Does.Contain(@"global::Src.Models.Foo.Name declared at Src\Models\Foo.cs:12"));
-            Assert.That(note, Does.Contain("file_path"));
+            Assert.That(note, Does.Contain(@"The references are those of global::Src.Models.Foo.Name declared at Src\Models\Foo.cs:12."));
+            Assert.That(note, Does.Contain("3 other symbol(s) named 'Name' are not included (see definitions)"));
+            Assert.That(note, Does.Contain(@"file_path set to its 'file:line', like 'Src\Other\Bar.cs:40'"));
         }
 
         [Test]
-        public void ReferenceTargetNote_OneSymbol_IsNull()
+        public void ReferenceTargetNote_NoOtherSymbol_IsNull()
         {
-            Assert.That(GetSymbolInfo.BuildReferenceTargetNote("Name", 1, "global::Src.Models.Foo.Name", @"Src\Models\Foo.cs", 12), Is.Null);
+            Assert.That(GetSymbolInfo.BuildReferenceTargetNote("Name", 0, "global::Src.Models.Foo.Name", @"Src\Models\Foo.cs", 12, @"Src\Models\Foo.cs", 40), Is.Null);
         }
 
         [TestCase(true, "is a project")]

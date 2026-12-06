@@ -235,7 +235,7 @@ public class TokenAndHighlightTests : AppTestBase
     [Category("TokenBar")]
     public async Task TokenBar_IsVisibleWhileGenerating()
     {
-        await GotoWithMockAsync("webview-mock-streaming.js");
+        await GotoWithMockAsync("webview-mock-persistent-streaming.js");
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 

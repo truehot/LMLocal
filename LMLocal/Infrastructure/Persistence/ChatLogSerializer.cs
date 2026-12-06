@@ -17,11 +17,14 @@ namespace LMLocal.Infrastructure.Persistence
     /// </summary>
     internal static class ChatLogSerializer
     {
-        /// <summary>Maximum number of jsonl files scanned when loading or listing sessions.</summary>
-        internal const int MaxJsonlFilesToScan = 100;
+        /// <summary>Type of the first line of a session file.</summary>
+        internal const string SessionStartType = "session_start";
+
+        /// <summary>Type of a line that carries a chat message.</summary>
+        internal const string MessageType = "message";
 
         /// <summary>
-        /// Builds the consistent hourly file name: yyyyMMdd_HH_label.jsonl.
+        /// Builds the consistent hourly file name: yyyyMMdd_HH_label.jsonl, still used by the subagent logs.
         /// </summary>
         internal static string BuildFileName(DateTime utcNow, string label)
         {
@@ -44,7 +47,7 @@ namespace LMLocal.Infrastructure.Persistence
 
             var entry = new Dictionary<string, object>
             {
-                { "type", "message" },
+                { "type", MessageType },
                 { "session_id", sessionId },
                 { "timestamp", utcNow.ToString("o") },
                 { "created_at", (message.Timestamp ?? utcNow).ToString("o") },
@@ -59,18 +62,55 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Serializes a session_start marker line for a new session boundary.
+        /// Serializes the first line of a session file: the session id, when it was created, and the solution, Visual Studio installation and tab it belongs to.
         /// </summary>
-        internal static string BuildSessionStartMarker(string sessionId, DateTime utcNow)
+        internal static string BuildSessionStartMarker(string sessionId, DateTime utcNow, string solution, string vs, string tabId)
         {
             var marker = new Dictionary<string, object>
             {
-                { "type", "session_start" },
+                { "type", SessionStartType },
                 { "session_id", sessionId },
-                { "timestamp", utcNow.ToString("o") }
+                { "timestamp", utcNow.ToString("o") },
+                { "solution", string.IsNullOrEmpty(solution) ? null : solution },
+                { "vs", string.IsNullOrEmpty(vs) ? null : vs },
+                { "tab_id", string.IsNullOrEmpty(tabId) ? null : tabId }
             };
 
             return JsonConvert.SerializeObject(marker) + Environment.NewLine;
+        }
+
+        /// <summary>
+        /// Reads a session_start line into the session header it describes, or null when the line is not one.
+        /// </summary>
+        internal static ChatSessionInfo ParseSessionStart(JObject obj)
+        {
+            if (obj == null || !IsSessionStart(obj))
+                return null;
+
+            return new ChatSessionInfo
+            {
+                SessionId = obj.Value<string>("session_id"),
+                Solution = obj.Value<string>("solution"),
+                Vs = obj.Value<string>("vs"),
+                TabId = obj.Value<string>("tab_id"),
+                Created = ParseTimestamp(obj)
+            };
+        }
+
+        /// <summary>
+        /// True when the entry opens a session.
+        /// </summary>
+        internal static bool IsSessionStart(JObject obj)
+        {
+            return string.Equals(obj?.Value<string>("type"), SessionStartType, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// True when the entry carries a chat message; anything that is not a message or a session_start line is ignored.
+        /// </summary>
+        internal static bool IsMessage(JObject obj)
+        {
+            return string.Equals(obj?.Value<string>("type"), MessageType, StringComparison.Ordinal);
         }
 
         /// <summary>

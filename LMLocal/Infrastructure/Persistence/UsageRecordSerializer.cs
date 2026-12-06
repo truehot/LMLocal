@@ -38,6 +38,7 @@ namespace LMLocal.Infrastructure.Persistence
         private const string ModelField = "model";
         private const string AppVersionField = "app_version";
         private const string SolutionDirField = "solution_dir";
+        private const string SolutionFileField = "solution_file";
         private const string PromptField = "prompt";
         private const string CompletionField = "completion";
         private const string CachedField = "cached";
@@ -86,6 +87,7 @@ namespace LMLocal.Infrastructure.Persistence
                 { ModelField, record.Model },
                 { AppVersionField, record.AppVersion },
                 { SolutionDirField, record.SolutionDir },
+                { SolutionFileField, record.SolutionFile },
                 { PromptField, record.Prompt },
                 { CompletionField, record.Completion },
                 { CachedField, record.Cached },
@@ -163,6 +165,7 @@ namespace LMLocal.Infrastructure.Persistence
                     Model = entry.Value<string>(ModelField),
                     AppVersion = entry.Value<string>(AppVersionField),
                     SolutionDir = entry.Value<string>(SolutionDirField),
+                    SolutionFile = entry.Value<string>(SolutionFileField),
                     Prompt = ReadInt(entry, PromptField),
                     Completion = ReadInt(entry, CompletionField),
                     Cached = ReadInt(entry, CachedField),

@@ -589,6 +589,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
                 return _solutionDirectory;
             }
 
+            public string GetSolutionFile()
+            {
+                return null;
+            }
+
+            public string GetVsKey()
+            {
+                return string.Empty;
+            }
+
+#pragma warning disable CS0067
+            public event Action<bool> SolutionChanged;
+#pragma warning restore CS0067
+
             public Microsoft.VisualStudio.Shell.Interop.IVsSolution GetSolution()
             {
                 return _solution;

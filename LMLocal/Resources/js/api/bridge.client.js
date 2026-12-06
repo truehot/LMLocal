@@ -111,13 +111,26 @@ class BridgeClient {
         return JSON.parse(res);
     }
 
-    async getChatSessionsAsync() {
-        const res = await this._callChatSession("GetChatSessionsAsync");
+    /**
+     * Cards of the chat sessions of one solution folder; an empty key reads every folder, and withSolutions asks for the solutions the selection offers as well.
+     */
+    async getChatSessionsAsync(solutionKey, withSolutions) {
+        const res = await this._callChatSession("GetChatSessionsAsync", solutionKey ?? "", withSolutions !== false);
         return JSON.parse(res);
     }
 
     async getChatSessionByIdAsync(sessionId) {
         const res = await this._callChatSession("GetChatSessionByIdAsync", sessionId);
+        return JSON.parse(res);
+    }
+
+    async getEarlierHistoryStateAsync() {
+        const res = await this._callChatSession("GetEarlierHistoryStateAsync");
+        return JSON.parse(res);
+    }
+
+    async importEarlierHistoryAsync() {
+        const res = await this._callChatSession("ImportEarlierHistoryAsync");
         return JSON.parse(res);
     }
 
@@ -192,6 +205,17 @@ class BridgeClient {
     async setSubAgentsAsync(enabled) {
         const payload = JSON.stringify({ enabled });
         return await this._callSettings("SetSubAgentsAsync", payload);
+    }
+
+    async setApiKeyProtectionAsync(protect) {
+        const payload = JSON.stringify({ protect: !!protect });
+        const result = await this._callSettings("SetApiKeyProtectionAsync", payload);
+        return JSON.parse(result);
+    }
+
+    async getApiKeyProtectionStatusAsync() {
+        const result = await this._callSettings("GetApiKeyProtectionStatusAsync");
+        return JSON.parse(result);
     }
 
     async testConnection(details) {

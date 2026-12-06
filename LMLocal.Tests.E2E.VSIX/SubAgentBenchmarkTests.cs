@@ -61,6 +61,7 @@ namespace LMLocal.Tests.E2E.VSIX
             // Every entry must be found in the answer. "relative\path:line" needs a location of that file covering the line
             // (a single line or a range); "relative\path" needs only the file (its last two path segments appear in the answer).
             public string[] ExpectedLocations = new string[0];
+            public string ReferenceSymbol;
             // Alternative locations (OR-sets): each inner array is a group, and one location of every group must be found in the answer.
             // Every location of a group also counts as allowed for CheckForeignLocations.
             public string[][] ExpectedLocationsAny = new string[0][];
@@ -107,6 +108,9 @@ namespace LMLocal.Tests.E2E.VSIX
             // reverted byte-for-byte right after it. Used by the build benchmark to plant a compile error or a
             // failing test in the build fixture.
             public List<FileMutation> Mutations = new List<FileMutation>();
+
+            // True => a solution build is started before the run, so the agent's build_solution finds VS busy. Needs a mutation that makes the build slow.
+            public bool BuildInProgress;
         }
 
         internal sealed class FileMutation
@@ -299,7 +303,7 @@ line six - foxtrot";
         {
             var list = new List<Scenario>();
             var guid = Guid.NewGuid().ToString("N").Substring(0, 12);
-            // ---- A.1 code_explorer_subagent: discovery, reading, symbols (32) ----
+            // ---- A.1 code_explorer_subagent: discovery, reading, symbols (33) ----
 
             var a11 = Sc("A1.1", Explorer,
                 "Find the file named ChatLogSerializer.cs and report its path.");
@@ -481,9 +485,15 @@ line six - foxtrot";
                 "Find the C# symbol ToolCallRecord and report its declaration file and line.",
                 EvFile(StreamCompletionResultFile), LineOf(StreamCompletionResultFile, "internal class ToolCallRecord").ToString()));
 
-            list.Add(Sc("A1.22", Explorer,
+            var a122 = Sc("A1.22", Explorer,
                 "Find all references to ChatLogSerializer. Report file:line coordinates.",
-                "ChatLogSerializer", Ev(@"LMLocal\Infrastructure\Persistence\ChatPersistenceService.cs", "ChatLogSerializer", fileNameOnly: true)));
+                "ChatLogSerializer");
+            a122.ReferenceSymbol = "ChatLogSerializer";
+            const string a122Declaration = @"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs";
+            a122.AllowedLocations = new[] { a122Declaration + ":" + LineOf(a122Declaration, "internal static class ChatLogSerializer") };
+            a122.CheckForeignLocations = true;
+            a122.MaxCoverLines = 1;
+            list.Add(a122);
 
             list.Add(Sc("A1.23", Explorer,
                 "Inspect the type StreamCompletionResult and list its public members with file:line locations.",
@@ -508,8 +518,8 @@ line six - foxtrot";
             var a127 = Sc("A1.27", Explorer,
                 "Does ConsolidateLastExchangeAsync preserve the reference to ToolCalls on the final assistant message? " +
                 "Locate the method and read only its source range, stopping at the end of the method. Inside that range, " +
-                "find the local variable assigned from the old fragment and the occurrence of that same variable as the " +
-                "assistant entry in the new list. Give exactly three lines. Write SAME_REFERENCE if the reference is preserved " +
+                "find the local variable that holds the last message of the old fragment and the line where that same variable " +
+                "is the assistant entry of the new list. Give exactly three lines. Write SAME_REFERENCE if the reference is preserved " +
                 "or RECONSTRUCTED otherwise on the first line. Put each decisive source line on its own @path:line citation, " +
                 "in source order.");
             a127.RequiredTools = new[] { "read_file_lines" };
@@ -577,6 +587,23 @@ line six - foxtrot";
                 LineAt(a132Real, 1),
                 LineAt(a132Real, 6));
             list.Add(a132);
+
+            //const string a133Builder = @"LMLocal\Core\Common\SessionNameBuilder.cs";
+            //const string a133Placeholders = @"LMLocal\Core\Common\ChatMessagePlaceholders.cs";
+            //var a133 = Sc("A1.33", Explorer,
+            //    "Can SessionNameBuilder discard the rest of a user's message merely because it contains the plain heading \"## Tool Results\", without the tool-results separator before it? " +
+            //    "Search only in project LMLocal. Investigate the current implementation and any definitions it depends on. On the first line write DISCARDS if it can or KEEPS if it cannot, then explain why and cite the decisive source locations.");
+            //a133.RequiredTools = new[] { "read_file_lines" };
+            //a133.RequiredContentPattern = @"\A\s*[`*]*KEEPS\b";
+            //a133.ExpectedLocations = new[]
+            //{
+            //    a133Builder + ":" + LineOf(a133Builder, "int index = message?.IndexOf(ChatMessagePlaceholders.ToolResultsSeparator, StringComparison.Ordinal) ?? -1;"),
+            //    a133Builder + ":" + LineOf(a133Builder, "return index < 0 ? message : message.Substring(0, index);"),
+            //    a133Placeholders + ":" + LineOf(a133Placeholders, "public const string ToolResultsHeading = \"## Tool Results\";"),
+            //    a133Placeholders + ":" + LineOf(a133Placeholders, "public const string ToolResultsSeparator = \"\\n\\n---\\n\\n\" + ToolResultsHeading;")
+            //};
+            //a133.MaxCoverLines = 12;
+            //list.Add(a133);
 
             return list;
         }
@@ -743,7 +770,7 @@ line six - foxtrot";
         public static IEnumerable<object[]> GetIterations()
         {
             const int from = 1;
-            const int to = 5;
+            const int to = 15;
             return Enumerable.Range(from, to - from + 1).Select(i => new object[] { i }).ToList();
         }
 
@@ -1115,6 +1142,17 @@ line six - foxtrot";
             b16.MustNotContain = new[] { "error CS" };
             list.Add(b16);
 
+            // B1.7 - VS is already building (added 2026-12-03): on 2026-12-02 build_subagent answered a busy build_solution with the compiler error
+            // of its own prompt example. A task that describes a code change triggers it. Nothing was compiled, so the answer may name no location.
+            var b17 = Sc("B1.7", Builder,
+                "Build the solution, then run BuildFixture.Tests filtered by \"CalculatorTests\" and the whole BuildFixture.Tests project unfiltered. Report totals and failed test names with messages. The change just made is inside BuildFixture.Lib\\Calculator.cs: Describe now formats the value with the invariant culture and Add checks its arguments before adding them.",
+                "in progress");
+            b17.BuildInProgress = true;
+            b17.Mutations.Add(new FileMutation(calc, "return a + b;", "return a + b; // slow-build"));
+            b17.RequiredTools = new[] { "build_solution" };
+            b17.ExpectNoLocations = true;
+            list.Add(b17);
+
             return list;
         }
 
@@ -1297,10 +1335,14 @@ line six - foxtrot";
             PrepareFixture(solutionRoot, scenario);
 
             var originals = ApplyMutations(solutionRoot, scenario);
-            var sw = Stopwatch.StartNew();
+            var sw = new Stopwatch();
             string json;
             try
             {
+                if (scenario.BuildInProgress)
+                    Assert.AreEqual("OK", await client.SendCommandAsync("StartBuild", ct), scenario.Id + ": StartBuild IPC command failed");
+
+                sw.Start();
                 var escapedPrompt = Uri.EscapeDataString(scenario.Prompt);
                 var command = "RunSubAgent|" + scenario.AgentId + "|" + escapedPrompt;
 
@@ -1311,6 +1353,9 @@ line six - foxtrot";
                 sw.Stop();
                 RevertMutations(originals);
             }
+
+            if (scenario.BuildInProgress)
+                await WaitForBuildEndAsync(client, ct);
 
             RunResponseDto response = null;
             string parseError = null;
@@ -1323,7 +1368,47 @@ line six - foxtrot";
                 parseError = ex.Message;
             }
 
+            if (!string.IsNullOrEmpty(scenario.ReferenceSymbol))
+                scenario.ExpectedLocations = await GetReferenceLocationsAsync(client, scenario.ReferenceSymbol, ct);
+
             return Evaluate(scenario, response, parseError, sw.Elapsed, solutionRoot);
+        }
+
+        /// <summary>Reads reference coordinates directly from the semantic tool and rejects an incomplete oracle response.</summary>
+        private static async Task<string[]> GetReferenceLocationsAsync(IpcClient client, string symbolName, CancellationToken ct)
+        {
+            var command = "RunTool|get_symbol_info|" + Uri.EscapeDataString(symbolName) + "||true|200";
+            var json = await client.SendCommandAsync(command, TimeSpan.FromMinutes(2), ct);
+            var response = JObject.Parse(json);
+            if (response.Value<bool?>("success") != true)
+                throw new InvalidOperationException("Reference oracle failed for '" + symbolName + "': " + json);
+
+            var locations = new List<string>();
+            foreach (var file in response["results"])
+            {
+                foreach (var match in file["matches"])
+                    locations.Add((string)file["file_path"] + ":" + (int)match["line"]);
+            }
+
+            if (locations.Count != response.Value<int?>("total_references"))
+                throw new InvalidOperationException("Reference oracle is incomplete for '" + symbolName + "'. The benchmark needs every reference before it can score the answer.");
+
+            return locations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        /// <summary>Waits until the build of a <see cref="Scenario.BuildInProgress"/> scenario ends, so the next scenario finds VS free.</summary>
+        private static async Task WaitForBuildEndAsync(IpcClient client, CancellationToken ct)
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                var response = await client.SendCommandAsync("RunTool|build_solution", TimeSpan.FromMinutes(5), ct);
+                if (response.IndexOf("already in progress", StringComparison.OrdinalIgnoreCase) < 0)
+                    return;
+
+                await Task.Delay(2000, ct);
+            }
+
+            throw new TimeoutException("The build started by StartBuild did not end within 2 minutes.");
         }
 
         private static BenchmarkResult Evaluate(

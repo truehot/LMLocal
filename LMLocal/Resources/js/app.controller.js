@@ -228,6 +228,10 @@ class AppController {
 
         bridgeMessageHandler.onProjectInstructionsChanged.on(() => this._refreshProjectInstructions());
 
+        bridgeMessageHandler.onSolutionChanged.on(async (opened) => {
+            await appManager.onSolutionChanged(opened);
+        });
+
         inputComponent.onTabChanged.on(async (tabId) => {
             return await appDataService.updateInstructionsSelectedTabAsync(tabId);
         });
@@ -312,6 +316,18 @@ class AppController {
                     settingsDialog.onSave.on(async (settings) => {
                         return await appDataService.updateSettingsAsync(settings);
                     });
+                    settingsDialog.onGetKeyProtection.on(async () => {
+                        return await appDataService.getApiKeyProtectionStatusAsync();
+                    });
+                    settingsDialog.onSetKeyProtection.on(async (payload) => {
+                        return await appDataService.setApiKeyProtectionAsync(payload && payload.protect);
+                    });
+                    settingsDialog.onGetEarlierHistory.on(async () => {
+                        return await appDataService.getEarlierHistoryStateAsync();
+                    });
+                    settingsDialog.onImportEarlierHistory.on(async () => {
+                        return await appDataService.importEarlierHistoryAsync();
+                    });
                     menuComponent.hideMenu();
                     await settingsDialog.show();
                     return true;
@@ -343,7 +359,13 @@ class AppController {
                 case 'open-providers':
                     const providersDialog = new ProvidersDialog();
                     providersDialog.onLoad.on(async () => {
-                        return await appDataService.getProvidersAsync();
+                        const providers = await appDataService.getProvidersAsync();
+                        const settings = settingsStore.getState();
+                        return {
+                            ...providers,
+                            Provider: settings.Provider,
+                            ProviderId: settings.ProviderId
+                        };
                     });
                     providersDialog.onTestConnection.on(async (provider) => {
                         return await appDataService.testConnectionAsync(provider);
@@ -356,8 +378,8 @@ class AppController {
                     return true;
                 case 'open-chat-history':
                     const chatHistoryDialog = new ChatHistoryDialog();
-                    chatHistoryDialog.onLoadSessions.on(async () => {
-                        return await appDataService.getChatSessionsAsync();
+                    chatHistoryDialog.onLoadSessions.on(async (solutionKey, withSolutions) => {
+                        return await appDataService.getChatSessionsAsync(solutionKey, withSolutions);
                     });
                     chatHistoryDialog.onLoadSession.on(async (sessionId) => {
                         return await appManager.performLoadSession(sessionId);

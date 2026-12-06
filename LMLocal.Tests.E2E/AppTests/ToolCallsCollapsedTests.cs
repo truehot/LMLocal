@@ -36,6 +36,9 @@ public class ToolCallsCollapsedTests : AppTestBase
         var title = Page.Locator(".collapsible-title");
         await Expect(title).ToHaveTextAsync("In Progress...", new() { Timeout = 2000 });
 
+        // From the first tool call on, the header names what the tool does instead of the idle title.
+        await Expect(title).ToContainTextAsync("Reading code", new() { Timeout = 5000 });
+
         // Nothing opens the group by itself while the rounds arrive: no layout jump.
         var block = Page.Locator(BlockSelector);
         for (var i = 0; i < 5; i++)
@@ -44,9 +47,6 @@ public class ToolCallsCollapsedTests : AppTestBase
             Assert.That(isExpanded, Is.False, "The group must not open itself while the model works");
             await Page.WaitForTimeoutAsync(80);
         }
-
-        // From the first tool call on, the header names what the tool does instead of the idle title.
-        await Expect(title).ToContainTextAsync("Reading code", new() { Timeout = 5000 });
 
         await Expect(Page.Locator(ContentSelector)).ToBeHiddenAsync(new() { Timeout = 2000 });
     }

@@ -7,14 +7,10 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
 {
     /// <summary>
-    /// Reduces a logged message to what is worth searching: the user's own words, the answer text, and the file paths named there.
-    /// The fence format itself is read by <see cref="MarkdownCodeBlockFormatter"/>, which also writes it.
+    /// Reduces a logged message to what is worth searching: the prose, the file paths named there and the title of an attached document.
     /// </summary>
     internal static class ChatHistoryTurnProjector
     {
-        /// <summary>Separator <c>ChatHistoryManager.ConsolidateLastExchangeAsync</c> puts between the question and the tool-result dump.</summary>
-        private const string ToolResultsSeparator = "\n\n---\n\n## Tool Results";
-
         /// <summary>Line of the consolidated tool-result dump that lists the files changed in the step.</summary>
         private const string ChangedFilesPrefix = "Changed in this step (re-read before use):";
 
@@ -31,53 +27,58 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
             RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         /// <summary>
-        /// Splits a logged user message into the user's own text (every fenced block removed, inline code kept) and the paths
-        /// of the files inserted into it (file fences and the "Changed in this step" line of a consolidated message).
+        /// Fills the question side of the turn: the user's own text without fenced blocks, the attached and changed files and the document title.
         /// </summary>
-        public static void ProjectQuestion(string raw, out string question, out List<string> files)
+        public static void ProjectQuestion(string raw, ChatHistoryTurn turn)
         {
-            files = new List<string>();
+            if (turn == null)
+                return;
+
+            turn.Question = string.Empty;
+            turn.QuestionFiles = new List<string>();
+            turn.DocTitle = null;
 
             if (string.IsNullOrEmpty(raw))
-            {
-                question = string.Empty;
                 return;
-            }
 
             string text = KnowledgeScorer.NormalizeLineEndings(raw);
 
-            int separator = text.IndexOf(ToolResultsSeparator, StringComparison.Ordinal);
+            int separator = text.IndexOf(ChatMessagePlaceholders.ToolResultsSeparator, StringComparison.Ordinal);
             if (separator >= 0)
             {
-                CollectChangedFiles(text.Substring(separator + ToolResultsSeparator.Length), files);
+                CollectChangedFiles(text.Substring(separator + ChatMessagePlaceholders.ToolResultsSeparator.Length), turn);
                 text = text.Substring(0, separator);
             }
 
-            text = MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, files);
-            question = text.Trim();
+            var documentTitles = new List<string>();
+            text = MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, turn.QuestionFiles, documentTitles);
+
+            turn.DocTitle = documentTitles.Count > 0 ? documentTitles[0] : null;
+            turn.Question = text.Trim();
         }
 
         /// <summary>
-        /// Splits a logged assistant answer into its prose (every fenced block removed, inline code kept) and the paths the prose names.
+        /// Fills the answer side of the turn: its prose (every fenced block removed, inline code kept) and the paths the prose names.
         /// </summary>
-        public static void ProjectAnswer(string raw, out string answer, out List<string> files)
+        public static void ProjectAnswer(string raw, ChatHistoryTurn turn)
         {
-            files = new List<string>();
+            if (turn == null)
+                return;
+
+            turn.Answer = string.Empty;
+            turn.AnswerFiles = new List<string>();
 
             if (string.IsNullOrEmpty(raw))
-            {
-                answer = string.Empty;
                 return;
-            }
 
-            answer = MarkdownCodeBlockFormatter.RemoveCodeBlocks(KnowledgeScorer.NormalizeLineEndings(raw)).Trim();
-            CollectPaths(answer, files);
+            turn.Answer = MarkdownCodeBlockFormatter.RemoveCodeBlocks(KnowledgeScorer.NormalizeLineEndings(raw)).Trim();
+            CollectPaths(turn.Answer, turn.AnswerFiles);
         }
 
         /// <summary>
-        /// Adds the paths of the "Changed in this step" line of a consolidated tool-result dump.
+        /// Adds the files of the "Changed in this step" line of a consolidated tool-result dump; a path marked deleted is recorded as removed, not as changed.
         /// </summary>
-        private static void CollectChangedFiles(string dump, List<string> files)
+        private static void CollectChangedFiles(string dump, ChatHistoryTurn turn)
         {
             if (string.IsNullOrEmpty(dump))
                 return;
@@ -92,10 +93,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
                 foreach (string item in list.Split(','))
                 {
                     string path = item.Trim();
-                    if (path.EndsWith(DeletedSuffix, StringComparison.Ordinal))
+                    bool deleted = path.EndsWith(DeletedSuffix, StringComparison.Ordinal);
+                    if (deleted)
                         path = path.Substring(0, path.Length - DeletedSuffix.Length).Trim();
 
-                    AddUnique(files, path);
+                    AddUnique(turn.QuestionFiles, path);
+
+                    if (deleted)
+                        AddUnique(turn.DeletedFiles, path);
+                    else
+                        AddUnique(turn.ChangedFiles, path);
                 }
             }
         }

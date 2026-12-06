@@ -118,20 +118,23 @@ namespace LMLocal.Tests.Unit.Infrastructure
             ISettingsManager settings,
             IFileSystem fileSystem,
             IFileLockManager locks = null,
-            Func<string> solutionDirectory = null)
+            Func<string> solutionDirectory = null,
+            Func<string> solutionFile = null)
         {
             return new UsageStore(
                 settings,
                 fileSystem,
                 locks ?? new FakeLockManager(),
-                solutionDirectory ?? (() => null));
+                solutionDirectory ?? (() => null),
+                solutionFile ?? (() => null));
         }
 
         private static UsageRecord Record(
             DateTime timestampUtc,
             string sessionId = "session-1",
             string title = null,
-            string solutionDir = null)
+            string solutionDir = null,
+            string solutionFile = null)
         {
             return new UsageRecord
             {
@@ -142,6 +145,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 Origin = UsageOrigins.Chat,
                 Title = title,
                 SolutionDir = solutionDir,
+                SolutionFile = solutionFile,
                 Provider = "lmstudio",
                 BaseUrl = "http://localhost:1234",
                 Model = "qwen3-coder-30b",
@@ -227,6 +231,68 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(parsed, Is.Not.Null);
             Assert.That(parsed.SolutionDir, Is.Null, "Older records simply carry no solution folder.");
+        }
+
+        [Test]
+        public void Serializer_WritesAndReadsTheSolutionFile()
+        {
+            UsageRecord original = Record(
+                new DateTime(2026, 11, 20, 10, 15, 2, DateTimeKind.Utc),
+                solutionDir: @"C:\Work\Solution",
+                solutionFile: @"C:\Work\Solution\LMLocal.sln");
+
+            UsageRecord parsed = UsageRecordSerializer.ParseLine(UsageRecordSerializer.BuildLine(original));
+
+            Assert.That(parsed.SolutionDir, Is.EqualTo(@"C:\Work\Solution"));
+            Assert.That(parsed.SolutionFile, Is.EqualTo(@"C:\Work\Solution\LMLocal.sln"));
+        }
+
+        [Test]
+        public void Serializer_LineWithoutSolutionFile_ReadsNull()
+        {
+            // The solution folder alone is all a line written before the file was recorded carries.
+            UsageRecord parsed = UsageRecordSerializer.ParseLine(
+                "{\"ts\":\"2026-11-20T10:15:02Z\",\"session_id\":\"session-1\",\"solution_dir\":\"C:\\\\Work\\\\Solution\"}");
+
+            Assert.That(parsed.SolutionDir, Is.EqualTo(@"C:\Work\Solution"));
+            Assert.That(parsed.SolutionFile, Is.Null);
+        }
+
+        [Test]
+        public async Task Append_FillsTheSolutionFileFromTheProvider()
+        {
+            var settings = new AppSettings { EnableChatLogging = true };
+            Mock<IFileSystem> fileSystem = CreateFileSystem();
+            UsageStore store = CreateStore(
+                CreateSettings(settings).Object,
+                fileSystem.Object,
+                solutionDirectory: () => @"C:\Work\Solution",
+                solutionFile: () => @"C:\Work\Solution\LMLocal.sln");
+
+            await store.AppendAsync(Record(DateTime.UtcNow));
+
+            IReadOnlyList<UsageRecord> records = await store.ReadAsync(DateTime.UtcNow.AddHours(-1));
+
+            Assert.That(records.Single().SolutionFile, Is.EqualTo(@"C:\Work\Solution\LMLocal.sln"),
+                "The store stamps the file of the solution that was open when the record was written.");
+        }
+
+        [Test]
+        public async Task Append_KeepsTheSolutionFileThatIsAlreadySet()
+        {
+            var settings = new AppSettings { EnableChatLogging = true };
+            Mock<IFileSystem> fileSystem = CreateFileSystem();
+            UsageStore store = CreateStore(
+                CreateSettings(settings).Object,
+                fileSystem.Object,
+                solutionFile: () => @"C:\Work\Other\Other.sln");
+
+            await store.AppendAsync(Record(DateTime.UtcNow, solutionFile: @"C:\Work\Solution\LMLocal.sln"));
+
+            IReadOnlyList<UsageRecord> records = await store.ReadAsync(DateTime.UtcNow.AddHours(-1));
+
+            Assert.That(records.Single().SolutionFile, Is.EqualTo(@"C:\Work\Solution\LMLocal.sln"),
+                "A writer that knows the solution of its request wins over the one that happens to be open now.");
         }
 
         [Test]
@@ -479,6 +545,48 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(records, Is.Empty,
                 "The leading window is bounded on purpose: a session silent for more than it is no longer found by Current.");
+        }
+
+        [Test]
+        public async Task ReadSessionAsync_WithCreationMonth_ReadsThroughEmptyMonths()
+        {
+            var settings = new AppSettings { EnableChatLogging = true };
+            Mock<IFileSystem> fileSystem = CreateFileSystem();
+            UsageStore store = CreateStore(CreateSettings(settings).Object, fileSystem.Object);
+
+            DateTime nowUtc = DateTime.UtcNow;
+            DateTime startOfMonth = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            DateTime created = startOfMonth.AddMonths(-5).AddHours(10);
+
+            await store.AppendAsync(Record(startOfMonth.AddHours(10), "session-1"));
+            await store.AppendAsync(Record(created, "session-1"));
+
+            IReadOnlyList<UsageRecord> records = await store.ReadSessionAsync("session-1", created);
+
+            Assert.That(records.Count, Is.EqualTo(2),
+                "With the month the session was created in, the empty months in between do not end the search.");
+        }
+
+        [Test]
+        public async Task ReadSessionAsync_WithCreationMonth_DoesNotReadMonthsBeforeIt()
+        {
+            var settings = new AppSettings { EnableChatLogging = true };
+            Mock<IFileSystem> fileSystem = CreateFileSystem();
+            UsageStore store = CreateStore(CreateSettings(settings).Object, fileSystem.Object);
+
+            DateTime nowUtc = DateTime.UtcNow;
+            DateTime startOfMonth = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            await store.AppendAsync(Record(startOfMonth.AddMonths(-2).AddHours(10), "session-1"));
+            await store.AppendAsync(Record(startOfMonth.AddHours(10), "session-1"));
+
+            IReadOnlyList<UsageRecord> records = await store.ReadSessionAsync("session-1", startOfMonth.AddHours(1));
+
+            Assert.That(records.Count, Is.EqualTo(1));
+            fileSystem.Verify(
+                f => f.ReadAllTextWithSharedReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                Times.Once,
+                "A session created this month reads this month only.");
         }
 
         [Test]

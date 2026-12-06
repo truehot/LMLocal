@@ -151,8 +151,8 @@ public class GfmMarkdownTests : PageTest
         // Fenced code block
         await Expect(Page.Locator(".ai-message pre code")).ToContainTextAsync("print('hello')");
 
-        // Image rendered with correct src and alt
-        await Expect(Page.Locator(".ai-message img[alt='Alt text']")).ToBeVisibleAsync();
+        // Image stays text and is not loaded
+        await Expect(Page.Locator(".ai-message p", new() { HasText = "![Alt text](https://via.placeholder.com/150)" })).ToBeVisibleAsync();
 
         // Reference link resolved
         await Expect(Page.Locator(".ai-message a[href='https://github.com']")).ToBeVisibleAsync();

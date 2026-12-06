@@ -40,7 +40,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         }
 
         /// <summary>Most lines of a marker the model did not see that <see cref="ReadResolveRule.ExtendedWithinFile"/> still expands.</summary>
-        internal const int MaxUnreadLines = 200;
+        internal const int MaxUnreadLines = 400;
 
         /// <summary>
         /// Resolves a marker (path + range) against the ledger.

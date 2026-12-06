@@ -7,7 +7,7 @@ public class StreamingTests : AppTestBase
     [Category("Chat")]
     public async Task StatusText_ShowsGeneratingWhileStreaming()
     {
-        await GotoWithMockAsync("webview-mock-streaming.js");
+        await GotoWithMockAsync("webview-mock-persistent-streaming.js");
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 

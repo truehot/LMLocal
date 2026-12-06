@@ -61,8 +61,8 @@ class AppDataService {
         return await bridgeClient.getCurrentChatHistoryAsync();
     }
 
-    async getChatSessionsAsync() {
-        return await bridgeClient.getChatSessionsAsync();
+    async getChatSessionsAsync(solutionKey, withSolutions) {
+        return await bridgeClient.getChatSessionsAsync(solutionKey, withSolutions);
     }
 
     async getChatSessionByIdAsync(sessionId) {
@@ -187,6 +187,22 @@ class AppDataService {
         }
 
         return result;
+    }
+
+    async getApiKeyProtectionStatusAsync() {
+        return await bridgeClient.getApiKeyProtectionStatusAsync();
+    }
+
+    async setApiKeyProtectionAsync(protect) {
+        return await bridgeClient.setApiKeyProtectionAsync(protect);
+    }
+
+    async getEarlierHistoryStateAsync() {
+        return await bridgeClient.getEarlierHistoryStateAsync();
+    }
+
+    async importEarlierHistoryAsync() {
+        return await bridgeClient.importEarlierHistoryAsync();
     }
 
     async getInstructionsAsync() {

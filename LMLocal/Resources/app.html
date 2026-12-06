@@ -323,6 +323,7 @@
                 <button type="button" class="tab-btn" data-tab="tools" role="tab" aria-selected="false">Tools &amp; Context</button>
                 <button type="button" class="tab-btn" data-tab="chat" role="tab" aria-selected="false">Chat</button>
                 <button type="button" class="tab-btn" data-tab="visual-studio" role="tab" aria-selected="false">Visual Studio</button>
+                <button type="button" class="tab-btn" data-tab="api-keys" role="tab" aria-selected="false">API Keys</button>
             </aside>
             <div class="modal-body">
                 <form id="settings-form">
@@ -365,6 +366,7 @@
                                     </svg>
                                 </button>
                             </div>
+                            <span class="settings-description api-key-unreadable" id="settings-api-key-unreadable" hidden></span>
                         </div>
                         <div class="settings-group">
                             <label for="trusted-server-certifiate-path" class="settings-label">Trusted server certificate</label>
@@ -544,9 +546,15 @@
                                 <input type="checkbox" data-setting="AutoLoadLastHistory">
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Auto-load last history on startup</span>
-                                    <span class="checkbox-description">Automatically restores the most recent conversation from saved history (excluding tool execution steps).</span>
+                                    <span class="checkbox-description">Automatically restores the most recent conversation of the open solution from saved history (excluding tool execution steps).</span>
                                 </span>
                             </label>
+                        </div>
+                        <div class="settings-group" id="earlier-history-block" data-depends-on="EnableChatLogging" hidden>
+                            <span class="settings-label">Chat history of earlier versions</span>
+                            <span class="settings-description">Conversations saved by earlier versions of LM Local are not shown until you import them.</span>
+                            <button type="button" id="earlier-history-import" class="btn-secondary btn-small">Import</button>
+                            <span class="settings-description" id="earlier-history-status"></span>
                         </div>
                         <div class="settings-group checkbox-group">
                             <label class="checkbox-container">
@@ -618,6 +626,41 @@
                                     </span>
                                 </span>
                             </label>
+                        </div>
+                    </section>
+                    <section class="tab-content" data-tab="api-keys" role="tabpanel">
+                        <div class="settings-section-title">API keys on disk</div>
+                        <div class="settings-group">
+                            <span class="settings-description">Both options store API keys in local JSON files.</span>
+                            <div class="radio-card-group" role="radiogroup" aria-label="API key storage">
+                                <label class="radio-card">
+                                    <input type="radio" name="api-key-mode" id="api-key-mode-plain">
+                                    <span class="radio-card-content">
+                                        <span class="radio-card-header">
+                                            <span class="radio-card-indicator"></span>
+                                            <span class="radio-card-title">Plain text</span>
+                                        </span>
+                                        <span class="radio-card-description">
+                                            Stores keys unencrypted. Easy to move to another computer, but readable by anyone who can open the files.
+                                        </span>
+                                    </span>
+                                </label>
+                                <label class="radio-card">
+                                    <input type="radio" name="api-key-mode" id="api-key-mode-dpapi">
+                                    <span class="radio-card-content">
+                                        <span class="radio-card-header">
+                                            <span class="radio-card-indicator"></span>
+                                            <span class="radio-card-title">Windows DPAPI</span>
+                                            <span class="radio-card-badge">Recommended</span>
+                                        </span>
+                                        <span class="radio-card-description">
+                                            Encrypts keys for the current Windows user. Switch to plain text before moving settings to another computer or account.
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                            <span class="settings-description" id="api-key-mode-status"></span>
+                            <div class="settings-note">Changes apply immediately, without clicking Save.</div>
                         </div>
                     </section>
                 </form>
@@ -692,6 +735,7 @@
 
         <div class="modal-toolbar">
             <div class="toolbar-left">
+                <select id="chat-history-solution-select" title="Solution of the sessions"></select>
                 <input type="text" id="chat-history-filter-input" placeholder="Filter sessions..." autocomplete="off">
                 <button id="chat-history-sort-btn" class="ui-icon-btn" title="Sort by date">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" style="fill: none; stroke: currentColor;">
@@ -801,9 +845,14 @@
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5h10M11 9h7M11 13h4M3 17l3 3 3-3M6 18V4" /></svg>
                         </button>
                     </div>
-                    <button type="button" id="provider-add-btn" class="btn-secondary">
-                        + Add Profile
-                    </button>
+                    <div class="toolbar-right">
+                        <button type="button" id="provider-adjust-current-btn" class="btn-secondary" title="Edit the active provider profile, or create one from the active provider">
+                            Adjust Active Provider
+                        </button>
+                        <button type="button" id="provider-add-btn" class="btn-secondary">
+                            + Add Profile
+                        </button>
+                    </div>
                 </div>
 
                 <div class="modal-container">
@@ -868,6 +917,7 @@
                                 </svg>
                             </button>
                         </div>
+                        <span class="settings-description api-key-unreadable" id="settings-custom-api-key-unreadable" hidden></span>
                     </div>
 
                     <div class="settings-group">

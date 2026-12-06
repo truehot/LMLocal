@@ -666,6 +666,22 @@ public class SettingsTests : AppTestBase
 
     [Test]
     [Category("Settings")]
+    public async Task AutoLoadHistory_DescriptionNamesTheOpenSolution()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var description = Page.Locator("#settings-dialog label:has(input[data-setting='AutoLoadLastHistory']) .checkbox-description");
+
+        await Expect(description).ToHaveTextAsync(
+            "Automatically restores the most recent conversation of the open solution from saved history (excluding tool execution steps).");
+    }
+
+    [Test]
+    [Category("Settings")]
     public async Task Save_InvalidFieldOnHiddenTab_SwitchesToItsTab()
     {
         await GotoWithMockAsync("webview-mock.js");
@@ -683,6 +699,182 @@ public class SettingsTests : AppTestBase
         await Expect(Page.Locator("#settings-dialog")).ToBeVisibleAsync(new() { Timeout = 1000 });
         await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='connection']")).ToBeVisibleAsync();
         await Expect(Page.Locator("#settings-dialog .tab-content[data-tab='chat']")).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_HostWithoutTheMethods_BlockHidden()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        await Expect(Page.Locator("#earlier-history-block")).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_WithoutPendingLogs_BlockHidden()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => { window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: false }); }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        await Expect(Page.Locator("#earlier-history-block")).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_WithPendingLogs_ShowsTheBlockAndTheImportButton()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => { window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true }); }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        await Expect(Page.Locator("#earlier-history-block")).ToBeVisibleAsync();
+        await Expect(Page.Locator("#earlier-history-import")).ToHaveTextAsync("Import");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_Import_ShowsImportingAndTheImportedCount()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true });
+            window.__chatSessionOverride.ImportEarlierHistoryAsync = () => new Promise(resolve => setTimeout(
+                () => resolve(JSON.stringify({ imported: 42, nothingToImport: false })), 700));
+        }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+        await Expect(Page.Locator("#earlier-history-block")).ToBeVisibleAsync();
+
+        var importButton = Page.Locator("#earlier-history-import");
+        await importButton.ClickAsync();
+
+        await Expect(importButton).ToHaveTextAsync("Importing…", new() { Timeout = 500 });
+        await Expect(Page.Locator("#earlier-history-status"))
+            .ToHaveTextAsync("Imported 42 conversations. The old log files were moved to ChatHistory_Old.", new() { Timeout = 5000 });
+        await Expect(importButton).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_ImportFailure_ShowsTheErrorAndKeepsTheButton()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true });
+            window.__chatSessionOverride.ImportEarlierHistoryAsync = async () => JSON.stringify({
+                imported: 0, nothingToImport: false, error: 'the old log files could not be read or the session files could not be written'
+            });
+        }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var importButton = Page.Locator("#earlier-history-import");
+        await importButton.ClickAsync();
+
+        await Expect(Page.Locator("#earlier-history-status")).ToHaveTextAsync(
+            "Import failed: the old log files could not be read or the session files could not be written. Nothing was moved; you can try again.",
+            new() { Timeout = 5000 });
+        await Expect(importButton).ToBeVisibleAsync();
+        await Expect(importButton).ToBeEnabledAsync();
+        await Expect(importButton).ToHaveTextAsync("Import");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_NothingLeftToImport_ShowsTheNothingText()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true });
+            window.__chatSessionOverride.ImportEarlierHistoryAsync = async () => JSON.stringify({ imported: 0, nothingToImport: true });
+        }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        await Page.Locator("#earlier-history-import").ClickAsync();
+
+        await Expect(Page.Locator("#earlier-history-status"))
+            .ToHaveTextAsync("Nothing left to import.", new() { Timeout = 5000 });
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_OldLogsLeft_ShowsTheCountAndKeepsTheButton()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true });
+            window.__chatSessionOverride.ImportEarlierHistoryAsync = async () => JSON.stringify({ imported: 3, nothingToImport: false, oldLogsLeft: true });
+        }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var importButton = Page.Locator("#earlier-history-import");
+        await importButton.ClickAsync();
+
+        await Expect(Page.Locator("#earlier-history-status")).ToHaveTextAsync(
+            "Imported 3 conversations. Some old log files could not be moved to ChatHistory_Old; press Import again.",
+            new() { Timeout = 5000 });
+        await Expect(importButton).ToBeVisibleAsync();
+        await Expect(importButton).ToBeEnabledAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task EarlierHistory_OnlyOldLogsLeft_AsksToPressImportAgain()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__chatSessionOverride.GetEarlierHistoryStateAsync = async () => JSON.stringify({ pending: true });
+            window.__chatSessionOverride.ImportEarlierHistoryAsync = async () => JSON.stringify({ imported: 0, nothingToImport: false, oldLogsLeft: true });
+        }");
+
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var importButton = Page.Locator("#earlier-history-import");
+        await importButton.ClickAsync();
+
+        await Expect(Page.Locator("#earlier-history-status")).ToHaveTextAsync(
+            "Some old log files could not be moved to ChatHistory_Old; press Import again.",
+            new() { Timeout = 5000 });
+        await Expect(importButton).ToBeVisibleAsync();
     }
 
     private async Task OpenSettingsDialogAsync()

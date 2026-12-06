@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.WebView.Controllers;
 using Moq;
 using Newtonsoft.Json.Linq;
@@ -14,13 +18,23 @@ namespace LMLocal.Tests.Unit.Infrastructure
     public class ChatSessionControllerTests
     {
         private Mock<IChatHistoryManager> _chatHistoryManagerMock;
+        private Mock<IChatPersistenceService> _chatPersistenceServiceMock;
+        private Mock<ISearchResultCache> _searchResultCacheMock;
         private ChatSessionController _controller;
 
         [SetUp]
         public void SetUp()
         {
             _chatHistoryManagerMock = new Mock<IChatHistoryManager>();
-            _controller = new ChatSessionController(_chatHistoryManagerMock.Object);
+            _chatPersistenceServiceMock = new Mock<IChatPersistenceService>();
+            _chatPersistenceServiceMock
+                .Setup(p => p.ListSolutionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<SolutionListing>());
+            _searchResultCacheMock = new Mock<ISearchResultCache>();
+            _controller = new ChatSessionController(
+                _chatHistoryManagerMock.Object,
+                _chatPersistenceServiceMock.Object,
+                _searchResultCacheMock.Object);
         }
 
         [TearDown]
@@ -28,12 +42,134 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             _controller = null;
             _chatHistoryManagerMock = null;
+            _chatPersistenceServiceMock = null;
+            _searchResultCacheMock = null;
         }
 
         [Test]
         public void Constructor_NullHistoryManager_Throws()
         {
-            Assert.That(() => new ChatSessionController(null), Throws.ArgumentNullException);
+            Assert.That(
+                () => new ChatSessionController(null, _chatPersistenceServiceMock.Object, _searchResultCacheMock.Object),
+                Throws.ArgumentNullException);
+        }
+
+        [Test]
+        public void Constructor_NullPersistenceService_Throws()
+        {
+            Assert.That(
+                () => new ChatSessionController(_chatHistoryManagerMock.Object, null, _searchResultCacheMock.Object),
+                Throws.ArgumentNullException);
+        }
+
+        [Test]
+        public void Constructor_NullSearchResultCache_Throws()
+        {
+            Assert.That(
+                () => new ChatSessionController(_chatHistoryManagerMock.Object, _chatPersistenceServiceMock.Object, null),
+                Throws.ArgumentNullException);
+        }
+
+        [Test]
+        public async Task GetEarlierHistoryStateAsync_WithHourlyLogs_ReportsPending()
+        {
+            _chatPersistenceServiceMock.Setup(p => p.HasEarlierVersionLogs()).Returns(true);
+
+            var result = JObject.Parse(await _controller.GetEarlierHistoryStateAsync());
+
+            Assert.That((bool)result["pending"], Is.True);
+        }
+
+        [Test]
+        public async Task GetEarlierHistoryStateAsync_WithoutHourlyLogs_ReportsNoPending()
+        {
+            _chatPersistenceServiceMock.Setup(p => p.HasEarlierVersionLogs()).Returns(false);
+
+            var result = JObject.Parse(await _controller.GetEarlierHistoryStateAsync());
+
+            Assert.That((bool)result["pending"], Is.False);
+        }
+
+        [Test]
+        public async Task GetEarlierHistoryStateAsync_WhenThrows_ReportsNoPending()
+        {
+            _chatPersistenceServiceMock.Setup(p => p.HasEarlierVersionLogs()).Throws<InvalidOperationException>();
+
+            var result = JObject.Parse(await _controller.GetEarlierHistoryStateAsync());
+
+            Assert.That((bool)result["pending"], Is.False);
+        }
+
+        [Test]
+        public async Task ImportEarlierHistoryAsync_ReturnsTheNumberOfImportedSessions()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.ImportEarlierVersionLogsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ChatHistoryImportResult.Done(42));
+
+            var result = JObject.Parse(await _controller.ImportEarlierHistoryAsync());
+
+            Assert.That(result["error"], Is.Null);
+            Assert.That((int)result["imported"], Is.EqualTo(42));
+            Assert.That((bool)result["nothingToImport"], Is.False);
+            Assert.That((bool)result["oldLogsLeft"], Is.False);
+            _searchResultCacheMock.Verify(cache => cache.Clear(), Times.Once);
+        }
+
+        [Test]
+        public async Task ImportEarlierHistoryAsync_OldLogsLeft_ReportsThem_AndDropsTheSearchCache()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.ImportEarlierVersionLogsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ChatHistoryImportResult.Done(3, oldLogsLeft: true));
+
+            var result = JObject.Parse(await _controller.ImportEarlierHistoryAsync());
+
+            Assert.That(result["error"], Is.Null);
+            Assert.That((int)result["imported"], Is.EqualTo(3));
+            Assert.That((bool)result["oldLogsLeft"], Is.True);
+            _searchResultCacheMock.Verify(cache => cache.Clear(), Times.Once);
+        }
+
+        [Test]
+        public async Task ImportEarlierHistoryAsync_NothingLeftToImport_KeepsTheSearchCache()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.ImportEarlierVersionLogsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ChatHistoryImportResult.Nothing());
+
+            var result = JObject.Parse(await _controller.ImportEarlierHistoryAsync());
+
+            Assert.That(result["error"], Is.Null);
+            Assert.That((int)result["imported"], Is.Zero);
+            Assert.That((bool)result["nothingToImport"], Is.True);
+            _searchResultCacheMock.Verify(cache => cache.Clear(), Times.Never);
+        }
+
+        [Test]
+        public async Task ImportEarlierHistoryAsync_WhenTheImportFails_ReturnsTheError_AndKeepsTheSearchCache()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.ImportEarlierVersionLogsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ChatHistoryImportResult.Failed("the old log files could not be read or the session files could not be written"));
+
+            var result = JObject.Parse(await _controller.ImportEarlierHistoryAsync());
+
+            Assert.That((string)result["error"], Is.EqualTo("the old log files could not be read or the session files could not be written"));
+            Assert.That((int)result["imported"], Is.Zero);
+            _searchResultCacheMock.Verify(cache => cache.Clear(), Times.Never);
+        }
+
+        [Test]
+        public async Task ImportEarlierHistoryAsync_WhenThrows_ReturnsTheFailure()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.ImportEarlierVersionLogsAsync(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("boom"));
+
+            var result = JObject.Parse(await _controller.ImportEarlierHistoryAsync());
+
+            Assert.That((string)result["error"], Is.EqualTo("boom"));
         }
 
         [Test]
@@ -59,7 +195,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That((string)result["messages"][0]["role"], Is.EqualTo("user"));
             Assert.That((string)result["messages"][0]["content"], Is.EqualTo("hello"));
             Assert.That((string)result["messages"][1]["role"], Is.EqualTo("assistant"));
-            Assert.That((string)result["messages"][1]["content"], Is.EqualTo("hi"));
+            Assert.That(result["messages"][1]["content"].Type, Is.EqualTo(JTokenType.Null), "a step carries no text");
             Assert.That((string)result["messages"][1]["toolCalls"][0]["id"], Is.EqualTo("call_1"));
         }
 
@@ -132,13 +268,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public async Task GetChatSessionsAsync_ReturnsJsonWithSessions()
         {
             _chatHistoryManagerMock
-                .Setup(h => h.GetChatSessionsAsync(It.IsAny<int>()))
+                .Setup(h => h.GetChatSessionsAsync(It.IsAny<string>()))
                 .ReturnsAsync(new List<ChatSessionSummary>
                 {
                     new ChatSessionSummary { SessionId = "s1", Prompt = "hello", Timestamp = "2025-01-01T00:00:00Z", MessageCount = 2 }
                 });
 
-            var json = await _controller.GetChatSessionsAsync();
+            var json = await _controller.GetChatSessionsAsync(null, true);
             var result = JObject.Parse(json);
 
             Assert.That(result["sessions"], Has.Count.EqualTo(1));
@@ -148,13 +284,157 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
+        public async Task GetChatSessionsAsync_ReadsTheFolderOfTheKey()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync("9f2c4a1b"))
+                .ReturnsAsync(new List<ChatSessionSummary> { new ChatSessionSummary { SessionId = "s1", Prompt = "hello" } });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync("9f2c4a1b", true));
+
+            Assert.That(result["sessions"], Has.Count.EqualTo(1));
+            _chatHistoryManagerMock.Verify(h => h.GetChatSessionsAsync("9f2c4a1b"), Times.Once);
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_WithAnEmptyKey_ReadsEveryFolder()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(null))
+                .ReturnsAsync(new List<ChatSessionSummary>());
+
+            await _controller.GetChatSessionsAsync(string.Empty, true);
+
+            _chatHistoryManagerMock.Verify(h => h.GetChatSessionsAsync(null), Times.Once,
+                "the key of the selection of all solutions reads every folder");
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_WithTheKeyOfTheOpenSolution_ReadsTheFolderOfThatSolution()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.CurrentSolution)
+                .Returns(new SolutionListing { Key = "9f2c4a1b", Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln" });
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync("9f2c4a1b"))
+                .ReturnsAsync(new List<ChatSessionSummary>());
+
+            await _controller.GetChatSessionsAsync(ChatSessionController.CurrentSolutionKey, true);
+
+            _chatHistoryManagerMock.Verify(h => h.GetChatSessionsAsync("9f2c4a1b"), Times.Once,
+                "the dialog does not know the folder of the open solution yet");
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_WithTheKeyOfTheOpenSolution_WithoutASolution_ReadsEveryFolder()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(null))
+                .ReturnsAsync(new List<ChatSessionSummary>());
+
+            await _controller.GetChatSessionsAsync(ChatSessionController.CurrentSolutionKey, true);
+
+            _chatHistoryManagerMock.Verify(h => h.GetChatSessionsAsync(null), Times.Once);
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_CarriesTheSolutionOfTheSession()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(It.IsAny<string>()))
+                .ReturnsAsync(new List<ChatSessionSummary>
+                {
+                    new ChatSessionSummary
+                    {
+                        SessionId = "s1",
+                        Prompt = "hello",
+                        Solution = new SolutionIdentity { Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln" }
+                    }
+                });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync(null, true));
+
+            Assert.That((string)result["sessions"][0]["solution"]["name"], Is.EqualTo("LMLocal"));
+            Assert.That((string)result["sessions"][0]["solution"]["path"], Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"));
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_SessionWithoutSolution_HasNoSolution()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(It.IsAny<string>()))
+                .ReturnsAsync(new List<ChatSessionSummary> { new ChatSessionSummary { SessionId = "s1", Prompt = "hello" } });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync(null, true));
+
+            Assert.That(result["sessions"][0]["solution"].Type, Is.EqualTo(JTokenType.Null), "a session that records no solution shows no badge");
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_CarriesTheOpenSolutionAndTheSolutionsOfTheSelection()
+        {
+            _chatPersistenceServiceMock
+                .Setup(p => p.CurrentSolution)
+                .Returns(new SolutionListing { Key = "9f2c4a1b", Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln" });
+            _chatPersistenceServiceMock
+                .Setup(p => p.ListSolutionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<SolutionListing>
+                {
+                    new SolutionListing { Key = "1a2b3c4d", Name = "BuildFixture", Path = @"D:\Work\build\BuildFixture.sln" },
+                    new SolutionListing { Key = "9f2c4a1b", Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln" }
+                });
+
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(null))
+                .ReturnsAsync(new List<ChatSessionSummary> { new ChatSessionSummary { SessionId = "s1", Prompt = "hello" } });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync(null, true));
+
+            Assert.That((string)result["currentSolution"]["key"], Is.EqualTo("9f2c4a1b"));
+            Assert.That((string)result["currentSolution"]["name"], Is.EqualTo("LMLocal"));
+            Assert.That((string)result["currentSolution"]["path"], Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"));
+            Assert.That(result["solutions"].Select(solution => (string)solution["name"]), Is.EqualTo(new[] { "BuildFixture", "LMLocal" }));
+            Assert.That((string)result["solutions"][0]["key"], Is.EqualTo("1a2b3c4d"));
+            _chatPersistenceServiceMock.Verify(p => p.ListSolutionsAsync(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_WithoutTheSolutions_SkipsTheListing()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync("9f2c4a1b"))
+                .ReturnsAsync(new List<ChatSessionSummary> { new ChatSessionSummary { SessionId = "s1", Prompt = "hello" } });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync("9f2c4a1b", false));
+
+            Assert.That(result["sessions"], Has.Count.EqualTo(1), "the cards of the chosen folder are carried");
+            Assert.That(result["solutions"], Has.Count.EqualTo(0));
+            Assert.That(result["currentSolution"].Type, Is.EqualTo(JTokenType.Null));
+            _chatPersistenceServiceMock.Verify(p => p.ListSolutionsAsync(It.IsAny<CancellationToken>()), Times.Never,
+                "the dialog keeps the selection it already shows");
+        }
+
+        [Test]
+        public async Task GetChatSessionsAsync_WithoutAnOpenSolution_CarriesNoCurrentSolution()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetChatSessionsAsync(null))
+                .ReturnsAsync(new List<ChatSessionSummary> { new ChatSessionSummary { SessionId = "s1", Prompt = "hello" } });
+
+            var result = JObject.Parse(await _controller.GetChatSessionsAsync(null, true));
+
+            Assert.That(result["currentSolution"].Type, Is.EqualTo(JTokenType.Null));
+            Assert.That(result["sessions"], Has.Count.EqualTo(1), "the cards are carried without an open solution");
+        }
+
+        [Test]
         public async Task GetChatSessionsAsync_WhenThrows_ReturnsEmptyJson()
         {
             _chatHistoryManagerMock
-                .Setup(h => h.GetChatSessionsAsync(It.IsAny<int>()))
+                .Setup(h => h.GetChatSessionsAsync(It.IsAny<string>()))
                 .ThrowsAsync(new InvalidOperationException("boom"));
 
-            var json = await _controller.GetChatSessionsAsync();
+            var json = await _controller.GetChatSessionsAsync(null, true);
             var result = JObject.Parse(json);
 
             Assert.That(result["sessions"], Has.Count.EqualTo(0));
@@ -239,7 +519,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public async Task GetChatSessionsAsync_ReturnsSessionModels()
         {
             _chatHistoryManagerMock
-                .Setup(h => h.GetChatSessionsAsync(It.IsAny<int>()))
+                .Setup(h => h.GetChatSessionsAsync(It.IsAny<string>()))
                 .ReturnsAsync(new List<ChatSessionSummary>
                 {
                     new ChatSessionSummary
@@ -259,7 +539,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                     }
                 });
 
-            var json = await _controller.GetChatSessionsAsync();
+            var json = await _controller.GetChatSessionsAsync(null, true);
             var result = JObject.Parse(json);
 
             Assert.That(result["sessions"][0]["models"].ToObject<List<string>>(), Is.EqualTo(new[] { "alpha", "beta" }));
@@ -332,11 +612,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                         ""content"": null,
                         ""toolCallId"": null,
                         ""toolCalls"": [
-                            {
-                                ""id"": ""call_1"",
-                                ""type"": ""function"",
-                                ""function"": { ""name"": ""read_file"", ""arguments"": ""{\""path\"":\""a.cs\""}"" }
-                            }
+                            { ""id"": ""call_1"", ""name"": ""read_file"" }
                         ]
                     }
                 ]
@@ -371,12 +647,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                         ""content"": null,
                         ""toolCallId"": null,
                         ""toolCalls"": [
-                            {
-                                ""id"": ""call_1"",
-                                ""type"": ""function"",
-                                ""function"": { ""name"": ""check_flight"", ""arguments"": ""{\""flight\"":\""AA100\""}"" },
-                                ""extra_content"": { ""google"": { ""thought_signature"": ""sigA"" } }
-                            }
+                            { ""id"": ""call_1"", ""name"": ""check_flight"" }
                         ]
                     }
                 ]
@@ -416,18 +687,40 @@ namespace LMLocal.Tests.Unit.Infrastructure
                         ""content"": null,
                         ""toolCallId"": null,
                         ""toolCalls"": [
-                            {
-                                ""id"": ""call_1"",
-                                ""type"": ""function"",
-                                ""function"": { ""name"": ""read_file"", ""arguments"": ""{\""path\"":\""a.cs\""}"" }
-                            },
-                            {
-                                ""id"": ""call_2"",
-                                ""type"": ""function"",
-                                ""function"": { ""name"": ""list_dir"", ""arguments"": ""{\""path\"":\""src\""}"" }
-                            }
+                            { ""id"": ""call_1"", ""name"": ""read_file"" },
+                            { ""id"": ""call_2"", ""name"": ""list_dir"" }
                         ]
                     }
+                ]
+            }", json);
+        }
+
+        [Test]
+        public async Task GetLastChatSessionAsync_GoldenPayload_ToolResultsAreNotSent()
+        {
+            // The page draws the prompts, the answers and the number of steps: the results of the tool calls never reach it.
+            var json = await GetLastSessionJsonAsync(new List<ChatMessage>
+            {
+                new ChatMessage("user", "q"),
+                new ChatMessage("assistant", "thinking out loud")
+                {
+                    ToolCalls = new List<ChatToolCall> { new ChatToolCall { Id = "call_1", Name = "read_file" } }
+                },
+                new ChatMessage("tool", "file contents", toolCallId: "call_1"),
+                new ChatMessage("assistant", "answer")
+            });
+
+            AssertPayload(@"{
+                ""hasSession"": true,
+                ""messages"": [
+                    { ""role"": ""user"", ""content"": ""q"", ""toolCallId"": null, ""toolCalls"": null },
+                    {
+                        ""role"": ""assistant"",
+                        ""content"": null,
+                        ""toolCallId"": null,
+                        ""toolCalls"": [ { ""id"": ""call_1"", ""name"": ""read_file"" } ]
+                    },
+                    { ""role"": ""assistant"", ""content"": ""answer"", ""toolCallId"": null, ""toolCalls"": null }
                 ]
             }", json);
         }

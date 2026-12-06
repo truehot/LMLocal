@@ -467,6 +467,7 @@ export class ModelSelectorDialog {
                     this.el.providerSelect,
                     allProviders,
                     data,
+                    { showRemovedProvider: true }
                 );
             }
         } catch (err) {

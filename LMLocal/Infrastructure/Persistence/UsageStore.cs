@@ -27,6 +27,9 @@ namespace LMLocal.Infrastructure.Persistence
         /// <summary>How far back a single session is searched, so a lost month cannot stall the dialog.</summary>
         internal const int MaxMonthsBack = 12;
 
+        /// <summary>Months a single session may span when its creation month is known: ten years, far beyond any real conversation.</summary>
+        internal const int MaxMonthsOfOneSession = 120;
+
         /// <summary>
         /// How many empty months the search may pass before it gives up.
         /// </summary>
@@ -41,16 +44,18 @@ namespace LMLocal.Infrastructure.Persistence
         private readonly string _usageDirectory;
         private readonly string _appVersion;
         private readonly Func<string> _solutionDirectory;
+        private readonly Func<string> _solutionFile;
         private readonly ITimeProvider _timeProvider;
 
         /// <summary>
-        /// Store bound to the configured app data folder.
+        /// Store bound to the configured app data folder. <paramref name="solutionDirectory"/> and <paramref name="solutionFile"/> return the solution open at the moment a record is written, which the record then keeps as its label.
         /// </summary>
         public UsageStore(
             ISettingsManager settingsManager,
             IFileSystem fileSystem,
             IFileLockManager fileLockManager,
             Func<string> solutionDirectory,
+            Func<string> solutionFile = null,
             ITimeProvider timeProvider = null)
         {
             if (settingsManager == null)
@@ -66,6 +71,7 @@ namespace LMLocal.Infrastructure.Persistence
             _fileSystem = fileSystem;
             _fileLockManager = fileLockManager;
             _solutionDirectory = solutionDirectory;
+            _solutionFile = solutionFile;
             _timeProvider = timeProvider ?? new SystemTimeProvider();
 
             _usageDirectory = Path.Combine(
@@ -106,6 +112,9 @@ namespace LMLocal.Infrastructure.Persistence
                 if (string.IsNullOrWhiteSpace(record.SolutionDir))
                     record.SolutionDir = CurrentSolutionDirectory();
 
+                if (string.IsNullOrWhiteSpace(record.SolutionFile))
+                    record.SolutionFile = CurrentSolutionFile();
+
                 string filePath = Path.Combine(_usageDirectory, UsageRecordSerializer.BuildFileName(record.Timestamp));
                 byte[] data = Encoding.UTF8.GetBytes(UsageRecordSerializer.BuildLine(record));
 
@@ -142,15 +151,28 @@ namespace LMLocal.Infrastructure.Persistence
         /// </summary>
         private string CurrentSolutionDirectory()
         {
+            return ReadSolution(_solutionDirectory, "folder");
+        }
+
+        /// <summary>
+        /// File of the solution open at write time, or null when none is open; same label rule as the folder.
+        /// </summary>
+        private string CurrentSolutionFile()
+        {
+            return ReadSolution(_solutionFile, "file");
+        }
+
+        private static string ReadSolution(Func<string> provider, string part)
+        {
             try
             {
-                string directory = _solutionDirectory();
+                string value = provider?.Invoke();
 
-                return string.IsNullOrWhiteSpace(directory) ? null : directory;
+                return string.IsNullOrWhiteSpace(value) ? null : value;
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn("UsageStore: failed to read the solution folder", ex);
+                InternalLogger.Warn($"UsageStore: failed to read the solution {part}", ex);
                 return null;
             }
         }
@@ -173,7 +195,7 @@ namespace LMLocal.Infrastructure.Persistence
             return records;
         }
 
-        public async Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<UsageRecord>> ReadSessionAsync(string sessionId, DateTime? createdUtc = null, CancellationToken cancellationToken = default)
         {
             var records = new List<UsageRecord>();
 
@@ -184,6 +206,11 @@ namespace LMLocal.Infrastructure.Persistence
 
             DateTime nowUtc = _timeProvider.UtcNow;
             DateTime month = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            if (createdUtc.HasValue)
+            {
+                return await ReadSessionFromCreationAsync(wanted, month, createdUtc.Value, cancellationToken).ConfigureAwait(false);
+            }
 
             bool foundAny = false;
             int emptyMonths = 0;
@@ -211,6 +238,32 @@ namespace LMLocal.Infrastructure.Persistence
 
                 foundAny = true;
                 records.AddRange(found);
+                month = month.AddMonths(-1);
+            }
+
+            return records;
+        }
+
+        /// <summary>
+        /// Every record of the session from the month it was created in to the current one, reading the months in between even when they hold nothing.
+        /// </summary>
+        private async Task<IReadOnlyList<UsageRecord>> ReadSessionFromCreationAsync(string wanted, DateTime month, DateTime createdUtc, CancellationToken cancellationToken)
+        {
+            var records = new List<UsageRecord>();
+
+            DateTime created = createdUtc.Kind == DateTimeKind.Utc ? createdUtc : createdUtc.ToUniversalTime();
+            DateTime first = new DateTime(created.Year, created.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            for (int i = 0; i < MaxMonthsOfOneSession && month >= first; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                foreach (UsageRecord record in await ReadFileAsync(FilePathOf(month), cancellationToken).ConfigureAwait(false))
+                {
+                    if (string.Equals(UsageIds.Normalize(record.SessionId), wanted, StringComparison.Ordinal))
+                        records.Add(record);
+                }
+
                 month = month.AddMonths(-1);
             }
 

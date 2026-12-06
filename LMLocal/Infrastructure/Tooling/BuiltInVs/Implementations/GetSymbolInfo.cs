@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
@@ -23,8 +25,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     /// <summary>
     /// Tool for retrieving navigation information about a C# symbol:
     /// all declaration sites (definition locations) of every matching symbol and optionally usages (references)
-    /// computed for one selected symbol (the first symbol declared in file_path if provided, otherwise an
-    /// exact case-sensitive name match, else the first case-insensitive match).
+    /// computed for one selected symbol (the declaration at or nearest to the 'file:line' of file_path when it has a line,
+    /// else the first symbol declared in file_path if provided, otherwise an exact case-sensitive name match, else the first case-insensitive match).
     /// </summary>
     internal interface IGetSymbolInfo : IBuiltInTool
     {
@@ -42,6 +44,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         internal const int MaxSymbolNames = 10;
         internal const string SymbolNameParameter = "symbol_name";
         internal const string SymbolNamesParameter = "symbol_names";
+        private static readonly Regex FileLineRegex = new Regex(@"^(?<path>..+):(?<line>[0-9]+)(?:-[0-9]+)?$", RegexOptions.CultureInvariant);
 
         public string ToolName => "get_symbol_info";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
@@ -61,14 +64,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Name = ToolName,
                 Description = "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over search_file_content for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. " +
                     $"Several symbols whose declarations you need: pass them all in 'symbol_names' (up to {MaxSymbolNames}) in ONE call, not one call per symbol; the response has 'symbols', one block per name in request order with its 'symbol_name' and 'definitions' (or its own success=false and error_message). 'symbol_names' returns definitions only: for usages call again with one 'symbol_name'. " +
-                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project; otherwise the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name and file_path is not set, 'note' says whose references these are. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
+                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project, or, with 'file:line' in file_path, the declaration at or nearest to that line (one of several overloads); without file_path, the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name, 'note' says whose references these are and gives the 'file:line' of another one. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
                     Properties = new Dictionary<string, ToolDetails>
                     {
                         { SymbolNameParameter, new ToolDetails { Type = "string", Description = "The name of the symbol to look up, like 'ToolCalls'. 'Type.Member' (like 'ChatMessage.ToolCalls') selects the member of that type. Exact case-sensitive matches are preferred; if none exist, case-insensitive matches are used. Required unless 'symbol_names' is passed." } },
-                        { "file_path", new ToolDetails { Type = "string", Description = "Restricts returned definitions to this file, folder or project of the solution (relative or absolute path, or a project name): only declaration sites inside it are returned. Also selects the reference target — usages are computed for the first symbol declared there. References themselves are still searched across the entire solution." } },
+                        { "file_path", new ToolDetails { Type = "string", Description = "Restricts returned definitions to this file, folder or project of the solution (relative or absolute path, or a project name): only declaration sites inside it are returned. Also selects the reference target — usages are computed for the first symbol declared there; 'file:line' selects the declaration at or nearest to that line (one of several overloads). References themselves are still searched across the entire solution." } },
                         { "include_references", new ToolDetails { Type = "boolean", Description = "Whether to include usages (references). Default true." } },
                         { "max_references", new ToolDetails { Type = "integer", Description = "Number of references per page (page size). Default 50, max 200. Total references never exceed 5000 regardless of page size." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so symbol_name and file_path may be left out. Pass 'last' (together with the same symbol_name and file_path) to get the last page of references, 'first' for the first." } },
@@ -309,35 +312,39 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 string scopeFolder = null;
                 string scopeProject = null;
                 string scopeNote = null;
+                int? requestedLine = null;
                 if (!string.IsNullOrEmpty(filePathParam))
                 {
-                    var namedProject = solutionSnapshot.Projects.FirstOrDefault(p => string.Equals(p.Name, filePathParam.Trim(), StringComparison.OrdinalIgnoreCase));
+                    var (scopePath, fileLine) = SplitFileLine(filePathParam);
+                    var namedProject = solutionSnapshot.Projects.FirstOrDefault(p => string.Equals(p.Name, scopePath.Trim(), StringComparison.OrdinalIgnoreCase));
                     if (namedProject != null)
                     {
                         scopeProject = namedProject.Name;
-                        scopeNote = BuildScopeNote(filePathParam, true);
+                        scopeNote = BuildScopeNote(scopePath, true);
                     }
                     else
                     {
-                        if (!_pathResolver.TryResolveFilePath(filePathParam, solutionDir, out string absolutePath))
-                            return Error($"Cannot resolve file path: {filePathParam}", symbolName);
+                        if (!_pathResolver.TryResolveFilePath(scopePath, solutionDir, out string absolutePath))
+                            return Error($"Cannot resolve file path: {scopePath}", symbolName);
                         if (_fileSystem.FileExists(absolutePath))
                         {
                             targetFilePath = absolutePath;
+                            requestedLine = fileLine;
                         }
                         else if (_fileSystem.DirectoryExists(absolutePath))
                         {
                             scopeFolder = absolutePath.TrimEnd('\\', '/') + "\\";
-                            scopeNote = BuildScopeNote(filePathParam, false);
+                            scopeNote = BuildScopeNote(scopePath, false);
                         }
                         else
                         {
-                            var replacement = await _missingFileHint.TryResolveUniqueAsync(filePathParam, solutionDir, cancellationToken).ConfigureAwait(false);
+                            var replacement = await _missingFileHint.TryResolveUniqueAsync(scopePath, solutionDir, cancellationToken).ConfigureAwait(false);
                             if (replacement == null)
-                                return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(filePathParam, absolutePath, solutionDir, cancellationToken).ConfigureAwait(false), symbolName);
+                                return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(scopePath, absolutePath, solutionDir, cancellationToken).ConfigureAwait(false), symbolName);
 
                             targetFilePath = replacement.AbsolutePath;
                             scopeNote = replacement.Note;
+                            requestedLine = fileLine;
                         }
                     }
                 }
@@ -453,10 +460,32 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             Note = JoinNotes(BuildSymbolSearchNote(symbolName, memberName, containerName, foundSymbols.Count > 0), scopeNote)
                         };
 
+                        // 'file:line' picks the declaration at or nearest to that line, with or without references: definitions start with it.
+                        ISymbol lineSymbol = null;
+                        SyntaxReference targetDeclaration = null;
+                        bool exactLineHit = false;
+                        if (requestedLine.HasValue && targetFilePath != null)
+                        {
+                            int distance;
+                            (lineSymbol, targetDeclaration, distance) = FindNearestDeclaration(foundSymbols, targetFilePath, requestedLine.Value);
+                            if (lineSymbol != null)
+                            {
+                                exactLineHit = distance == 0;
+                                if (!exactLineHit)
+                                    response.Note = JoinNotes(response.Note, BuildNearestDeclarationNote(requestedLine.Value, memberName));
+                                var (selectedLine, selectedColumn) = DeclarationStart(targetDeclaration);
+                                MoveDefinitionFirst(response.Definitions, selectedLine, selectedColumn);
+                            }
+                        }
+
                         if (includeReferences && foundSymbols.Any())
                         {
                             ISymbol targetSymbol;
-                            if (scoped)
+                            if (lineSymbol != null)
+                            {
+                                targetSymbol = lineSymbol;
+                            }
+                            else if (scoped)
                             {
                                 targetSymbol = foundSymbols.FirstOrDefault(s => s.DeclaringSyntaxReferences.Any(r => inScope(r.SyntaxTree?.FilePath)))
                                               ?? foundSymbols.First();
@@ -467,24 +496,26 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                               ?? foundSymbols.First();
                             }
 
-                            if (targetFilePath == null)
-                            {
-                                // Several different symbols share the name: say whose references these are, or the model takes them for the one it meant.
-                                int symbolCount = foundSymbols.Select(DeclarationKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                                var targetRef = targetSymbol.DeclaringSyntaxReferences.FirstOrDefault();
-                                string targetFile = targetRef?.SyntaxTree?.FilePath ?? "";
-                                int targetLine = targetRef?.SyntaxTree != null ? targetRef.SyntaxTree.GetLineSpan(targetRef.Span).StartLinePosition.Line + 1 : 0;
-                                if (_pathResolver.TryGetRelativePath(targetFile, solutionDir, out var targetRel))
-                                    targetFile = targetRel;
-                                response.Note = JoinNotes(response.Note, BuildReferenceTargetNote(memberName, symbolCount,
-                                    targetSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), targetFile, targetLine));
-                            }
-
                             var references = await SymbolFinder.FindReferencesAsync(
                                 targetSymbol,
                                 solutionSnapshot,
                                 cancellationToken: cancellationToken
                             );
+
+                            if (!exactLineHit)
+                            {
+                                // Several different symbols share the name: say whose references these are, or the model takes them for the one it meant.
+                                var uncovered = FindUncoveredSymbols(foundSymbols, targetSymbol, references);
+                                if (uncovered.Count > 0)
+                                {
+                                    var targetRef = targetDeclaration ?? targetSymbol.DeclaringSyntaxReferences.FirstOrDefault();
+                                    var otherRef = uncovered[0].DeclaringSyntaxReferences.FirstOrDefault();
+                                    response.Note = JoinNotes(response.Note, BuildReferenceTargetNote(memberName, uncovered.Count,
+                                        targetSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                                        ToDisplayPath(targetRef, solutionDir), DeclarationLine(targetRef),
+                                        ToDisplayPath(otherRef, solutionDir), DeclarationLine(otherRef)));
+                                }
+                            }
 
                             var allRefItems = new List<ReferenceItem>();
                             var seenRefs = new HashSet<string>(StringComparer.Ordinal);
@@ -583,6 +614,137 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
+        /// Splits a trailing ':line' or ':line-end' from file_path: "Src\Foo.cs:120" and "Src\Foo.cs:120-135" give "Src\Foo.cs" and 120.
+        /// An impossible number (0 or too large) is dropped with no line; a drive letter and a path without a trailing number are unchanged.
+        /// </summary>
+        internal static (string path, int? line) SplitFileLine(string filePath)
+        {
+            var match = FileLineRegex.Match(filePath ?? string.Empty);
+            if (!match.Success)
+                return (filePath, null);
+
+            bool valid = int.TryParse(match.Groups["line"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int line) && line > 0;
+            return (match.Groups["path"].Value, valid ? line : (int?)null);
+        }
+
+        /// <summary>
+        /// The symbol and its declaration nearest to a line of a file: a line inside a declaration (line..end_line) selects it, otherwise the
+        /// declaration with the smallest distance, the earlier one on a tie. The symbol is null when none of them is declared in that file.
+        /// </summary>
+        internal static (ISymbol symbol, SyntaxReference declaration, int distance) FindNearestDeclaration(IEnumerable<ISymbol> symbols, string filePath, int line)
+        {
+            ISymbol nearestSymbol = null;
+            SyntaxReference nearestDeclaration = null;
+            int nearestDistance = 0;
+            int nearestStart = 0;
+            foreach (var symbol in symbols ?? Enumerable.Empty<ISymbol>())
+            {
+                if (symbol == null)
+                    continue;
+
+                foreach (var declaration in symbol.DeclaringSyntaxReferences)
+                {
+                    if (declaration.SyntaxTree == null || !string.Equals(declaration.SyntaxTree.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var lineSpan = declaration.SyntaxTree.GetLineSpan(declaration.Span);
+                    int start = lineSpan.StartLinePosition.Line + 1;
+                    int distance = LineDistance(line, start, lineSpan.EndLinePosition.Line + 1);
+                    bool better = nearestSymbol == null || distance < nearestDistance || (distance == nearestDistance && start < nearestStart);
+                    if (!better)
+                        continue;
+
+                    nearestSymbol = symbol;
+                    nearestDeclaration = declaration;
+                    nearestDistance = distance;
+                    nearestStart = start;
+                }
+            }
+            return (nearestSymbol, nearestDeclaration, nearestDistance);
+        }
+
+        /// <summary>Distance in lines from a line to a declaration span: 0 when the line is inside it.</summary>
+        internal static int LineDistance(int line, int startLine, int endLine)
+        {
+            if (line < startLine)
+                return startLine - line;
+            return line > endLine ? line - endLine : 0;
+        }
+
+        /// <summary>
+        /// The same-named symbols whose references are not in the result: a symbol counts as covered when a definition declared at the same place is
+        /// among the searched ones, so an interface member and its implementation (both returned by the reference search) and the same symbol seen
+        /// from two projects are not reported.
+        /// </summary>
+        internal static List<ISymbol> FindUncoveredSymbols(IEnumerable<ISymbol> foundSymbols, ISymbol target, IEnumerable<ReferencedSymbol> references)
+        {
+            var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (target != null)
+                covered.Add(DeclarationKey(target));
+            if (references != null)
+            {
+                foreach (var reference in references)
+                {
+                    if (reference?.Definition != null)
+                        covered.Add(DeclarationKey(reference.Definition));
+                }
+            }
+
+            var uncovered = new List<ISymbol>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var symbol in foundSymbols ?? Enumerable.Empty<ISymbol>())
+            {
+                if (symbol == null)
+                    continue;
+
+                string key = DeclarationKey(symbol);
+                if (covered.Contains(key) || !seen.Add(key))
+                    continue;
+                uncovered.Add(symbol);
+            }
+            return uncovered;
+        }
+
+        /// <summary>1-based start line and column of a declaration, (0, 0) when there is none.</summary>
+        internal static (int line, int column) DeclarationStart(SyntaxReference declaration)
+        {
+            if (declaration?.SyntaxTree == null)
+                return (0, 0);
+            var lineSpan = declaration.SyntaxTree.GetLineSpan(declaration.Span);
+            return (lineSpan.StartLinePosition.Line + 1, lineSpan.StartLinePosition.Character + 1);
+        }
+
+        /// <summary>1-based start line of a declaration, 0 when there is none.</summary>
+        internal static int DeclarationLine(SyntaxReference declaration)
+        {
+            return DeclarationStart(declaration).line;
+        }
+
+        /// <summary>Solution-relative path of a declaration, the form file_path accepts back; empty when it has none.</summary>
+        private string ToDisplayPath(SyntaxReference declaration, string solutionDir)
+        {
+            string filePath = declaration?.SyntaxTree?.FilePath;
+            if (string.IsNullOrEmpty(filePath))
+                return "";
+            return _pathResolver.TryGetRelativePath(filePath, solutionDir, out var relative) ? relative : filePath;
+        }
+
+        /// <summary>Moves the definition of a declaration to the front of the list: definitions start with the symbol the references belong to.</summary>
+        internal static void MoveDefinitionFirst(List<DefinitionItem> definitions, int line, int column)
+        {
+            if (definitions == null)
+                return;
+
+            int index = definitions.FindIndex(definition => definition.Line == line && definition.Column == column);
+            if (index <= 0)
+                return;
+
+            var item = definitions[index];
+            definitions.RemoveAt(index);
+            definitions.Insert(0, item);
+        }
+
+        /// <summary>
         /// Note for a file_path that names a project or a folder: it was used as the place of the declarations, not as a file.
         /// </summary>
         internal static string BuildScopeNote(string filePath, bool isProjectName)
@@ -651,16 +813,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Note for a call without file_path that found several different symbols with the name: the references belong to one of them only.
-        /// Null when there is only one symbol.
+        /// Note for a call that found several different symbols with the name: the references belong to one of them only, and its 'file:line' picks
+        /// another. Null when every same-named symbol is covered by the returned references.
         /// </summary>
-        internal static string BuildReferenceTargetNote(string symbolName, int symbolCount, string targetSignature, string targetFile, int targetLine)
+        internal static string BuildReferenceTargetNote(string symbolName, int otherCount, string targetSignature, string targetFile, int targetLine, string otherFile, int otherLine)
         {
-            if (symbolCount <= 1)
+            if (otherCount <= 0)
                 return null;
 
-            return $"{symbolCount} different symbols named '{symbolName}' were found (see definitions). The references are only those of {targetSignature} declared at {targetFile}:{targetLine}. " +
-                   "For the references of another one, call again with file_path set to the file of its declaration.";
+            return $"The references are those of {targetSignature} declared at {targetFile}:{targetLine}. " +
+                   $"{otherCount} other symbol(s) named '{symbolName}' are not included (see definitions). " +
+                   $"For another one, call again with file_path set to its 'file:line', like '{otherFile}:{otherLine}'.";
+        }
+
+        /// <summary>Note for a 'file:line' outside every declaration of the symbol: the nearest declaration was taken instead.</summary>
+        internal static string BuildNearestDeclarationNote(int line, string symbolName)
+        {
+            return $"Line {line} is not inside a declaration of '{symbolName}': the nearest one was taken.";
         }
 
         /// <summary>Where a symbol is first declared ("path:line"): partial declarations and the same symbol seen from two projects count once.</summary>
@@ -906,7 +1075,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             /// <summary>The first declaration with a body, else the first one: an interface declaration first in the list sent gemma to read it instead of the implementation (A1.30).</summary>
             [JsonProperty("definition", NullValueHandling = NullValueHandling.Ignore)]
             public DefinitionItem Definition => Definitions?.FirstOrDefault(d => d.HasBody) ?? Definitions?.FirstOrDefault();
-            /// <summary>Set when several different symbols share the name and no file_path was given: whose references these are.</summary>
+            /// <summary>Set when several different symbols share the name: whose references these are, and the 'file:line' of another one when the line did not pick it.</summary>
             [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
             public string Note { get; set; }
             /// <summary>References of this page with their line text: for code (marker expansion, IPC); the model gets <see cref="ReferenceGroups"/>.</summary>

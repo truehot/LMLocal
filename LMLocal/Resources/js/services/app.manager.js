@@ -326,6 +326,47 @@ class AppManager {
     }
 
     /**
+     * A solution was opened or closed: the running answer stops, the chat is cleared without asking, and with
+     * "Auto-load last history" the conversation of that solution is restored.
+     */
+    async onSolutionChanged(opened) {
+        if (appSelectors.isBusy(appStore.getState().status)) {
+            await this.performStop();
+            await this._waitUntilIdle();
+        }
+
+        if (appSelectors.isBusy(appStore.getState().status)) {
+            console.warn("onSolutionChanged: the chat is still busy; it is not cleared or restored.");
+            return;
+        }
+
+        await this.performClearChat('none');
+
+        if (!opened) return;
+
+        try {
+            const settings = await this.getSettings();
+            if (settings.EnableChatLogging !== true || settings.AutoLoadLastHistory !== true) return;
+
+            const session = await appDataService.getLastChatSessionAsync();
+            if (session && session.hasSession) {
+                await this.onHistoryLoaded.emit(session.messages);
+            }
+        } catch (e) {
+            console.error("onSolutionChanged load failed:", e);
+        }
+    }
+
+    /** Waits until a stopped answer has finished, so the chat can be cleared. */
+    async _waitUntilIdle() {
+        const deadline = Date.now() + 15000;
+
+        while (appSelectors.isBusy(appStore.getState().status) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+    }
+
+    /**
      * Loads an old chat session from the history log and renders it. Mirrors performClearChat.
      */
     async performLoadSession(sessionId) {

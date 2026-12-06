@@ -19,9 +19,28 @@ namespace LMLocal.Core.Common
         public const string ForcedSummaryUser = "Summary of the earlier part of this session:";
 
         /// <summary>
+        /// Heading that opens the tool results the app appends to the user message of a chat cleared with its last step kept.
+        /// </summary>
+        public const string ToolResultsHeading = "## Tool Results";
+
+        /// <summary>
+        /// Text between the user's words and the tool results in such a message.
+        /// </summary>
+        public const string ToolResultsSeparator = "\n\n---\n\n" + ToolResultsHeading;
+
+        /// <summary>
         /// Tail shared by every image placeholder.
         /// </summary>
         private const string ImagePlaceholderSuffix = " attached - not available in this session]";
+
+        /// <summary>
+        /// True for a text the app wrote instead of the user's own words: the summary request that starts a compacted
+        /// session and the placeholder that carries a forced mid-session summary.
+        /// </summary>
+        public static bool IsServiceText(string text)
+        {
+            return text == SummaryRequest || text == ForcedSummaryUser;
+        }
 
         /// <summary>
         /// Placeholder written instead of the images of a message. Base64 never reaches the log.

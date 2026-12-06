@@ -97,6 +97,24 @@ internal static class IpcCommandHandler
             return;
         }
 
+        // Starts a solution build and returns at once: RunTool|build_solution holds the only pipe connection until the build ends.
+        else if (string.Equals(command, "StartBuild", StringComparison.OrdinalIgnoreCase))
+        {
+            await package.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+
+            if (await package.GetServiceAsync(typeof(SDTE)) is EnvDTE.DTE dte)
+            {
+                dte.Solution.SolutionBuild.Build(false);
+                await writer.WriteLineAsync("OK");
+            }
+            else
+            {
+                await writer.WriteLineAsync("{\"error\":\"DTE service is unavailable.\"}");
+            }
+
+            return;
+        }
+
         else if (string.Equals(command, "CommitSnapshot", StringComparison.OrdinalIgnoreCase))
         {
             var snapshotManager = ServiceConfiguration.GetService<ISnapshotManager>();

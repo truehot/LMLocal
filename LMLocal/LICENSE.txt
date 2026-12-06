@@ -100,6 +100,8 @@ available on the respective official websites or within the packages themselves.
 - Microsoft.Extensions.DependencyInjection.Abstractions (v6.0.0) – MIT License
 - Microsoft.Extensions.DependencyInjection.Abstractions (v6.0.0) – MIT License
 - Acornima (v.1.7.0) - BSD-3-Clause license
+- AngleSharp (v1.9.0) - MIT License
+- AngleSharp.Css (v1.3.2) - MIT License
 
 
 For complete license texts, please refer to the official sources.

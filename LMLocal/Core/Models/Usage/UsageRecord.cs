@@ -70,6 +70,9 @@ namespace LMLocal.Core.Models.Usage
         /// </summary>
         public string SolutionDir { get; set; }
 
+        /// <summary>Full path of the solution file open when the record was written; null when none or in an older record.</summary>
+        public string SolutionFile { get; set; }
+
         /// <summary>Input tokens over all rounds; null when the provider reported none.</summary>
         public int? Prompt { get; set; }
 

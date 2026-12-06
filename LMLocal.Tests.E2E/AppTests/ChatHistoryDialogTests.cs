@@ -332,6 +332,35 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
     [Test]
     [Category("ChatHistory")]
+    public async Task ChatHistory_Cards_ShowOneSolutionBadge()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+
+        // The solution of the first line of the session: its name, the path in the tooltip
+        var badge = cards.First.Locator(".chat-history-solution");
+        await Expect(badge).ToHaveCountAsync(1);
+        await Expect(badge).ToHaveTextAsync("LMLocal");
+        await Expect(badge).ToHaveAttributeAsync("title", @"D:\Work\lmlocal\LMLocal.sln");
+
+        // A session that records no solution shows no badge
+        await Expect(cards.Nth(1).Locator(".chat-history-solution")).ToHaveCountAsync(0);
+
+        // The text filter also matches the solution name
+        await Page.Locator("#chat-history-filter-input").FillAsync("lmlocal");
+        await Expect(cards).ToHaveCountAsync(1);
+    }
+
+    [Test]
+    [Category("ChatHistory")]
     public async Task ChatHistory_Filter_MatchesModelIds()
     {
         await GotoWithMockAsync("webview-mock-chat-history.js");
@@ -438,5 +467,226 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
         await Expect(Page.Locator("#chat-container .ai-message")).ToHaveCountAsync(1, new() { Timeout = 5000 });
         await Expect(Page.Locator("#chat-container")).Not.ToContainTextAsync("(history)");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionSelection_DefaultsToTheOpenSolution()
+    {
+        await OpenChatHistoryWithSolutionsAsync();
+
+        // The open solution is selected first and only its sessions are listed.
+        await Expect(Page.Locator("#chat-history-solution-select"))
+            .ToHaveValueAsync("mock-solution-lmlocal", new() { Timeout = 3000 });
+        await Expect(Page.Locator("#chat-history-solution-select option:checked"))
+            .ToHaveTextAsync("LMLocal (current)");
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(cards.First.Locator(".chat-history-prompt"))
+            .ToContainTextAsync("How do I refactor this class to use dependency injection?");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionSelection_AllSolutions_ShowsEverySession()
+    {
+        await OpenChatHistoryWithSolutionsAsync();
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+        await Expect(Page.Locator("#chat-history-solution-select")).ToHaveValueAsync("");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionSelection_KeepsTheFilterInsideTheSolution()
+    {
+        await OpenChatHistoryWithSolutionsAsync();
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        // The session with that prompt belongs to another solution, so nothing matches inside the open one.
+        await Page.Locator("#chat-history-filter-input").FillAsync("CS1061");
+        await Expect(cards).ToHaveCountAsync(0, new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(cards.First.Locator(".chat-history-prompt")).ToContainTextAsync("CS1061");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionSelection_Reopen_SelectsTheOpenSolutionAgain()
+    {
+        await OpenChatHistoryWithSolutionsAsync();
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-close").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+
+        await Expect(Page.Locator("#chat-history-solution-select"))
+            .ToHaveValueAsync("mock-solution-lmlocal", new() { Timeout = 3000 });
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_WithoutASolution_SelectsAllSolutions()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+
+        await Expect(Page.Locator("#chat-history-solution-select")).ToHaveValueAsync("", new() { Timeout = 3000 });
+        await Expect(Page.Locator("#chat-history-solution-select option:checked")).ToHaveTextAsync("All solutions");
+        await Expect(Page.Locator("#chat-history-container .chat-history-card")).ToHaveCountAsync(3, new() { Timeout = 3000 });
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_ClosedWhileLoading_LeavesNoHandlerBehind()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history-solutions.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        // The first list is held back, so the dialog can be closed while it is still loading.
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryDelayMs = 1000; }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-close").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        // The next open answers each action once: the closed dialog left no handler on the page.
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryDelayMs = 0; window.__mockChatHistoryCalls = { sessions: 0, session: 0 }; }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+
+        await cards.First.Locator(".chat-history-load").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeHiddenAsync(new() { Timeout = 5000 });
+
+        var calls = await Page.EvaluateAsync<int[]>("() => [window.__mockChatHistoryCalls.sessions, window.__mockChatHistoryCalls.session]");
+
+        Assert.That(calls[0], Is.EqualTo(2), "one list request for the open dialog and one for the change of the solution");
+        Assert.That(calls[1], Is.EqualTo(1), "the card is loaded once");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_ClosedWhileRefreshing_StopsTheSpinner()
+    {
+        var pageErrors = new List<string>();
+        Page.PageError += (_, error) => pageErrors.Add(error);
+
+        await OpenChatHistoryWithSolutionsAsync();
+        await Expect(Page.Locator("#chat-history-container .chat-history-card")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        // The refreshed list is held back, so the dialog closes before it arrives.
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryDelayMs = 1000; }");
+
+        var refreshBtn = Page.Locator("#chat-history-refresh-btn");
+        await refreshBtn.ClickAsync();
+        await Expect(refreshBtn).ToHaveClassAsync(SpinningClass, new() { Timeout = 3000 });
+
+        await Page.Locator("#chat-history-close").ClickAsync();
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryDelayMs = 0; }");
+        await Page.WaitForFunctionAsync("() => window.__mockChatHistoryPending === 0", null, new() { Timeout = 5000 });
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(Page.Locator("#chat-history-container .chat-history-card")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        await Expect(refreshBtn).Not.ToHaveClassAsync(SpinningClass, new() { Timeout = 3000 });
+        Assert.That(pageErrors, Is.Empty, "the answer of the closed dialog throws nothing");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionSelection_KeepsTheSelectOptions()
+    {
+        await OpenChatHistoryWithSolutionsAsync();
+
+        var select = Page.Locator("#chat-history-solution-select");
+        var options = select.Locator("option");
+        await Expect(options).ToHaveCountAsync(3, new() { Timeout = 3000 });
+        var shownOptions = await options.AllTextContentsAsync();
+
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryCalls = { sessions: 0, session: 0 }; }");
+
+        await select.SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+
+        Assert.That(await options.AllTextContentsAsync(), Is.EqualTo(shownOptions),
+            "the selection keeps the options it already shows");
+        Assert.That(await Page.EvaluateAsync<int>("() => window.__mockChatHistoryCalls.sessions"), Is.EqualTo(1),
+            "a change of the solution reads the cards only");
+
+        var refreshBtn = Page.Locator("#chat-history-refresh-btn");
+        await refreshBtn.ClickAsync();
+        await Expect(refreshBtn).Not.ToHaveClassAsync(SpinningClass, new() { Timeout = 3000 });
+
+        Assert.That(await Page.EvaluateAsync<int>("() => window.__mockChatHistoryCalls.sessions"), Is.EqualTo(2),
+            "a refresh asks for the solutions again");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
+    public async Task ChatHistory_SolutionWithoutSessions_ShowsTheEmptyStateOfThatSolution()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history-solutions.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => { window.__mockChatHistoryEmptySolution = true; }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+
+        var empty = Page.Locator("#chat-history-container .empty-placeholder");
+        await Expect(empty).ToBeVisibleAsync(new() { Timeout = 3000 });
+        await Expect(empty).ToContainTextAsync("No sessions for LMLocal yet.");
+    }
+
+    private async Task OpenChatHistoryWithSolutionsAsync()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history-solutions.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+
+        await Expect(Page.Locator("#chat-history-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
     }
 }

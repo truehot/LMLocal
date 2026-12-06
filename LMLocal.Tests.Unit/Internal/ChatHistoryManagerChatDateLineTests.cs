@@ -166,7 +166,7 @@ namespace LMLocal.Tests.Unit
         public async Task LoadSessionByIdAsync_DropsTheLine_SoTheLoadedChatGetsALineOfItsOwn()
         {
             _persistence
-                .Setup(p => p.LoadSessionByIdAsync("other-chat", It.IsAny<CancellationToken>()))
+                .Setup(p => p.LoadSessionByIdAsync("other-chat", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new List<ChatMessage> { new ChatMessage("user", "old prompt") });
             var manager = CreateManager();
             manager.EnsureChatDateLine();

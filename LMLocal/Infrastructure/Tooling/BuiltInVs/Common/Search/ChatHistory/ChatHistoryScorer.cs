@@ -7,7 +7,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
 {
     /// <summary>
-    /// A single conversational turn: the user's own text (with the files inserted into it) and the final assistant answer of that turn.
+    /// A single conversational turn: the user's own text (with the files inserted into it and the title of an attached document) and the final assistant answer of that turn.
     /// </summary>
     internal sealed class ChatHistoryTurn
     {
@@ -16,6 +16,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
 
         /// <summary>Paths of the files inserted into the question or listed as changed in the turn's step.</summary>
         public List<string> QuestionFiles { get; set; } = new List<string>();
+
+        /// <summary>First heading of the Markdown document attached to the question, or null when no such document is attached.</summary>
+        public string DocTitle { get; set; }
+
+        /// <summary>Paths of the files the turn created or modified: the paths of its write calls and of the changed-files line of a consolidated message.</summary>
+        public List<string> ChangedFiles { get; set; } = new List<string>();
 
         /// <summary>Final assistant message of the turn without fenced code blocks; may be null when the turn has no answer yet.</summary>
         public string Answer { get; set; }
@@ -184,15 +190,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
     {
         public const int SnippetRadius = 150;
 
-        /// <summary>Maximum length of the matched user question shown in a search result; the full text is still searched.</summary>
-        public const int MaxHeadingLength = 300;
-
-        /// <summary>Maximum length of the final answer's opening shown in a search result — the conclusion is at its start.</summary>
-        public const int MaxAnswerStartLength = 300;
-
-        /// <summary>Maximum number of file paths listed in one search result.</summary>
-        public const int MaxFilesInResult = 8;
-
         private const string UserRole = "user";
         private const string AssistantRole = "assistant";
         private const string ToolRole = "tool";
@@ -242,16 +239,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
                     if (string.IsNullOrWhiteSpace(text))
                         continue;
 
-                    ChatHistoryTurnProjector.ProjectQuestion(text, out string question, out List<string> questionFiles);
-                    if (question.Length == 0 && questionFiles.Count == 0)
+                    var turn = new ChatHistoryTurn { TimestampUtc = entry.TimestampUtc };
+                    ChatHistoryTurnProjector.ProjectQuestion(text, turn);
+
+                    if (turn.Question.Length == 0 && turn.QuestionFiles.Count == 0)
                         continue;
 
-                    current = new ChatHistoryTurn
-                    {
-                        Question = question,
-                        QuestionFiles = questionFiles,
-                        TimestampUtc = entry.TimestampUtc
-                    };
+                    current = turn;
                     session.Turns.Add(current);
                     continue;
                 }
@@ -277,9 +271,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
                 if (string.IsNullOrWhiteSpace(text) || current == null)
                     continue;
 
-                ChatHistoryTurnProjector.ProjectAnswer(text, out string answer, out List<string> answerFiles);
-                current.Answer = answer;
-                current.AnswerFiles = answerFiles;
+                ChatHistoryTurnProjector.ProjectAnswer(text, current);
             }
 
             session.TimestampUtc = last;

@@ -150,8 +150,130 @@
             margin-top: 0;
         }
 
+    #settings-dialog .radio-card-group {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 6px;
+    }
+
+    #settings-dialog .radio-card {
+        position: relative;
+        display: block;
+        cursor: pointer;
+    }
+
+        #settings-dialog .radio-card input[type="radio"] {
+            position: absolute;
+            margin: 0;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+    #settings-dialog .radio-card-content {
+        display: block;
+        padding: 12px 14px;
+        background-color: var(--surface-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    #settings-dialog .radio-card:hover .radio-card-content {
+        background-color: var(--panel-bg);
+        border-color: var(--separator-color);
+    }
+
+    #settings-dialog .radio-card input:checked + .radio-card-content {
+        background-color: var(--active-bg-alpha);
+        border-color: var(--accent-color);
+    }
+
+    #settings-dialog .radio-card input:focus-visible + .radio-card-content {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+
+    #settings-dialog .radio-card input:disabled + .radio-card-content {
+        opacity: 0.6;
+        cursor: default;
+    }
+
+    #settings-dialog .radio-card-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 4px;
+    }
+
+    #settings-dialog .radio-card-indicator {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 16px;
+        height: 16px;
+        box-sizing: border-box;
+        border: 1.5px solid var(--muted-color);
+        border-radius: 50%;
+    }
+
+    #settings-dialog .radio-card input:checked + .radio-card-content .radio-card-indicator {
+        border-color: var(--accent-color);
+    }
+
+        #settings-dialog .radio-card input:checked + .radio-card-content .radio-card-indicator::after {
+            content: "";
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--accent-color);
+        }
+
+    #settings-dialog .radio-card-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--strong-text);
+    }
+
+    #settings-dialog .radio-card-badge {
+        padding: 1px 6px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--success-color);
+        border: 1px solid var(--success-color);
+        border-radius: 4px;
+    }
+
+    #settings-dialog .radio-card-description {
+        display: block;
+        margin-left: 26px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--muted-color);
+    }
+
+    #settings-dialog #api-key-mode-status:empty {
+        display: none;
+    }
+
+    #settings-dialog .settings-note {
+        margin-top: 8px;
+        padding: 8px 12px;
+        font-size: 12px;
+        color: var(--text-color);
+        background-color: var(--hover-bg-alpha);
+        border-left: 3px solid var(--accent-color);
+        border-radius: 0 4px 4px 0;
+    }
+
     #settings-dialog .settings-sub {
         margin-left: 23px;
+    }
+
+    #settings-dialog .settings-group[hidden],
+    #settings-dialog button[hidden] {
+        display: none;
     }
 
         #settings-dialog .settings-sub.is-disabled .checkbox-container {
@@ -1476,6 +1598,28 @@
         align-items: center;
         gap: 8px;
         flex-grow: 1;
+    }
+
+    #providers-dialog .toolbar-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+
+    #providers-dialog #provider-adjust-current-btn.btn-secondary {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: 28px !important;
+        padding: 0 12px !important;
+        font-size: 12px !important;
+        font-weight: 500 !important;
+        border-radius: 4px !important;
+        cursor: pointer !important;
+        box-sizing: border-box !important;
+        margin: 0 !important;
+        min-width: auto !important;
     }
 
     #providers-dialog #provider-filter-input {
@@ -3162,6 +3306,27 @@
     flex-grow: 1;
 }
 
+#chat-history-dialog #chat-history-solution-select {
+    background: var(--input-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-color);
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+    outline: none;
+    max-width: 170px;
+    flex-shrink: 0;
+}
+
+    #chat-history-dialog #chat-history-solution-select:focus {
+        border-color: var(--accent-color);
+    }
+
+#chat-history-dialog #chat-history-solution-select option {
+    background-color: var(--panel-bg);
+    color: var(--text-color);
+}
+
 #chat-history-dialog #chat-history-filter-input {
     background: var(--input-bg);
     border: 1px solid var(--border-color);
@@ -3239,7 +3404,8 @@
     color: var(--muted-color);
 }
 
-#chat-history-dialog .chat-history-model {
+#chat-history-dialog .chat-history-model,
+#chat-history-dialog .chat-history-solution {
     flex: 0 1 auto;
     min-width: 0;
     max-width: 170px;
@@ -3621,10 +3787,14 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--strong-text);
+    flex: 1;
     min-width: 0;
+    word-break: break-word;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
 #usage-stats-dialog .usage-session-meta {

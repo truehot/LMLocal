@@ -37,7 +37,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
             RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
 
         /// <summary>
-        /// Adds the files of one call: a read and a write go to the turn's tool files (a write also cancels an earlier delete of that path), a delete marks the path removed.
+        /// Adds the files of one call: a read and a write go to the turn's tool files, a write also makes the path a changed file (and cancels an earlier delete of it), a delete marks the path removed.
         /// </summary>
         public static void Collect(ChatToolCall call, string resultText, ChatHistoryTurn turn)
         {
@@ -117,6 +117,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
             }
         }
 
+        /// <summary>
+        /// Records a write call: the path is a file the turn worked with and one it changed.
+        /// </summary>
         private static void CollectWriteArguments(JObject arguments, ChatHistoryTurn turn)
         {
             string path = StringField(arguments, FilePathField);
@@ -125,6 +128,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
 
             RemoveMatching(turn.DeletedFiles, path);
             Add(turn.ToolFiles, path);
+            Add(turn.ChangedFiles, path);
         }
 
         private static void CollectDeleteArguments(JObject arguments, ChatHistoryTurn turn)

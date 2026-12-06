@@ -9,6 +9,7 @@ using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
 using LMLocal.Application.Usage;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.LlmApi;
@@ -89,16 +90,17 @@ namespace LMLocal.Tests.Unit.Application.Usage
         }
 
         /// <summary>Runs one request of the main chat.</summary>
-        private async Task RunSessionAsync(string replaceLast = null)
+        private async Task RunSessionAsync(string replaceLast = null, string prompt = "first prompt", string activeDocumentContent = null)
         {
             await CreateOrchestrator()
                 .RunSessionAsync(
                     new GenerateStreamContext
                     {
-                        Prompt = "first prompt",
+                        Prompt = prompt,
+                        ActiveDocumentContent = activeDocumentContent,
                         ModelId = "qwen3-coder-30b",
                         ReplaceLast = replaceLast,
-                        ReplaceLastPrompt = replaceLast != null ? "first prompt" : null
+                        ReplaceLastPrompt = replaceLast != null ? prompt : null
                     },
                     _ => Task.CompletedTask,
                     CancellationToken.None)
@@ -165,6 +167,60 @@ namespace LMLocal.Tests.Unit.Application.Usage
             Assert.That(record.Completion, Is.EqualTo(100));
             Assert.That(record.ContextMax, Is.EqualTo(32768),
                 "The active model context must reach the orchestrator, otherwise peak ctx cannot be computed.");
+        }
+
+        [Test]
+        public async Task Title_OfTheFirstRequest_CarriesTheTitleOfTheAttachedDocument()
+        {
+            // The first request of a session has no history yet, so its own prompt and document name the session.
+            _history.Setup(h => h.GetHistoryCopy()).Returns(new List<ChatMessage>());
+
+            string plan = MarkdownCodeBlockFormatter.FormatFileAsMarkdown(
+                "# План: вкладки в диалоге Settings\n\nтело плана",
+                @"Docs\settings-tabs-plan.md");
+
+            StreamAnswers(CompletedRound(1000, 100));
+
+            await RunSessionAsync(prompt: "посмотри и реализуй план", activeDocumentContent: plan);
+
+            Assert.That(_records, Has.Count.EqualTo(1));
+            Assert.That(_records[0].Title, Is.EqualTo("План: вкладки в диалоге Settings · посмотри и реализуй план"));
+        }
+
+        [Test]
+        public async Task Title_AfterACompaction_IsTheWordsOfTheRequest_NotTheServiceRequest()
+        {
+            // A compacted session starts with the summary request; the user's own words come with the request itself.
+            _history
+                .Setup(h => h.GetHistoryCopy())
+                .Returns(new List<ChatMessage>
+                {
+                    new ChatMessage("user", ChatMessagePlaceholders.SummaryRequest),
+                    new ChatMessage("assistant", "Summary of the earlier part of this session: ...")
+                });
+
+            StreamAnswers(CompletedRound(1000, 100));
+
+            await RunSessionAsync(prompt: "implement the plan");
+
+            Assert.That(_records, Has.Count.EqualTo(1));
+            Assert.That(_records[0].Title, Is.EqualTo("implement the plan"));
+        }
+
+        [Test]
+        public async Task Title_WhenTheFirstMessageIsOnlyAnImage_IsTheWordsOfTheRequest()
+        {
+            var image = new ContentPart { Type = "image_url", ImageUrl = new ImageUrlInfo { Url = "data:image/png;base64,AA==" } };
+
+            _history
+                .Setup(h => h.GetHistoryCopy())
+                .Returns(new List<ChatMessage> { new ChatMessage("user", new List<ContentPart> { image }) });
+
+            StreamAnswers(CompletedRound(1000, 100));
+
+            await RunSessionAsync(prompt: "explain the error");
+
+            Assert.That(_records[0].Title, Is.EqualTo("explain the error"));
         }
 
         [Test]

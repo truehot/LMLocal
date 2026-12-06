@@ -104,6 +104,7 @@ namespace LMLocal.Infrastructure.WebView
             _snapshotManager.SnapshotChangedAsync += OnSnapshotChangedAsync;
             _vsDependencies.SolutionOpened += OnSolutionChanged;
             _vsDependencies.SolutionClosed += OnSolutionChanged;
+            _vsDependencies.SolutionChanged += OnSolutionOpenedOrClosed;
         }
 
         /// <summary>
@@ -463,6 +464,24 @@ namespace LMLocal.Infrastructure.WebView
                 ChangedFiles = changedFiles.ToList(),
             };
             await _scriptExecutor.PostMessageAsJsonAsync(message).ConfigureAwait(false);
+        }
+
+        /// <summary>Tells the page the solution is another one, so it starts a new conversation and, when a solution is open, restores the one of that solution.</summary>
+        private void OnSolutionOpenedOrClosed(bool opened)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _scriptExecutor
+                        .PostMessageAsJsonAsync(new WebView2SolutionChangedMessage { Opened = opened })
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Warn("WebViewBridge: cannot announce the solution change", ex);
+                }
+            });
         }
 
         /// <summary>Tells the page the solution changed, so it re-reads the project instructions info.</summary>

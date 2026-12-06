@@ -65,8 +65,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
-                RedirectStandardError = true
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
+
+            // TestOutputParser reads the English summary; without this dotnet follows the language of Visual Studio.
+            startInfo.EnvironmentVariables["DOTNET_CLI_UI_LANGUAGE"] = "en";
 
             using (var process = new Process { StartInfo = startInfo })
             {

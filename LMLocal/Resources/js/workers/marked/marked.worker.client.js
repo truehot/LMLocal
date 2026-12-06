@@ -24,11 +24,18 @@ export class MarkedWorkerClient {
             renderer.codespan = (data) => {
               return renderCodeSpan(data);
             };
+            renderer.link = function(data) {
+                return renderLink(this, data);
+            };
+            renderer.image = (data) => {
+                return renderImage(data);
+            };
 
             marked.setOptions({
                 gfm: true,
                 breaks: true,
-                renderer: renderer
+                renderer: renderer,
+                tokenizer: createTokenizer()
             });
             self.onmessage = function(e) {
                 const { id, markdown, options } = e.data;

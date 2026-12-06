@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Security;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Infrastructure.LlmApi.Provider;
 
@@ -21,12 +22,14 @@ namespace LMLocal.Infrastructure.Providers
         Task UpdateAsync(ProvidersConfigFile config, CancellationToken cancellationToken = default);
     }
 
-    internal class ProvidersConfigManager : IProvidersConfigManager
+    internal class ProvidersConfigManager : IProvidersConfigManager, IApiKeyFile
     {
         private readonly string _filePath;
         private readonly IFileSystem _fileSystem;
         private readonly ISettingsManager _settingsManager;
         private readonly SemaphoreSlim _fileLock = new SemaphoreSlim(1, 1);
+        private readonly ApiKeyFileLock _keyFileLock;
+        private readonly string _settingsFilePath;
 
         /// <summary>
         /// Defines which ModelProvider enum values are default (built-in), with their stable IDs and default base URLs.
@@ -41,7 +44,11 @@ namespace LMLocal.Infrastructure.Providers
             (3, ModelProvider.OpenAi,   string.Empty),
         };
 
-        public ProvidersConfigManager(IFileSystem fileSystem, ISettingsManager settingsManager)
+        public ProvidersConfigManager(
+            IFileSystem fileSystem,
+            ISettingsManager settingsManager,
+            ApiKeyFileLock keyFileLock = null,
+            string settingsFilePath = null)
         {
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
@@ -55,6 +62,10 @@ namespace LMLocal.Infrastructure.Providers
             _fileSystem.ValidateFilePath(filePath);
             _fileSystem.EnsureDirectoryExistsForFile(filePath);
             _filePath = filePath;
+            _keyFileLock = keyFileLock;
+            _settingsFilePath = string.IsNullOrWhiteSpace(settingsFilePath)
+                ? ApiKeyFileLock.ResolveSettingsFilePath(_settingsManager)
+                : settingsFilePath;
         }
 
         internal static List<CustomProvider> BuildDefaultProviders()
@@ -97,7 +108,7 @@ namespace LMLocal.Infrastructure.Providers
 
                 try
                 {
-                    var configFile = fileContent.FromJson<ProvidersConfigFile>();
+                    var configFile = ApiKeyProtection.UnprotectJson(fileContent).FromJson<ProvidersConfigFile>();
                     if (configFile != null)
                     {
                         configFile.DefaultProviders = defaultConfig.DefaultProviders;
@@ -135,12 +146,66 @@ namespace LMLocal.Infrastructure.Providers
             }
 
             var json = config.ToJson();
-            byte[] data = Encoding.UTF8.GetBytes(json);
 
+            FileStream keyLock = null;
+            bool lockTaken = false;
+            try
+            {
+                if (_keyFileLock != null)
+                    keyLock = await _keyFileLock.AcquireAsync(cancellationToken).ConfigureAwait(false);
+
+                await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                lockTaken = true;
+
+                if (await ApiKeyProtection.ResolveWriteModeAsync(_fileSystem, _settingsFilePath, cancellationToken).ConfigureAwait(false))
+                    json = ApiKeyProtection.ProtectJson(json);
+
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => content.FromJson<ProvidersConfigFile>()).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (lockTaken) _fileLock.Release();
+                keyLock?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Path of providers.json.
+        /// </summary>
+        public string FilePath => _filePath;
+
+        public async Task<string> ReadRawAsync(CancellationToken cancellationToken = default)
+        {
+            if (!_fileSystem.FileExists(_filePath))
+                return null;
+
+            return await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Rewrites the API keys of providers.json; the lock shared with the other Visual Studio instances is held by the caller.
+        /// </summary>
+        public async Task<bool> RewriteKeysAsync(bool protect, CancellationToken cancellationToken = default)
+        {
             await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                string raw = await ReadRawAsync(cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(raw))
+                    return true;
+
+                if (!ApiKeyProtection.IsValidJson(raw))
+                {
+                    InternalLogger.Error("providers.json is not valid JSON; its API keys are left as they are.");
+                    return false;
+                }
+
+                string rewritten = protect ? ApiKeyProtection.ProtectJson(raw) : ApiKeyProtection.UnprotectJson(raw);
+                if (string.Equals(rewritten, raw, StringComparison.Ordinal))
+                    return true;
+
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, rewritten, cancellationToken).ConfigureAwait(false);
+                return true;
             }
             finally
             {

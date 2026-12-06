@@ -1,4 +1,5 @@
-﻿import { createCallback } from '@app/lib/callback.js';
+﻿import { UIText } from '@app/constants/app.globals.js';
+import { createCallback } from '@app/lib/callback.js';
 import toast from '@app/lib/toast.js';
 import modelStore from '@app/store/model.store.js';
 import settingsStore from '@app/store/settings.store.js';
@@ -126,6 +127,11 @@ export class SubAgentsDialog {
         const defaults = this._resolveActiveModelDefaults();
         if (!defaults) {
             toast.show('No active model selected', 'error', 4000, this.el?.useActiveModelBtn);
+            return;
+        }
+
+        if (String(defaults.customApiKey || '').startsWith('dpapi:v1:')) {
+            toast.show(UIText.API_KEY_UNREADABLE, 'error', 6000, this.el?.useActiveModelBtn);
             return;
         }
 

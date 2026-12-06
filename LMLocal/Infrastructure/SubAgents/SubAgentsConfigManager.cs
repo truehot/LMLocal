@@ -10,6 +10,7 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Security;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
 using Newtonsoft.Json;
 
@@ -60,13 +61,15 @@ namespace LMLocal.Infrastructure.SubAgents
         Task SaveAsync(SubAgentsConfig config, CancellationToken cancellationToken = default);
     }
 
-    internal class SubAgentsConfigManager : ISubAgentsConfigManager, ISubAgentsCatalog
+    internal class SubAgentsConfigManager : ISubAgentsConfigManager, ISubAgentsCatalog, IApiKeyFile
     {
         private readonly string _filePath;
         private readonly string _defaultConfigPath;
         private readonly IFileSystem _fileSystem;
         private readonly IBuiltInVsToolProvider _builtInTools;
         private readonly SemaphoreSlim _fileLock = new SemaphoreSlim(1, 1);
+        private readonly ApiKeyFileLock _keyFileLock;
+        private readonly string _settingsFilePath;
         private readonly object _snapshotLock = new object();
         private SubAgentsConfig _snapshot = new SubAgentsConfig();
         private IReadOnlyList<string> _lastErrors = new List<string>();
@@ -81,7 +84,9 @@ namespace LMLocal.Infrastructure.SubAgents
             IFileSystem fileSystem,
             ISettingsManager settingsManager,
             IBuiltInVsToolProvider builtInTools,
-            string defaultConfigPath = null)
+            string defaultConfigPath = null,
+            ApiKeyFileLock keyFileLock = null,
+            string settingsFilePath = null)
         {
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             if (settingsManager == null)
@@ -96,6 +101,10 @@ namespace LMLocal.Infrastructure.SubAgents
             _fileSystem.ValidateFilePath(filePath);
             _fileSystem.EnsureDirectoryExistsForFile(filePath);
             _filePath = filePath;
+            _keyFileLock = keyFileLock;
+            _settingsFilePath = string.IsNullOrWhiteSpace(settingsFilePath)
+                ? ApiKeyFileLock.ResolveSettingsFilePath(settingsManager)
+                : settingsFilePath;
 
             _defaultConfigPath = string.IsNullOrWhiteSpace(defaultConfigPath)
                 ? Path.Combine(
@@ -540,12 +549,21 @@ namespace LMLocal.Infrastructure.SubAgents
         /// </summary>
         private async Task WriteCoreAsync(SubAgentsConfig config, CancellationToken cancellationToken)
         {
-            await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            FileStream keyLock = null;
+            bool lockTaken = false;
             try
             {
+                if (_keyFileLock != null)
+                    keyLock = await _keyFileLock.AcquireAsync(cancellationToken).ConfigureAwait(false);
+
+                await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                lockTaken = true;
+
                 string json = JsonConvert.SerializeObject(config, SubAgentsJsonSettings);
-                var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
-                await _fileSystem.WriteAllBytesAsync(_filePath, bytes, cancellationToken).ConfigureAwait(false);
+                if (await ApiKeyProtection.ResolveWriteModeAsync(_fileSystem, _settingsFilePath, cancellationToken).ConfigureAwait(false))
+                    json = ApiKeyProtection.ProtectJson(json);
+
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => ParseConfig(content)).ConfigureAwait(false);
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
@@ -554,7 +572,8 @@ namespace LMLocal.Infrastructure.SubAgents
             }
             finally
             {
-                _fileLock.Release();
+                if (lockTaken) _fileLock.Release();
+                keyLock?.Dispose();
             }
         }
 
@@ -572,7 +591,7 @@ namespace LMLocal.Infrastructure.SubAgents
                 }
 
                 string fileContent = await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
-                var parsed = ParseConfig(fileContent);
+                var parsed = ParseConfig(ApiKeyProtection.UnprotectJson(fileContent));
 
                 if (!applyDefaults)
                 {
@@ -615,6 +634,50 @@ namespace LMLocal.Infrastructure.SubAgents
             }
 
             return fileContent.FromJson<SubAgentsConfig>() ?? new SubAgentsConfig();
+        }
+
+        /// <summary>
+        /// Path of subagents.json.
+        /// </summary>
+        public string FilePath => _filePath;
+
+        public async Task<string> ReadRawAsync(CancellationToken cancellationToken = default)
+        {
+            if (!_fileSystem.FileExists(_filePath))
+                return null;
+
+            return await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Rewrites the API keys of subagents.json; the lock shared with the other Visual Studio instances is held by the caller.
+        /// </summary>
+        public async Task<bool> RewriteKeysAsync(bool protect, CancellationToken cancellationToken = default)
+        {
+            await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                string raw = await ReadRawAsync(cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(raw))
+                    return true;
+
+                if (!ApiKeyProtection.IsValidJson(raw))
+                {
+                    InternalLogger.Error("subagents.json is not valid JSON; its API keys are left as they are.");
+                    return false;
+                }
+
+                string rewritten = protect ? ApiKeyProtection.ProtectJson(raw) : ApiKeyProtection.UnprotectJson(raw);
+                if (string.Equals(rewritten, raw, StringComparison.Ordinal))
+                    return true;
+
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, rewritten, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                _fileLock.Release();
+            }
         }
     }
 }

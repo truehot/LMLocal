@@ -96,7 +96,10 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IInstructionDefaultsProvider, FileInstructionDefaultsProvider>();
             services.AddSingleton<IInstructionsManager, InstructionsManager>();
             services.AddSingleton<IMcpConfigManager, McpConfigManager>();
-            services.AddSingleton<IProvidersConfigManager, ProvidersConfigManager>();
+            services.AddSingleton<IProvidersConfigManager>(sp => new ProvidersConfigManager(
+                sp.GetRequiredService<IFileSystem>(),
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<ApiKeyFileLock>()));
             services.AddSingleton<IModelsConfigManager, ModelsConfigManager>();
             services.AddSingleton<IToolsConfigManager, ToolsConfigManager>();
             services.AddSingleton<IMcpToolManager, McpToolManager>();
@@ -109,6 +112,12 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IToolApprovalRules, McpToolApprovalRules>();
             services.AddSingleton<IToolApprovalService, ToolApprovalService>();
             services.AddSingleton<ISettingsManager, SettingsManager>();
+            services.AddSingleton<ApiKeyFileLock>(sp => ApiKeyFileLock.ForSettings(sp.GetRequiredService<ISettingsManager>()));
+            services.AddSingleton<IApiKeyProtectionService>(sp => new ApiKeyProtectionService(
+                sp.GetRequiredService<ApiKeyFileLock>(),
+                (IApiKeyFile)sp.GetRequiredService<ISettingsManager>(),
+                (IApiKeyFile)sp.GetRequiredService<IProvidersConfigManager>(),
+                (IApiKeyFile)sp.GetRequiredService<ISubAgentsConfigManager>()));
             services.AddSingleton<IRecentModelsManager, RecentModelsManager>();
             services.AddSingleton<IPathResolver, PathResolver>();
             services.AddSingleton<IMissingFileHint, MissingFileHint>();
@@ -165,12 +174,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddTransient<IGetActiveDocument, GetActiveDocument>();
 
             services.AddSingleton<IFileSystem, DefaultFileSystem>();
-            services.AddSingleton<CSharpSyntaxChecker>();
-            services.AddSingleton<VisualBasicSyntaxChecker>();
-            services.AddSingleton<ISyntaxCheckerFactory>(sp =>
-                new SyntaxCheckerFactory(
-                    sp.GetRequiredService<CSharpSyntaxChecker>(),
-                    sp.GetRequiredService<VisualBasicSyntaxChecker>()));
+            services.AddSingleton<ISyntaxCheckerFactory, SyntaxCheckerFactory>();
             services.AddSingleton<IX509CertificateLoader, X509CertificateLoader>();
             services.AddSingleton<IServerCertificateValidator, ServerCertificateValidator>();
             services.AddSingleton<ICertificatePathValidator, CertificatePathValidator>();
@@ -179,8 +183,16 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<ITestConnectionErrorClassifier, TestConnectionErrorClassifier>();
             services.AddSingleton<IServerCertificateTrust, ServerCertificateTrust>();
             services.AddSingleton<IHttpClientWrapper, HttpClientWrapper>();
-            services.AddSingleton<IChatPersistenceService, ChatPersistenceService>();
-            services.AddSingleton<IChatPersistenceFactory, ChatPersistenceServiceFactory>();
+            services.AddSingleton<IChatPersistenceService>(sp => new ChatPersistenceService(
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IFileSystem>(),
+                sp.GetRequiredService<IFileLockManager>(),
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionFile(),
+                () => sp.GetRequiredService<IVsDependencies>().GetVsKey()));
+            services.AddSingleton<IChatPersistenceFactory>(sp => new ChatPersistenceServiceFactory(
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IFileSystem>()));
             services.AddSingleton<IProviderPolicy, ProviderPolicy>();
             services.AddSingleton<IChatHistoryManager, ChatHistoryManager>();
             services.AddSingleton<IChatHistoryService, ChatHistoryService>();
@@ -190,6 +202,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 sp.GetRequiredService<IFileSystem>(),
                 sp.GetRequiredService<IFileLockManager>(),
                 () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionFile(),
                 sp.GetRequiredService<ITimeProvider>()));
             services.AddSingleton<IUsageReader>(sp => sp.GetRequiredService<UsageStore>());
             services.AddSingleton<IUsageRecorder>(sp => sp.GetRequiredService<UsageStore>());
@@ -214,7 +227,12 @@ namespace LMLocal.Infrastructure.DependencyInjection
 
             services.AddSingleton<IApiRequestBuilder, ApiRequestBuilder>();
             services.AddSingleton<IOpenApiAdapter, OpenApiAdapter>();
-            services.AddSingleton<ISubAgentsConfigManager, SubAgentsConfigManager>();
+            services.AddSingleton<ISubAgentsConfigManager>(sp => new SubAgentsConfigManager(
+                sp.GetRequiredService<IFileSystem>(),
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IBuiltInVsToolProvider>(),
+                null,
+                sp.GetRequiredService<ApiKeyFileLock>()));
             services.AddSingleton<ISubAgentsService>(sp => new SubAgentsService(
                 sp.GetRequiredService<ISettingsManager>(),
                 sp.GetRequiredService<IFileSystem>(),
@@ -261,7 +279,11 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IModelsConfigController, ModelsConfigController>();
             services.AddSingleton<IToolsController, ToolsController>();
             services.AddSingleton<ISubAgentsController, SubAgentsController>();
-            services.AddSingleton<ISettingsController>(sp => new SettingsController(sp.GetRequiredService<ISettingsManager>(), sp.GetRequiredService<ITestConnectionService>(), sp.GetRequiredService<ICertificatePathValidator>()));
+            services.AddSingleton<ISettingsController>(sp => new SettingsController(
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<ITestConnectionService>(),
+                sp.GetRequiredService<ICertificatePathValidator>(),
+                sp.GetRequiredService<IApiKeyProtectionService>()));
             services.AddSingleton<IMcpController>(sp => new McpController(sp.GetRequiredService<IMcpConfigManager>(), sp.GetRequiredService<IMcpToolManager>(), sp.GetRequiredService<ISettingsManager>()));
 
             services.AddSingleton<IModelsController>(sp => new ModelsController(sp.GetRequiredService<ISettingsManager>(), sp.GetRequiredService<IModelsListService>(), sp.GetRequiredService<IActiveModelContext>()));
@@ -269,7 +291,10 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IFileLinkResolver, FileLinkResolver>();
             services.AddSingleton<IFileLinksController>(sp => new FileLinksController(sp.GetRequiredService<IFileLinkResolver>()));
             services.AddSingleton<IAutocompletionsController>(sp => new AutocompletionsController(sp.GetRequiredService<IAutocompletionsConfigManager>(), sp.GetRequiredService<IAutocompletionsService>(), sp.GetRequiredService<IModelsListService>(), sp.GetRequiredService<IProvidersConfigManager>()));
-            services.AddSingleton<IChatSessionController>(sp => new ChatSessionController(sp.GetRequiredService<IChatHistoryManager>()));
+            services.AddSingleton<IChatSessionController>(sp => new ChatSessionController(
+                sp.GetRequiredService<IChatHistoryManager>(),
+                sp.GetRequiredService<IChatPersistenceService>(),
+                sp.GetRequiredService<ISearchResultCache>()));
             services.AddSingleton<IUsageController>(sp => new UsageController(sp.GetRequiredService<IUsageStatsService>(), sp.GetRequiredService<IChatHistoryManager>(), sp.GetRequiredService<ISettingsManager>()));
             services.AddSingleton<IWebViewHostController>(sp => new WebViewHostController(
                 sp.GetRequiredService<IDebuggerContextService>(),

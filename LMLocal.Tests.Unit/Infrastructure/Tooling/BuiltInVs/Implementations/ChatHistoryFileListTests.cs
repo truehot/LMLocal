@@ -26,7 +26,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
-        private static List<string> Build(ChatHistorySession session, ChatHistoryTurn turn, string query)
+        private static ChatHistoryFileSelection Build(ChatHistorySession session, ChatHistoryTurn turn, string query)
         {
             return ChatHistoryFileList.Build(session, turn, ChatHistoryQuery.Create(query));
         }
@@ -49,7 +49,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "app.css");
 
-            Assert.That(files, Is.EqualTo(new[] { "LMLocal/Resources/css/app.css" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "LMLocal/Resources/css/app.css" }));
         }
 
         [Test]
@@ -61,7 +61,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "unrelated");
 
-            Assert.That(files, Is.EqualTo(new[] { "Service.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Service.cs" }));
         }
 
         [Test]
@@ -73,7 +73,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "unrelated");
 
-            Assert.That(files, Is.EqualTo(new[] { "Helper.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Helper.cs" }));
         }
 
         [Test]
@@ -85,7 +85,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "unrelated");
 
-            Assert.That(files, Is.EqualTo(new[] { "src/App.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "src/App.cs" }));
         }
 
         // ---------------------------------------------------------------
@@ -101,7 +101,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "parser");
 
-            Assert.That(files, Is.EqualTo(new[] { "src/Parser.cs", "Docs/plan.md" }),
+            Assert.That(files.Context, Is.EqualTo(new[] { "src/Parser.cs", "Docs/plan.md" }),
                 "a file of the turn is lifted even though the result did not list it");
         }
 
@@ -114,7 +114,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "orchestrator");
 
-            Assert.That(files, Is.EqualTo(new[] { "src/Orchestrator.cs", "Docs/other.md" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "src/Orchestrator.cs", "Docs/other.md" }));
         }
 
         [Test]
@@ -125,7 +125,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "docs");
 
-            Assert.That(files, Is.EqualTo(new[] { "Docs/plan.md", "src/App.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Docs/plan.md", "src/App.cs" }));
         }
 
         [Test]
@@ -137,7 +137,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "chat history");
 
-            Assert.That(files, Is.EqualTo(new[] { "b/ChatHistoryScorer.cs", "a/History.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "b/ChatHistoryScorer.cs", "a/History.cs" }));
         }
 
         [Test]
@@ -149,7 +149,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "zebra");
 
-            Assert.That(files, Is.EqualTo(new[] { "Docs/plan.md", "src/App.cs" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Docs/plan.md", "src/App.cs" }));
         }
 
         [Test]
@@ -161,7 +161,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(turn), turn, "js");
 
-            Assert.That(files, Is.EqualTo(new[] { "Docs/plan.md" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Docs/plan.md" }));
         }
 
         // ---------------------------------------------------------------
@@ -199,7 +199,85 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(Build(Session(turn), turn, "unrelated"), Is.Null);
 
             ChatHistoryToolFiles.Collect(Call("create_file", "{\"file_path\":\"src/New.cs\"}"), "{\"success\":true}", turn);
-            Assert.That(Build(Session(turn), turn, "unrelated"), Is.EqualTo(new[] { "src/New.cs" }));
+            Assert.That(Build(Session(turn), turn, "unrelated").Changed, Is.EqualTo(new[] { "src/New.cs" }));
+        }
+
+        // ---------------------------------------------------------------
+        // Changed files: a cap, a total, and no repetition in the context.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void Build_ChangedFile_IsNotRepeatedAsContext()
+        {
+            var turn = Turn();
+            turn.QuestionFiles = new List<string> { "src/App.cs" };
+            turn.ChangedFiles = new List<string> { "src/App.cs" };
+
+            var files = Build(Session(turn), turn, "unrelated");
+
+            Assert.That(files.Changed, Is.EqualTo(new[] { "src/App.cs" }));
+            Assert.That(files.Context, Is.Null);
+        }
+
+        [Test]
+        public void Build_SixChangedFiles_ListFiveAndCountAll()
+        {
+            var turn = Turn();
+            for (int i = 0; i < 6; i++)
+                turn.ChangedFiles.Add($"src/File{i}.cs");
+
+            var files = Build(Session(turn), turn, "zebra");
+
+            Assert.That(files.Changed, Has.Count.EqualTo(ChatHistoryFileList.MaxChangedFiles));
+            Assert.That(files.ChangedTotal, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void Build_FiveChangedFiles_HaveNoTotal()
+        {
+            var turn = Turn();
+            for (int i = 0; i < ChatHistoryFileList.MaxChangedFiles; i++)
+                turn.ChangedFiles.Add($"src/File{i}.cs");
+
+            var files = Build(Session(turn), turn, "zebra");
+
+            Assert.That(files.Changed, Has.Count.EqualTo(ChatHistoryFileList.MaxChangedFiles));
+            Assert.That(files.ChangedTotal, Is.Null);
+        }
+
+        [Test]
+        public void Build_ChangedFiles_PutQueryMatchingPathsFirst()
+        {
+            var turn = Turn();
+            turn.ChangedFiles = new List<string> { "Docs/plan.md", "src/Parser.cs" };
+
+            var files = Build(Session(turn), turn, "parser");
+
+            Assert.That(files.Changed, Is.EqualTo(new[] { "src/Parser.cs", "Docs/plan.md" }));
+        }
+
+        [Test]
+        public void Build_DeletedChangedFile_IsNotListed()
+        {
+            var turn = Turn();
+            turn.ChangedFiles = new List<string> { "src/Gone.cs" };
+            turn.DeletedFiles = new List<string> { "src/Gone.cs" };
+
+            Assert.That(Build(Session(turn), turn, "gone"), Is.Null);
+        }
+
+        [Test]
+        public void Build_ContextIsCappedAtThreeWhenSomethingChanged()
+        {
+            var turn = Turn();
+            turn.ChangedFiles = new List<string> { "src/Changed.cs" };
+            for (int i = 0; i < 5; i++)
+                turn.QuestionFiles.Add($"Docs/doc{i}.md");
+
+            var files = Build(Session(turn), turn, "zebra");
+
+            Assert.That(files.Changed, Is.EqualTo(new[] { "src/Changed.cs" }));
+            Assert.That(files.Context, Has.Count.EqualTo(ChatHistoryFileList.MaxContextFiles));
         }
 
         // ---------------------------------------------------------------
@@ -215,19 +293,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var files = Build(Session(first, matched), matched, "logging");
 
-            Assert.That(files, Is.EqualTo(new[] { "Docs/plan.md" }));
+            Assert.That(files.Context, Is.EqualTo(new[] { "Docs/plan.md" }));
         }
 
         [Test]
-        public void Build_CappedAtMaxFilesInResult()
+        public void Build_WithoutChanges_ContextIsCappedAtEight()
         {
             var turn = Turn();
-            for (int i = 0; i < ChatHistoryScorer.MaxFilesInResult + 4; i++)
+            for (int i = 0; i < ChatHistoryFileList.MaxContextFilesWithoutChanges + 4; i++)
                 turn.QuestionFiles.Add($"Docs/plan{i}.md");
 
             var files = Build(Session(turn), turn, "zebra");
 
-            Assert.That(files, Has.Count.EqualTo(ChatHistoryScorer.MaxFilesInResult));
+            Assert.That(files.Context, Has.Count.EqualTo(ChatHistoryFileList.MaxContextFilesWithoutChanges));
+            Assert.That(files.ChangedTotal, Is.Null);
         }
 
         [Test]

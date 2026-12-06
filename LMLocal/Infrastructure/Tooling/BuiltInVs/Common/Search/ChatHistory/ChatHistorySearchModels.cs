@@ -64,8 +64,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
     }
 
     /// <summary>
-    /// A single chat-history match: the best matching turn of one session with its question, the opening of its answer,
-    /// a fragment around the match and the files the turn was about.
+    /// A single chat-history match: the best matching turn of one session.
     /// </summary>
     public class ChatHistoryMatchResult
     {
@@ -106,34 +105,52 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
         public List<string> MatchedTerms { get; set; }
 
         /// <summary>
-        /// The user's own text of the matched turn, truncated for presentation.
+        /// Title of the Markdown document attached to the question; omitted when no such document is attached.
+        /// </summary>
+        [JsonProperty("doc_title", NullValueHandling = NullValueHandling.Ignore)]
+        public string DocTitle { get; set; }
+
+        /// <summary>
+        /// The user's own text of the matched turn: whole when it is short, otherwise its first and last line.
         /// </summary>
         [JsonProperty("question", NullValueHandling = NullValueHandling.Ignore)]
         public string Question { get; set; }
 
         /// <summary>
-        /// The opening of the turn's final answer — where the conclusion sits — truncated for presentation.
+        /// The turn's final answer: the text before its first heading plus every heading with the lines under it.
         /// </summary>
-        [JsonProperty("answer_start", NullValueHandling = NullValueHandling.Ignore)]
-        public string AnswerStart { get; set; }
+        [JsonProperty("answer", NullValueHandling = NullValueHandling.Ignore)]
+        public string Answer { get; set; }
 
         /// <summary>
-        /// Fragment around the match; omitted when the match is already visible in <see cref="Question"/> or <see cref="AnswerStart"/>.
+        /// Fragment around the match; omitted when the match is already visible in <see cref="Question"/> or <see cref="Answer"/>.
         /// </summary>
         [JsonProperty("snippet", NullValueHandling = NullValueHandling.Ignore)]
         public string Snippet { get; set; }
 
         /// <summary>
-        /// Files of the matched turn: the ones inserted into the session's first question plus the turn's own, bare names resolved to the path from the turn's calls, and the files with a path word starting with a query word first.
+        /// Files the turn created or changed, capped, those whose path contains a query word first.
         /// </summary>
-        [JsonProperty("files", NullValueHandling = NullValueHandling.Ignore)]
-        public List<string> Files { get; set; }
+        [JsonProperty("changed_files", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> ChangedFiles { get; set; }
 
         /// <summary>
-        /// Opening of the session's last answer, when the match is not in that answer.
+        /// Number of files the turn changed, when more of them exist than <see cref="ChangedFiles"/> lists.
         /// </summary>
-        [JsonProperty("last_answer_start", NullValueHandling = NullValueHandling.Ignore)]
-        public string LastAnswerStart { get; set; }
+        [JsonProperty("changed_total", NullValueHandling = NullValueHandling.Ignore)]
+        public int? ChangedTotal { get; set; }
+
+        /// <summary>
+        /// Other files the turn worked with, capped; the whole list when the turn changed nothing.
+        /// </summary>
+        [JsonProperty("context_files", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> ContextFiles { get; set; }
+
+        /// <summary>
+        /// The session's last answer, when the match is not in that answer.
+        /// </summary>
+        [JsonProperty("last_answer", NullValueHandling = NullValueHandling.Ignore)]
+        public string LastAnswer { get; set; }
 
         /// <summary>
         /// Number of sessions this result stands for when several had the same question and answer; omitted when it is 1.

@@ -127,8 +127,7 @@ namespace LMLocal.Infrastructure.RecentModels
                 }
 
                 var json = file.ToJson();
-                var data = Encoding.UTF8.GetBytes(json);
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => content.FromJson<RecentModelsFile>()).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

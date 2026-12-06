@@ -5,7 +5,7 @@ using NUnit.Framework;
 namespace LMLocal.Tests.Unit.Core
 {
     /// <summary>
-    /// Truncation rules shared by Application (session summaries) and Infrastructure (search results).
+    /// Truncation rules shared by Application (session names) and Infrastructure (search results).
     /// </summary>
     [TestFixture]
     public class PromptTextTests
@@ -41,21 +41,11 @@ namespace LMLocal.Tests.Unit.Core
         }
 
         [Test]
-        public void TruncatePrompt_UsesTheDialogLimit()
+        public void Excerpt_SkipsEmptyAndRuleLines()
         {
-            var result = PromptText.TruncatePrompt(new string('x', PromptText.MaxPromptLength + 1));
+            var content = "first\n\nsecond\n\n---";
 
-            Assert.That(result.Length, Is.EqualTo(PromptText.MaxPromptLength + 3));
-            Assert.That(result.EndsWith("..."), Is.True);
-        }
-
-        [TestCase(PromptText.MaxPromptLength - 1)]
-        [TestCase(PromptText.MaxPromptLength)]
-        public void TruncatePrompt_AtOrBelowTheLimit_IsNotTruncated(int length)
-        {
-            var content = new string('x', length);
-
-            Assert.That(PromptText.TruncatePrompt(content), Is.EqualTo(content));
+            Assert.That(PromptText.Excerpt(content, 5, 3), Is.EqualTo("fir" + PromptText.LineBreakMark + "sec..."));
         }
     }
 }

@@ -906,6 +906,199 @@ public class ProvidersTests : AppTestBase
         await typeSelect.SelectOptionAsync("lmstudio");
         await Expect(urlInput).ToHaveValueAsync("http://localhost:1234");
     }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AdjustActiveProvider_OwnProfile_OpensFormWithItsValues()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(new object[]
+        {
+            new { id = 10, name = "My Work Ollama", providerType = "ollama", customBaseUrl = "http://work.local", customApiKey = "work-key" }
+        });
+        await SeedActiveProviderSettingsAsync("ollama", 10, "http://work.local", "work-key");
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        // The active provider is a saved profile: it is opened for editing instead of creating a new one.
+        await Expect(dialog.Locator("#provider-form-view")).Not.ToHaveClassAsync("hidden");
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("My Work Ollama");
+        await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("ollama");
+        await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("http://work.local");
+        await Expect(dialog.Locator("[data-setting='customApiKey']")).ToHaveValueAsync("work-key");
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AdjustActiveProvider_BuiltInLocalProvider_CreatesProfileFromSettings()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await SeedActiveProviderSettingsAsync("lmstudio", 0, "http://localhost:1234", "local-key");
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        // A built-in provider has no profile: a new one is offered with the values from Settings.
+        await Expect(dialog.Locator("#provider-form-view")).Not.ToHaveClassAsync("hidden");
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("LM Studio (local)");
+        await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("lmstudio");
+        await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("http://localhost:1234");
+        await Expect(dialog.Locator("[data-setting='customApiKey']")).ToHaveValueAsync("local-key");
+        await Expect(dialog.Locator("[data-setting='headers']")).ToHaveValueAsync("");
+
+        // Apply adds the profile to the list; the dialog itself stays open until Save.
+        await dialog.Locator("#provider-form-save").ClickAsync();
+
+        var cards = dialog.Locator("#providers-list-container .provider-card");
+        await Expect(cards).ToHaveCountAsync(1);
+        await Expect(cards.First.Locator(".provider-card-name")).ToHaveTextAsync("LM Studio (local)");
+        await Expect(cards.First.Locator(".provider-card-meta")).ToHaveTextAsync("http://localhost:1234");
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AdjustActiveProvider_RemoteProvider_SuggestsCloudProfileName()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await SeedActiveProviderSettingsAsync("openai", 3, "https://api.openai.com/v1", "sk-cloud");
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("OpenAI compatible (cloud)");
+        await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("openai");
+        await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("https://api.openai.com/v1");
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AdjustActiveProvider_NoActiveProvider_ShowsToast()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await OpenProvidersDialogAsync();
+
+        var dialog = Page.Locator("#providers-dialog");
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        var toast = Page.Locator("#app-toast.show");
+        await Expect(toast).ToBeVisibleAsync();
+        await Expect(toast).ToContainTextAsync("No active provider selected");
+        await Expect(dialog.Locator("#provider-form-view")).ToHaveClassAsync("hidden");
+    }
+
+    [Test]
+    [Category("Providers")]
+    [TestCase("http://192.168.1.10:1234", "OpenAI compatible (local)")]
+    [TestCase("http://my-pc:8080", "OpenAI compatible (local)")]
+    [TestCase("https://ollama.com", "OpenAI compatible (cloud)")]
+    [TestCase("api.openai.com/v1", "OpenAI compatible")]
+    public async Task AdjustActiveProvider_SuggestsProfileNameFromBaseUrlHost(string baseUrl, string expectedName)
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await SeedActiveProviderSettingsAsync("openai", 3, baseUrl, "sk-cloud");
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        // The suggested suffix follows the host; an unparsable URL leaves the name without a suffix.
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync(expectedName);
+    }
+
+    [Test]
+    [Category("Providers")]
+    public async Task AdjustActiveProvider_LegacySettingsWithoutProviderId_OpensMatchingProfile()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OverrideProvidersForAdjustAsync(new object[]
+        {
+            new { id = 10, name = "My Work Ollama", providerType = "ollama", customBaseUrl = "http://work.local", customApiKey = "work-key" }
+        });
+        // Old settings carry no ProviderId, so the profile is found by type, base URL and API key.
+        await SeedActiveProviderSettingsAsync("ollama", null, "http://work.local", "work-key");
+
+        await OpenProvidersDialogAsync();
+        var dialog = Page.Locator("#providers-dialog");
+
+        await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
+
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("My Work Ollama");
+        await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("http://work.local");
+    }
+
+    /// <summary>
+    /// Overrides the providers bridge mock with the built-in profiles and the provider type names the adjust active provider tests rely on.
+    /// </summary>
+    private async Task OverrideProvidersForAdjustAsync(object[] providers)
+    {
+        await Page.EvaluateAsync(@"async (providers) => {
+            window.__providersOverride = {
+                GetProvidersAsync: async () => JSON.stringify({
+                    success: true,
+                    data: {
+                        defaultProviders: [
+                            { id: 0, name: 'LM Studio', providerType: 'lmstudio', customBaseUrl: 'http://localhost:1234', customApiKey: '' },
+                            { id: 3, name: 'OpenAI', providerType: 'openai', customBaseUrl: '', customApiKey: '' }
+                        ],
+                        providers,
+                        providerTypes: [
+                            { key: 'lmstudio', displayName: 'LM Studio (local)' },
+                            { key: 'ollama', displayName: 'Ollama (local)' },
+                            { key: 'openai', displayName: 'OpenAI compatible' }
+                        ]
+                    }
+                }),
+                UpdateProvidersAsync: async (json) => true,
+            };
+        }", providers);
+    }
+
+    /// <summary>
+    /// Puts the given provider into the settings store by re-running the app init against overridden settings, because the dialog reads the active provider from that store.
+    /// </summary>
+    private async Task SeedActiveProviderSettingsAsync(string provider, int? providerId, string baseUrl, string apiKey)
+    {
+        await Page.EvaluateAsync(@"async (settings) => {
+            window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({
+                AutoLoadOnStartup: false,
+                Provider: settings.provider,
+                ProviderId: settings.providerId,
+                LmStudioBaseUrl: settings.baseUrl,
+                ApiKey: settings.apiKey
+            });
+            await window.lmInit();
+        }", new { provider, providerId, baseUrl, apiKey });
+    }
 }
 
 

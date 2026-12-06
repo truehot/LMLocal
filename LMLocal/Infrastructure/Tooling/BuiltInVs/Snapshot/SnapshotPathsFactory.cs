@@ -1,8 +1,7 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
-using System.Text;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure
@@ -60,12 +59,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure
             if (!_vsDependencies.IsSolutionOpen)
                 return string.Empty;
 
-            using (var sha = SHA256.Create())
-            {
-                byte[] bytes = Encoding.UTF8.GetBytes(_vsDependencies.GetSolutionDirectory());
-                byte[] hash = sha.ComputeHash(bytes);
-                return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
-            }
+            return SolutionHash.Compute(_vsDependencies.GetSolutionDirectory());
         }
     }
 }

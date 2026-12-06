@@ -180,11 +180,11 @@ To use LM Local, you need:
 - 🖼️ **Image Attachments** – Paste (`Ctrl+V`) or drag-and-drop images into the chat input for vision-capable models (JPEG/PNG, up to 3 per message, ~4 MB each). Images are **not** compressed and are **not** saved to history.
 - ↕️ **Resizable Panels** – Drag the grip above the input or above the Changes panel to adjust their height.
 - 📜 **Chat History Dialog** – Browse and load past conversations from history logs.
-- 📊 **Usage & Stats** – Token usage, time and speed for today, recent days or the current session, split by model and by main chat / subagents.
+- 📊 **Usage & Stats** – Token usage, time and speed for today, recent days or the current session, split by model, by solution and by main chat / subagents.
 - 🕒 **Message Time** – Each answer shows when it arrived; hover for the full date.
 - 🪜 **Tool Calls View** – Choose how tool calls are shown: as a plain list, in a group that starts open, or in a group that starts closed.
 - ✅ **Task Panel** – For multi-step requests the model's plan is shown above the status bar with the state of each step.
-- 🛡️ **Protect Running AI Requests** - Prevents accidental loss of work: if you close Visual Studio (close button, Alt+F4 or File → Exit) or sign out / shut down Windows while an AI request is still running, a confirmation dialog in the current Visual Studio theme offers **Keep working**, **Stop request** (stops the request, Visual Studio stays open) or **Stop and exit**. Closing the dialog (Esc or ✕) keeps Visual Studio open. A forced Windows shutdown or ending the process from Task Manager is not intercepted. Can be turned off in Settings → **Visual Studio** under **Protect running AI requests**.
+- 🛡️ **Protect Running AI Requests** – Asks before closing Visual Studio or signing out of Windows while an AI request is still running. Can be turned off in Settings → **Visual Studio**.
 
 ### Context & Solution Awareness
 - 🛠️ **Advanced AI Tool Integration** – Allows the AI to analyze your open solution, read file contents, and execute actions like building the solution, formatting documents, or running unit tests.
@@ -207,11 +207,11 @@ To use LM Local, you need:
 ### Infrastructure & Settings
 - ⚙️ **Persistent Settings** – Centralized configuration for API URLs, stream timeouts, and history management.
 - 🔌 **Connect on Startup** – Automatically connects to the LLM server on extension startup.
-- 🔄 **Auto-Load History on Startup** – Automatically restores the most recent conversation from saved history.
+- 🔄 **Auto-Load History on Startup** – Restores the most recent conversation of the open solution, also when you open another solution; closing a solution starts an empty chat. Two Visual Studio windows never continue the same conversation; each gets back its own.
 - ⏳ **Customizable Timeout** – Adjustable streaming inactivity limit for slower local models (0 = never timeout).
 - 🔔 **Flash Taskbar When Done** – Flashes the Visual Studio taskbar icon when a response is ready while Visual Studio is in the background.
 - 🚦 **Retry once on rate limit** – Optional setting: when the provider reports too many requests, LM Local waits and sends the request once more.
-- 📂 **Local Chat Logging** – Appends all conversation events to .jsonl files in `%LOCALAPPDATA%\LMLocalChat\ChatHistory\`. This persistent log serves as the data source for session recovery when Visual Studio starts.
+- 📂 **Local Chat Logging** – Saves each conversation to its own .jsonl file in `%LOCALAPPDATA%\LMLocalChat\ChatHistory\`, in a folder per solution and month. Conversations saved by earlier versions are shown after you import them in Settings → **Chat**; their old log files are then moved to `ChatHistory_Old`.
 - 🌐 **Streamable MCP Support** – Supports the Model Context Protocol to dynamically scale the AI's toolkit via both local process-based (`stdio`) and remote network-based (`http`) transports. Can ask for your permission before an MCP tool runs.
 - 🔒 **Trusted server certificate** – Support for self‑signed/private‑CA certificates via a configurable path to the public certificate.
 - 🏷️ **Custom provider headers** – A provider profile can send extra HTTP headers with every request.
@@ -234,6 +234,8 @@ Once configured, you can seamlessly switch between your saved profiles via the m
 > 
 > 
 > *Warning:* Switching active providers re-applies that profile's values and overwrites direct edits in Settings. **Recommendation:** Always keep provider-specific endpoints and keys inside the profile.
+
+> 💡 **Tip:** The **"Adjust Active Provider"** button in the Providers window opens the profile the active provider comes from for editing, or creates a new profile already filled with the current settings values (provider type, base URL, API key).
 
 
 ### Quick example 
@@ -386,7 +388,7 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `read_file_lines` | Reads a specific range of lines. | All | – |
 | `search_file_content` | Searches for a text string (case‑insensitive) inside solution files. | All | – |
 | `search_solution_knowledge` | Searches Markdown files in predefined folders of the solution. | Markdown (.md) | Folders are configured in Settings → **Tools & Context** → `Knowledge base paths`. |
-| `search_chat_history` | Searches over past chat-history sessions. | - | Requires `Save chat history & stats` enabled. |
+| `search_chat_history` | Searches past chat-history sessions of the open solution (all sessions when no solution is open). | - | Requires `Save chat history & stats` enabled. |
 | `get_active_document` | Returns the path and full text of the currently open document. | All | – |
 | `replace_file_content` | Replaces the entire content of a file with the provided text. | All | Automatic syntax check applies * |
 | `replace_file_lines` | Replaces a range of lines (by numbers) with new content. | All | Automatic syntax check applies * |
@@ -401,7 +403,7 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `todo_write` | Keeps the step list of a multi-step request; shown in the chat as the task panel. | Any | – |
 | `git_read` | Read-only git inspection: status, diff, log, show, blame and file_at_revision for the repository containing the solution. | Any (git 2.24+) | Uses git from PATH, or the git shipped with Visual Studio. |
 
-`*` **Automatic syntax check applies to:** C# and VB (via Roslyn), .js/.mjs/.cjs (via Acornima).
+`*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.xaml`/`.props`/`.targets`/`.config` and `.json`.
 
 
 ### Changes panel – see what was changed and revert if needed
@@ -433,7 +435,7 @@ In the review window:
 - Reviewing a single file from the Changes panel opens the same window with only that file.
 - Binary files and files over 1 MB are listed with their actions but without a diff; open them in the editor to review.
 - The window refreshes when files change, and stays in sync with the Changes panel.
-- Every changed file gets a card (up to 500 at once – click **Show all** for more, **Show first 500** to go back); diff viewers are created as you scroll to them and released when far away or collapsed, so large change sets stay responsive. If some files have no card, **Accept all** and **Discard all** say so before they run.
+- Up to 500 files are shown at once; click **Show all** to see the rest. **Accept all** and **Discard all** also apply to the files that are not shown.
 
 > **Note:** "Changes only" uses the Visual Studio summary diff option, which is global: while the review window is open, other compare tabs also collapse unchanged lines. The previous value is restored when the window is closed.
 
@@ -681,11 +683,11 @@ Step fields (`steps[]`):
 
 **Placeholders:** `{{task}}` (the task of the main model), `{{prev}}` (final answer of the previous step; for a parallel step, every answer in config order, each under a heading like `### [2/3 facts]`) and `{{steps.<id>}}` (answer of an earlier step or branch). Substitution is one pass: a placeholder inside an answer is never expanded again, and a placeholder that cannot be resolved stays as it is. `{{prev}}` is not allowed in the first step.
 
-**Parallel steps:** the branches of a `parallel` group run at the same time, so every branch agent must use read-only tools only. A branch agent with a write tool is a configuration error: the pipeline is reported as invalid and is not offered to the main model (two agents editing the same files at once would mix their edits). The answers are joined in config order, never in completion order. A branch is retried on its own (the other branches keep running); with `onBranchError: "stop"` the first *final* branch error — after its retries — cancels the others, and the error names the branch that failed, not a branch that was cancelled because of it.
+**Parallel steps:** every agent in a `parallel` group may use read-only tools only; otherwise the pipeline is invalid and is not offered to the main model. The answers are passed on in config order.
 
 **When a pipeline is offered:** subagent mode and AI tools are on, the pipeline is enabled and structurally valid, and every step agent exists, is enabled and has its tools available in the current mode (an agent with a write tool in read-only mode makes the pipeline unavailable). Otherwise the pipeline is simply not in the tool list: the reason goes to the log and to the dialog, and saving is never blocked by it.
 
-**When a step fails:** the pipeline stops and the error names the position (`pipeline 'review_flow' step 2/3 (review)`); the steps after it do not run. A step is repeated only after a transient provider failure. Everything else is final at once: other provider errors (HTTP 4xx, an exhausted quota, a context overflow), a rate limit (HTTP 429 is already retried inside the request when *Retry once on rate limit* is on), the agent timeout, a truncated answer, logical failures (the round limit is reached, the model is still calling tools when it must answer, or the answer is empty) and a user Stop. Each attempt is a separate run with its own log session and its own usage record. The whole call gets enough time for all steps and their retries, so it is never cut off between steps. The chat card shows the wall-clock duration of the whole run and the overall generation speed (all completion tokens over all generation time), never a sum of the per-step rates.
+**When a step fails:** the pipeline stops, the remaining steps do not run, and the error shows which step failed. Set `retries` to repeat a step after a temporary provider failure.
 
 > **Context growth:** `{{prev}}` is passed as it is and is never truncated. With long answers a step may overflow the model context; that step then fails with a provider error that names its position. Plan `maxTokens` and the number of steps with that in mind.
 
@@ -773,9 +775,9 @@ The **Chat History** dialog (accessible from the top‑right menu **`…`** → 
 
 ### How it works
 
-- The dialog lists the **last 200 chat sessions** found in the local `.jsonl` log files (up to **50 hourly log files** are scanned).
-- Each entry shows the last user message (truncated to 200 characters), the models used, a timestamp, and the number of messages in that session.
-- The filter searches by prompt text and by model name.
+- The dialog lists the **last 300 sessions** of the solution selected above the list: the open solution by default, or **All solutions**.
+- Each entry shows the session name (your words, plus the title of an attached Markdown document), the models used, the solution it ran in, a timestamp, and the number of messages in that session.
+- The filter searches by prompt text, by model name and by solution name or path, inside the selected solution.
 - Click **Load** on any session to restore it into the chat window.
 
 ### Important details
@@ -1030,7 +1032,7 @@ LM Local supports external tool integration via the **Model Context Protocol (MC
 > **Security Notice & Trusted Sources Only**
 > * **Trust Infrastructure:** Only connect to MCP servers and URLs that you fully trust or host locally yourself. 
 > * **Review Third-Party Tools:** Before enabling a public or third-party MCP endpoint, review its exposed tools and documentation to ensure it does not execute unauthorized commands or compromise sensitive project data.
-> * **Tool Call Approval:** An MCP tool call is confirmed by an approval card before it runs, unless you allowed it. The MCP dialog sets the general rule (**Ask every time**, **Ask once per session** or **Allow all**), and a card is answered with **Allow once**, **Allow for this session**, **Always allow** or **Deny**. A new installation asks on every call; an existing `mcp.json` without the setting keeps its previous behaviour (no cards).
+> * **Tool Call Approval:** Choose in the MCP dialog whether LM Local asks before running a tool. See **Tool Call Approval** below.
 
 ### ⚠️ Scope & Supported Transports
 * **Protocol Version:** Compatible with the **MCP `2025-11-25`** specification standard.
@@ -1075,6 +1077,7 @@ You can organize your configuration using either the `servers` or `mcpServers` r
       "type": "http",
       "url": "https://learn.microsoft.com/api/mcp",
       "permissions": {
+        "microsoft_docs_search": "allow",
         "microsoft_code_sample_search": "disable"
       }
     }
@@ -1123,11 +1126,11 @@ You can organize your configuration using either the `servers` or `mcpServers` r
 
 ### ✅ Tool Call Approval
 
-An MCP tool call runs only after you allowed it: either by answering its card or by a rule that already covers it.
+By default, LM Local asks before it runs an MCP tool.
 
-- The card shows the server, the tool and the arguments of the call, and offers **Allow once**, **Allow for this session**, **Always allow** and **Deny**. A denied call is not executed, and the model is told that the user declined it.
-- A permission belongs to a **tool of one server**, not to a set of arguments: the same tool name on another server is asked about separately. After **Allow for this session** every call of that tool in the same chat runs without a card; opening or switching to another chat asks again.
-- **Always allow** adds `"permissions": { "<tool>": "allow" }` to the server block of `mcp.json`. The servers are not restarted, so the very next call follows the new rule; remove the key to be asked again.
+- The card shows the server, the tool and its arguments. Answer with **Allow once**, **Allow for this session**, **Always allow** or **Deny**.
+- **Allow for this session** covers every call of that tool, with any arguments, until you open another chat.
+- **Always allow** is saved in `mcp.json`. To be asked again, remove the tool from `"permissions"` of its server.
 - Existing MCP configurations use **Allow all** until you change the rule in the MCP dialog.
 
 Every decision is saved to a journal in `%LOCALAPPDATA%\LMLocalChat\McpApprovals\`, even when **Save chat history & stats** is off. It includes the full arguments of each call and is not cleaned up automatically.
@@ -1186,6 +1189,16 @@ The following configuration files are stored there:
 | `WebViewData\` | WebView2 browser data of the chat window. |
 
 
+If a configuration file cannot be read because of a typo, the next save keeps a copy of it as `<name>.broken`.
+
+### API key storage
+
+API keys are stored as plain text by default. To encrypt them for your Windows account, open **Settings → API Keys** and choose **Windows DPAPI**.
+
+- Before moving the settings to another computer or Windows account, switch back to **Plain text**. Otherwise the keys have to be entered again.
+- Do the same before installing an older version of the extension.
+- Provider headers, `mcp.json`, chat history, logs and old copies of the files are not encrypted.
+
 <a id="content--license--compliance--third-party"></a>
 ## 📜 License & Compliance & Third-Party
 
@@ -1195,3 +1208,5 @@ The following configuration files are stored there:
   - `marked` v15.0.12 (MIT)
   - `highlight.js` v11.9.0 (BSD-3-Clause) 
   - `Acornima` v1.7.0 (BSD-3-Clause) 
+  - `AngleSharp` v1.9.0 (MIT)
+  - `AngleSharp.Css` v1.3.2 (MIT)

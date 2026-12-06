@@ -88,8 +88,8 @@ namespace LMLocal.Application.ChatSession
         public DateTime StartedUtc { get; set; }
 
         /// <summary>
-        /// First ~80 characters of the first user message of the session, written into every main record so the stats
-        /// dialog never has to read the chat logs.
+        /// Name of the session for the stats dialog: the title of an attached Markdown document and the words of the
+        /// first message, written into every main record so the dialog never has to read the chat logs.
         /// </summary>
         public string Title { get; set; }
     }

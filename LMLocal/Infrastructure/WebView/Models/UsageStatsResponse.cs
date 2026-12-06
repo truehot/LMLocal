@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using LMLocal.Application.Usage;
+using LMLocal.Core.Models;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.WebView.Models
@@ -35,6 +37,12 @@ namespace LMLocal.Infrastructure.WebView.Models
 
         [JsonProperty("models")]
         public List<UsageModelResponse> Models { get; set; } = new List<UsageModelResponse>();
+
+        /// <summary>
+        /// BY SOLUTION rows; the dialog shows the block only when the selection holds more than one solution.
+        /// </summary>
+        [JsonProperty("solutions")]
+        public List<UsageSolutionResponse> Solutions { get; set; } = new List<UsageSolutionResponse>();
 
         /// <summary>Sessions grouped by day; empty for the Current tab.</summary>
         [JsonProperty("days")]
@@ -218,6 +226,34 @@ namespace LMLocal.Infrastructure.WebView.Models
 
         [JsonProperty("models")]
         public List<UsageModelResponse> Models { get; set; } = new List<UsageModelResponse>();
+
+        /// <summary>Solutions the session ran in, in order of first use (may be empty).</summary>
+        [JsonProperty("solutions")]
+        public List<SolutionSummaryResponse> Solutions { get; set; } = new List<SolutionSummaryResponse>();
+    }
+
+    /// <summary>
+    /// One BY SOLUTION row: the tokens spent in one solution and the time of its main requests.
+    /// </summary>
+    public class UsageSolutionResponse
+    {
+        /// <summary>Name of the solution; null for the records made with no solution open, which the dialog shows as "No solution".</summary>
+        [JsonProperty("name")]
+        public string Name { get; set; }
+
+        /// <summary>Full path of the solution file, or the folder for an entry written before the file was recorded.</summary>
+        [JsonProperty("path")]
+        public string Path { get; set; }
+
+        [JsonProperty("prompt")]
+        public long Prompt { get; set; }
+
+        [JsonProperty("completion")]
+        public long Completion { get; set; }
+
+        /// <summary>Time of the main requests of the solution, counted as the Main row of BY SOURCE counts it.</summary>
+        [JsonProperty("durationMs")]
+        public long DurationMs { get; set; }
     }
 
     /// <summary>
@@ -242,6 +278,7 @@ namespace LMLocal.Infrastructure.WebView.Models
             response.Totals = ToTotals(stats.Totals);
             response.Sources = ToSources(stats.Sources);
             response.Models = ToModels(stats.Models);
+            response.Solutions = ToSolutions(stats.Solutions);
 
             foreach (UsageDayGroup day in stats.Days ?? new List<UsageDayGroup>())
                 response.Days.Add(ToDay(day));
@@ -327,6 +364,124 @@ namespace LMLocal.Infrastructure.WebView.Models
             return response;
         }
 
+        private static List<UsageSolutionResponse> ToSolutions(List<UsageSolutionRow> rows)
+        {
+            var response = new List<UsageSolutionResponse>();
+
+            if (rows == null || rows.Count == 0)
+                return response;
+
+            var names = new List<string>(rows.Count);
+            var paths = new List<string>(rows.Count);
+            var folders = new List<string>(rows.Count);
+
+            foreach (UsageSolutionRow row in rows)
+            {
+                names.Add(row.Name);
+                paths.Add(row.Path);
+                folders.Add(row.Folder);
+            }
+
+            List<string> shown = DistinctNames(names, paths, folders);
+
+            for (int i = 0; i < rows.Count; i++)
+            {
+                response.Add(new UsageSolutionResponse
+                {
+                    Name = shown[i],
+                    Path = rows[i].Path,
+                    Prompt = rows[i].Prompt,
+                    Completion = rows[i].Completion,
+                    DurationMs = rows[i].DurationMs
+                });
+            }
+
+            return response;
+        }
+
+        private static List<SolutionSummaryResponse> ToSessionSolutions(List<SolutionIdentity> solutions)
+        {
+            var response = new List<SolutionSummaryResponse>();
+
+            if (solutions == null || solutions.Count == 0)
+                return response;
+
+            var names = new List<string>(solutions.Count);
+            var paths = new List<string>(solutions.Count);
+            var folders = new List<string>(solutions.Count);
+
+            foreach (SolutionIdentity solution in solutions)
+            {
+                names.Add(solution.Name);
+                paths.Add(solution.Path);
+                folders.Add(solution.Folder);
+            }
+
+            List<string> shown = DistinctNames(names, paths, folders);
+
+            for (int i = 0; i < solutions.Count; i++)
+                response.Add(new SolutionSummaryResponse { Name = shown[i], Path = solutions[i].Path });
+
+            return response;
+        }
+
+        /// <summary>Names of the rows; a name shared by different solutions gets its folder name appended.</summary>
+        private static List<string> DistinctNames(IReadOnlyList<string> names, IReadOnlyList<string> paths, IReadOnlyList<string> folders)
+        {
+            var result = new List<string>(names.Count);
+
+            for (int i = 0; i < names.Count; i++)
+            {
+                string name = names[i];
+
+                if (string.IsNullOrEmpty(name))
+                {
+                    result.Add(name);
+                    continue;
+                }
+
+                result.Add(HasNameTwin(names, paths, i) ? name + " (" + LastSegment(folders[i]) + ")" : name);
+            }
+
+            return result;
+        }
+
+        private static bool HasNameTwin(IReadOnlyList<string> names, IReadOnlyList<string> paths, int index)
+        {
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (i == index || !string.Equals(names[i], names[index], StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!string.Equals(paths[i], paths[index], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Last segment of a folder path: the folder name a row appends when two solutions share a name.
+        /// </summary>
+        private static string LastSegment(string folder)
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+                return string.Empty;
+
+            string trimmed = folder.Trim();
+
+            try
+            {
+                string name = Path.GetFileName(trimmed.TrimEnd('\\', '/'));
+
+                return string.IsNullOrEmpty(name) ? trimmed : name;
+            }
+            catch (ArgumentException)
+            {
+                return trimmed;
+            }
+        }
+
         private static UsageDayResponse ToDay(UsageDayGroup day)
         {
             var response = new UsageDayResponse
@@ -358,7 +513,8 @@ namespace LMLocal.Infrastructure.WebView.Models
                 Requests = session.Requests,
                 Failed = session.Failed,
                 Sources = ToSources(session.Sources),
-                Models = ToModels(session.Models)
+                Models = ToModels(session.Models),
+                Solutions = ToSessionSolutions(session.Solutions)
             };
         }
 

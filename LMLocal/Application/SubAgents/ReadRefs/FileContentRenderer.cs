@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using LMLocal.Core.Common;
 
@@ -53,19 +54,20 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         /// <summary>
         /// Appends the standard fenced file block.
         /// </summary>
-        public static void AppendFileBlock(StringBuilder sb, string filePath, IEnumerable<NumberedLine> lines, bool hasMore)
+        public static void AppendFileBlock(StringBuilder sb, string filePath, IReadOnlyList<NumberedLine> lines, bool hasMore)
         {
             var lang = MarkdownLanguageHelper.GetLanguageFromExtension(filePath);
+            string fence = BuildFence(lines);
 
             sb.Append("**`").Append(filePath).Append("`**");
             if (hasMore)
                 sb.Append(" *(truncated, more lines available)*");
             sb.AppendLine();
             sb.AppendLine();
-            sb.Append("````").AppendLine(lang);
+            sb.Append(fence).AppendLine(lang);
             AppendNumberedLines(sb, lines);
             sb.AppendLine();
-            sb.AppendLine("````");
+            sb.AppendLine(fence);
             sb.AppendLine();
         }
 
@@ -78,15 +80,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             if (string.IsNullOrEmpty(text))
                 return;
 
-            int longestRun = 0, run = 0;
-            foreach (char c in text)
-            {
-                run = c == '`' ? run + 1 : 0;
-                if (run > longestRun)
-                    longestRun = run;
-            }
-
-            string fence = new string('`', longestRun + 1);
+            string fence = new string('`', MarkdownCodeBlockFormatter.LongestBacktickRun(text) + 1);
             bool pad = text[0] == '`' || text[text.Length - 1] == '`';
 
             sb.Append(' ').Append(fence);
@@ -99,17 +93,28 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         /// <summary>
         /// Appends a ref-expansion block: a <c>File: &lt;path&gt;, lines &lt;start&gt;-&lt;end&gt;</c> header, then a fenced block of <b>verbatim</b> lines (no line numbers) with <b>no trailing newline</b>.
         /// </summary>
-        public static void AppendRefContentBlock(StringBuilder sb, string filePath, int startLine, int endLine, IEnumerable<NumberedLine> lines)
+        public static void AppendRefContentBlock(StringBuilder sb, string filePath, int startLine, int endLine, IReadOnlyList<NumberedLine> lines)
         {
             var lang = MarkdownLanguageHelper.GetLanguageFromExtension(filePath);
             if (string.IsNullOrEmpty(lang))
                 lang = "text";
 
+            string fence = BuildFence(lines);
+
             sb.Append("File: ").Append(filePath).Append(", lines ").Append(startLine).Append('-').Append(endLine).Append('\n');
-            sb.Append("````").Append(lang).Append('\n');
+            sb.Append(fence).Append(lang).Append('\n');
             AppendVerbatimLines(sb, lines);
             sb.Append('\n');
-            sb.Append("````");
+            sb.Append(fence);
+        }
+
+        /// <summary>
+        /// Fence long enough for every line of <paramref name="lines"/>: a line that consists of backticks would otherwise close the block early.
+        /// </summary>
+        private static string BuildFence(IReadOnlyList<NumberedLine> lines)
+        {
+            int longest = lines.Select(line => MarkdownCodeBlockFormatter.LongestBacktickRun(line.Text)).DefaultIfEmpty().Max();
+            return MarkdownCodeBlockFormatter.BuildFenceDelimiter(longest);
         }
     }
 }

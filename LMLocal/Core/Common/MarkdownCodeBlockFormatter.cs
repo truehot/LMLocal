@@ -19,6 +19,9 @@ namespace LMLocal.Core.Common
         /// <summary>Shortest run of backticks that opens or closes a fenced block (CommonMark).</summary>
         private const int MinFenceLength = 3;
 
+        /// <summary>Shortest fence wrapped around file content: one backtick more than the triple-backtick blocks the content may hold.</summary>
+        private const int FileFenceMinLength = 4;
+
         /// <summary>
         /// Wraps code text in a Markdown fenced code block with an optional file comment line.
         /// </summary>
@@ -27,12 +30,13 @@ namespace LMLocal.Core.Common
             if (string.IsNullOrWhiteSpace(code)) return null;
 
             string langTag = ResolveFenceLanguage(language);
-            string result = $"````{langTag}\n";
+            string fence = BuildFenceDelimiter(code);
+            string result = $"{fence}{langTag}\n";
 
             if (!string.IsNullOrEmpty(fileComment))
                 result += $"{fileComment}\n";
 
-            result += $"{code}\n````";
+            result += $"{code}\n{fence}";
             return result;
         }
 
@@ -83,9 +87,46 @@ namespace LMLocal.Core.Common
         /// <summary>
         /// Removes every fenced code block and keeps only the prose around them.
         /// </summary>
-        public static string RemoveCodeBlocks(string text, IList<string> filePaths = null)
+        public static string RemoveCodeBlocks(string text, IList<string> filePaths = null, IList<string> documentTitles = null)
         {
-            return RemoveBlocks(text, filePaths);
+            return RemoveBlocks(text, filePaths, documentTitles);
+        }
+
+        /// <summary>
+        /// Returns a fence delimiter that no line of <paramref name="content"/> can close: at least four backticks and always one more than the longest backtick run in the content.
+        /// </summary>
+        public static string BuildFenceDelimiter(string content)
+        {
+            return BuildFenceDelimiter(LongestBacktickRun(content));
+        }
+
+        /// <summary>
+        /// Returns a fence delimiter at least four backticks long and always longer than <paramref name="longestBacktickRun"/>.
+        /// </summary>
+        public static string BuildFenceDelimiter(int longestBacktickRun)
+        {
+            int length = longestBacktickRun + 1;
+            return new string('`', length < FileFenceMinLength ? FileFenceMinLength : length);
+        }
+
+        /// <summary>
+        /// Length of the longest run of consecutive backticks in <paramref name="text"/>, or 0.
+        /// </summary>
+        public static int LongestBacktickRun(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return 0;
+
+            int longest = 0;
+            int run = 0;
+            foreach (char c in text)
+            {
+                run = c == '`' ? run + 1 : 0;
+                if (run > longest)
+                    longest = run;
+            }
+
+            return longest;
         }
 
         /// <summary>
@@ -107,9 +148,9 @@ namespace LMLocal.Core.Common
         }
 
         /// <summary>
-        /// Removes fenced blocks line by line, collecting the paths of the ones that open with a file comment.
+        /// Removes fenced blocks line by line, collecting the paths of the ones that open with a file comment and the heading of an attached Markdown file.
         /// </summary>
-        private static string RemoveBlocks(string text, IList<string> filePaths)
+        private static string RemoveBlocks(string text, IList<string> filePaths, IList<string> documentTitles)
         {
             if (string.IsNullOrEmpty(text))
                 return text ?? string.Empty;
@@ -135,6 +176,7 @@ namespace LMLocal.Core.Common
 
                 int blockEnd = FindBlockEnd(text, lineStart, fenceLength);
                 string filePath = ReadFileCommentOf(text, lineContentEnd, blockEnd);
+                string documentTitle = ReadDocumentTitleOf(text, lineContentEnd, blockEnd, filePath);
 
                 if (kept == null)
                     kept = new StringBuilder(text.Length);
@@ -145,6 +187,9 @@ namespace LMLocal.Core.Common
                 if (filePath != null && filePaths != null)
                     filePaths.Add(filePath);
 
+                if (documentTitle != null && documentTitles != null)
+                    documentTitles.Add(documentTitle);
+
                 lineStart = blockEnd;
             }
 
@@ -153,6 +198,77 @@ namespace LMLocal.Core.Common
 
             kept.Append(text, position, text.Length - position);
             return kept.ToString();
+        }
+
+        /// <summary>
+        /// Heading of an attached Markdown file, or null when the block holds no such file or no heading.
+        /// </summary>
+        private static string ReadDocumentTitleOf(string text, int fenceLineContentEnd, int blockEnd, string filePath)
+        {
+            if (!IsMarkdownPath(filePath))
+                return null;
+
+            int contentStart = fenceLineContentEnd < text.Length ? fenceLineContentEnd + 1 : text.Length;
+            return ReadDocumentTitle(text, contentStart, blockEnd);
+        }
+
+        /// <summary>
+        /// First line of the block that reads as a Markdown "# ..." heading, the file comment line skipped, or null.
+        /// </summary>
+        private static string ReadDocumentTitle(string text, int lineStart, int blockEnd)
+        {
+            bool firstLine = true;
+
+            while (lineStart < blockEnd)
+            {
+                int lineEnd = LineContentEnd(text, lineStart, blockEnd);
+                string line = text.Substring(lineStart, lineEnd - lineStart).Trim();
+                lineStart = lineEnd + 1;
+
+                if (firstLine)
+                {
+                    firstLine = false;
+                    continue;
+                }
+
+                if (IsMarkdownTitle(line))
+                    return line.Substring(1).Trim();
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// True for a Markdown file path: ".md" or ".markdown".
+        /// </summary>
+        private static bool IsMarkdownPath(string path)
+        {
+            return path != null
+                && (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// True for a line that is a level-one Markdown heading: '#' followed by a space and some text.
+        /// </summary>
+        private static bool IsMarkdownTitle(string line)
+        {
+            return line.Length > 2
+                && line[0] == '#'
+                && line[1] == ' '
+                && line.TrimEnd().Length > 2;
+        }
+
+        /// <summary>
+        /// Index of the line break that ends the line starting at <paramref name="lineStart"/>, or <paramref name="limit"/>.
+        /// </summary>
+        private static int LineContentEnd(string text, int lineStart, int limit)
+        {
+            if (lineStart >= limit)
+                return limit;
+
+            int index = text.IndexOf('\n', lineStart);
+            return index < 0 || index > limit ? limit : index;
         }
 
         /// <summary>

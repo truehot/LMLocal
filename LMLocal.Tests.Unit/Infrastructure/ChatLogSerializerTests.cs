@@ -62,13 +62,16 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
-        public void BuildSessionStartMarker_ContainsTypeSessionIdAndTimestamp()
+        public void BuildSessionStartMarker_ContainsTypeSessionIdTimestampAndSolution()
         {
-            var line = ChatLogSerializer.BuildSessionStartMarker("session-9", UtcNow);
+            var line = ChatLogSerializer.BuildSessionStartMarker("session-9", UtcNow, @"D:\Work\lmlocal\LMLocal.sln", "17.0_9fc9171c", "main");
             var obj = JObject.Parse(line.Trim());
 
             Assert.That(obj.Value<string>("type"), Is.EqualTo("session_start"));
             Assert.That(obj.Value<string>("session_id"), Is.EqualTo("session-9"));
+            Assert.That(obj.Value<string>("solution"), Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"));
+            Assert.That(obj.Value<string>("vs"), Is.EqualTo("17.0_9fc9171c"));
+            Assert.That(obj.Value<string>("tab_id"), Is.EqualTo("main"));
             Assert.That(line, Does.Contain("\"timestamp\":\"2025-02-01T14:30:00.0000000Z\""));
         }
 

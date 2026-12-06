@@ -25,5 +25,10 @@ namespace LMLocal.Core.Models
         /// Ids of the models that produced the assistant messages of this session, in order of first use.
         /// </summary>
         public List<string> Models { get; set; } = new List<string>();
+
+        /// <summary>
+        /// Solution the session belongs to, taken from its first line; null when the session records none.
+        /// </summary>
+        public SolutionIdentity Solution { get; set; }
     }
 }

@@ -123,7 +123,7 @@ namespace LMLocal.Tests.Unit
             var provider = new FakeProvider { Value = Instructions("AGENTS.md", "old rule") };
             var persistence = new Mock<IChatPersistenceService>();
             persistence
-                .Setup(p => p.LoadSessionByIdAsync("session-1", It.IsAny<CancellationToken>()))
+                .Setup(p => p.LoadSessionByIdAsync("session-1", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new List<ChatMessage> { new ChatMessage("user", "hello") });
 
             var manager = CreateManager(persistence: persistence.Object);

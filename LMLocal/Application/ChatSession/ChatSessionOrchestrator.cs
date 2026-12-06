@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -60,9 +59,6 @@ namespace LMLocal.Application.ChatSession
         private const int MAX_STATE_ITERATIONS = 9999;
         private const int MAX_DUPLICATE_TOOL_ROUNDS = 1;
         private const int MAX_CONTEXT_OVERFLOW_RETRIES = 2;
-
-        /// <summary>Length of the session title written into a usage record.</summary>
-        private const int SessionTitleLength = 80;
 
         private delegate Task<ChatSessionState> StateHandler(
             ChatSessionOrchestrator instance,
@@ -661,19 +657,19 @@ namespace LMLocal.Application.ChatSession
         private UsageRequestScope.Scope BeginUsageScope(SessionStateContext sessionContext, GenerateStreamContext context)
         {
             sessionContext.SessionId = CurrentSessionId();
-            sessionContext.Title = BuildSessionTitle(context?.Prompt);
+            sessionContext.Title = BuildSessionTitle(context?.Prompt, context?.ActiveDocumentContent);
 
             return UsageRequestScope.Begin(BuildUsageContext(sessionContext));
         }
 
         /// <summary>
-        /// Session title for the stats dialog: the first user message of the session, cut at
-        /// <see cref="SessionTitleLength"/> characters.
+        /// Session name for the stats dialog: the first words of the user, led by the title of the document attached to them.
         /// </summary>
-        private string BuildSessionTitle(string requestPrompt)
+        private string BuildSessionTitle(string requestPrompt, string activeDocumentContent)
         {
             try
             {
+                var messages = new List<string>();
                 var history = _history.GetHistoryCopy();
 
                 if (history != null)
@@ -683,14 +679,21 @@ namespace LMLocal.Application.ChatSession
                         if (message == null || !string.Equals(message.Role, "user", StringComparison.Ordinal))
                             continue;
 
-                        string title = CompactTitle(ContentTextExtractor.ExtractTextContent(message.Content));
+                        string text = ContentTextExtractor.ExtractTextContent(message.Content);
 
-                        if (!string.IsNullOrEmpty(title))
-                            return title;
+                        if (ChatMessagePlaceholders.IsServiceText(text))
+                            continue;
+
+                        messages.Add(text);
                     }
                 }
 
-                return CompactTitle(requestPrompt);
+                messages.Add(activeDocumentContent);
+                messages.Add(requestPrompt);
+
+                string title = SessionNameBuilder.Build(messages, fromLastMessage: false);
+
+                return title.Length == 0 ? null : title;
             }
             catch (Exception ex)
             {
@@ -698,40 +701,6 @@ namespace LMLocal.Application.ChatSession
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Collapses the whitespace of a message into single spaces and cuts it at the title length.
-        /// </summary>
-        private static string CompactTitle(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text))
-                return null;
-
-            var builder = new StringBuilder(SessionTitleLength);
-            bool pendingSpace = false;
-
-            foreach (char symbol in text)
-            {
-                if (char.IsWhiteSpace(symbol))
-                {
-                    pendingSpace = builder.Length > 0;
-                    continue;
-                }
-
-                if (pendingSpace)
-                {
-                    builder.Append(' ');
-                    pendingSpace = false;
-                }
-
-                builder.Append(symbol);
-
-                if (builder.Length >= SessionTitleLength)
-                    break;
-            }
-
-            return builder.ToString();
         }
 
         /// <summary>

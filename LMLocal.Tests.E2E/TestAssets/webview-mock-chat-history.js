@@ -63,13 +63,15 @@
 // Pre-built session data for E2E tests
 // "models" mirrors ChatSessionSummary.Models: unique model ids in order of first use.
 // The last session keeps no models on purpose — it stands for a log written before model ids were persisted.
+// "solution" mirrors ChatSessionSummary.Solution: the solution of the first line of the session, or none.
 const __MOCK_SESSIONS = [
     {
         sessionId: "session-aaa-111",
         prompt: "How do I refactor this class to use dependency injection?",
         timestamp: "2025-01-15T10:30:00.000Z",
         messageCount: 12,
-        models: ["qwen3-coder"]
+        models: ["qwen3-coder"],
+        solution: { name: "LMLocal", path: "D:\\Work\\lmlocal\\LMLocal.sln" }
     },
     {
         sessionId: "session-bbb-222",
@@ -90,20 +92,19 @@ const __MOCK_SESSION_MESSAGES = {
     // Two assistant answers, the second one preceded by a tool round, so the chat/copy tests can
     // check that every answer gets its own copy button and that the "steps taken" note is not copied.
     // modelId mirrors the model_id persisted per message and drives the note of a restored CoT.
+    // toolCalls mirror ChatToolCallResponse and the results of the calls are never sent to the page.
     "session-aaa-111": [
         { role: "user", content: "How do I refactor this class to use dependency injection?" },
         { role: "assistant", content: "**First answer** with `inline` code.", modelId: "qwen3-coder" },
         { role: "user", content: "Now add unit tests for it." },
-        { role: "assistant", content: null, modelId: "qwen3-coder", toolCalls: [{ id: "call_1", type: "function", function: { name: "read_file", arguments: "{}" } }] },
-        { role: "tool", content: "file contents", toolCallId: "call_1" },
+        { role: "assistant", content: null, modelId: "qwen3-coder", toolCalls: [{ id: "call_1", name: "read_file" }] },
         { role: "assistant", content: "**Second answer** with a list:\n\n- one\n- two", modelId: "qwen3-coder" }
     ],
     "session-bbb-222": [
         // The model was switched in the middle of the CoT: the tool round ran on qwen3-coder, the answer on
         // deepseek-chat, so a restored answer must list both.
         { role: "user", content: "What does the error CS1061 mean and how to fix it?" },
-        { role: "assistant", content: null, modelId: "qwen3-coder", toolCalls: [{ id: "call_2", type: "function", function: { name: "search_files", arguments: "{}" } }] },
-        { role: "tool", content: "search results", toolCallId: "call_2" },
+        { role: "assistant", content: null, modelId: "qwen3-coder", toolCalls: [{ id: "call_2", name: "search_files" }] },
         { role: "assistant", content: "CS1061 means...", modelId: "deepseek-chat" }
     ],
     "session-ccc-333": [
@@ -217,7 +218,11 @@ function __startMock() {
         };
         window.__chatSessionOverride = {
             GetLastChatSessionAsync: async () => JSON.stringify({ hasSession: false, messages: [] }),
-            GetChatSessionsAsync: async () => JSON.stringify({ sessions: __MOCK_SESSIONS }),
+            GetChatSessionsAsync: async (solutionKey) => JSON.stringify({
+                sessions: __MOCK_SESSIONS,
+                currentSolution: null,
+                solutions: []
+            }),
             GetChatSessionByIdAsync: async (sessionId) => {
                 const msgs = __MOCK_SESSION_MESSAGES[sessionId] || [];
                 return JSON.stringify({ hasSession: msgs.length > 0, messages: msgs });
@@ -226,6 +231,7 @@ function __startMock() {
         window.__bridgeOverride = __mockBridge;
         window.__hostOverride = {
             CopyToClipboardAsync: async (text) => true,
+            GetProjectInstructionsInfoAsync: async () => 'null',
             FocusAsync: async () => {},
         };
         if (typeof __mockBridge.GetSnapshotAsync !== 'function') {

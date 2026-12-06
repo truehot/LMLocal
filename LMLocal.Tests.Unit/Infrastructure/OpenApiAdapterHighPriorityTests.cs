@@ -484,5 +484,68 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(ex.ErrorInfo.RetryAfterSeconds, Is.EqualTo(9.0));
             Assert.That(ex.ErrorInfo.RetryAfterSource, Is.EqualTo(RetryAfterSource.Header));
         }
+
+        // --- API keys that cannot be decrypted on this computer ---
+
+        [Test]
+        public void SendChatAsync_ProtectedApiKey_ThrowsWithoutSendingARequest()
+        {
+            var mockWrapper = new Mock<IHttpClientWrapper>();
+            var mockSettings = new Mock<ISettingsManager>();
+            mockSettings.Setup(s => s.Current).Returns(new AppSettings
+            {
+                ApiKey = ApiKeyProtection.ValuePrefix + "AAAA"
+            });
+
+            var adapter = new OpenApiAdapter(
+                mockWrapper.Object,
+                mockSettings.Object,
+                new ApiRequestBuilder(mockSettings.Object, EmptyQueueProviderMock().Object),
+                new Mock<ITemporaryHttpClientFactory>().Object);
+
+            var ex = Assert.ThrowsAsync<ApiException>(async () => await adapter.SendChatAsync(
+                new MessageContext(new ChatMessage[0]), new ModelContext("test-model"), CancellationToken.None));
+
+            Assert.That(ex.ErrorInfo.Message, Is.EqualTo(ApiKeyProtection.UnreadableKeyMessage));
+            mockWrapper.Verify(
+                x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<HttpCompletionOption>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [Test]
+        public void SendChatStreamingAsync_ProtectedProfileKey_DoesNotFallBackToTheMainKey()
+        {
+            var mockWrapper = new Mock<IHttpClientWrapper>();
+            var mockSettings = new Mock<ISettingsManager>();
+            mockSettings.Setup(s => s.Current).Returns(new AppSettings
+            {
+                ApiKey = "sk-main"
+            });
+
+            var adapter = new OpenApiAdapter(
+                mockWrapper.Object,
+                mockSettings.Object,
+                new ApiRequestBuilder(mockSettings.Object, EmptyQueueProviderMock().Object),
+                new Mock<ITemporaryHttpClientFactory>().Object);
+
+            var provider = new LMLocal.Infrastructure.LlmApi.ProviderContext
+            {
+                BaseUrl = "https://api.example.test",
+                ApiKey = ApiKeyProtection.ValuePrefix + "AAAA",
+                ProviderType = "openai"
+            };
+
+            var ex = Assert.ThrowsAsync<ApiException>(async () => await adapter.SendChatStreamingAsync(
+                new MessageContext(new ChatMessage[0]),
+                new ModelContext("test-model"),
+                provider,
+                new System.Collections.Generic.List<ToolDefinition>(),
+                CancellationToken.None));
+
+            Assert.That(ex.ErrorInfo.Message, Is.EqualTo(ApiKeyProtection.UnreadableKeyMessage));
+            mockWrapper.Verify(
+                x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<HttpCompletionOption>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
     }
 }

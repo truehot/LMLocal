@@ -111,12 +111,12 @@ namespace LMLocal.Infrastructure.Instructions
             if (!TryNormalize(doc, defaults, out JObject normalized, out string error))
                 return InstructionUpdateResult.Fail(error);
 
-            byte[] data = Encoding.UTF8.GetBytes(normalized.ToString(Formatting.Indented));
+            string json = normalized.ToString(Formatting.Indented);
 
             await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => JObject.Parse(content)).ConfigureAwait(false);
             }
             finally
             {
@@ -163,8 +163,7 @@ namespace LMLocal.Infrastructure.Instructions
 
                 doc["selectedTabId"] = tabId;
 
-                byte[] data = Encoding.UTF8.GetBytes(doc.ToString(Formatting.Indented));
-                await _fileSystem.WriteAllBytesAsync(_filePath, data, cancellationToken).ConfigureAwait(false);
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, doc.ToString(Formatting.Indented), cancellationToken).ConfigureAwait(false);
             }
             finally
             {

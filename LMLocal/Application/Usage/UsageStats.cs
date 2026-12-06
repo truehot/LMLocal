@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 
 namespace LMLocal.Application.Usage
@@ -19,6 +20,11 @@ namespace LMLocal.Application.Usage
 
         /// <summary>BY MODEL rows, keyed by provider + address + model, with the group speed.</summary>
         public List<UsageModelRow> Models { get; set; } = new List<UsageModelRow>();
+
+        /// <summary>
+        /// BY SOLUTION rows, largest prompt first; one row without a name holds the records that know no solution.
+        /// </summary>
+        public List<UsageSolutionRow> Solutions { get; set; } = new List<UsageSolutionRow>();
 
         /// <summary>Sessions grouped by local day, newest day first. Empty for the current session.</summary>
         public List<UsageDayGroup> Days { get; set; } = new List<UsageDayGroup>();
@@ -99,6 +105,25 @@ namespace LMLocal.Application.Usage
         public bool Estimated { get; set; }
     }
 
+    /// <summary>One BY SOLUTION row; the records without a solution form one row without a name.</summary>
+    internal sealed class UsageSolutionRow
+    {
+        /// <summary>Name of the solution: the file name without extension; null for the records without a solution.</summary>
+        public string Name { get; set; }
+
+        /// <summary>Full path of the solution file; null when no solution was recorded.</summary>
+        public string Path { get; set; }
+
+        /// <summary>Folder the solution lives in, used to tell two clones that share a file name apart.</summary>
+        public string Folder { get; set; }
+
+        public long Prompt { get; set; }
+        public long Completion { get; set; }
+
+        /// <summary>Time of the main requests of the solution, counted as the Main row of BY SOURCE counts it.</summary>
+        public long DurationMs { get; set; }
+    }
+
     /// <summary>
     /// One session card of a period. The detail blocks are precomputed, so expanding a card needs no new IO.
     /// </summary>
@@ -129,6 +154,9 @@ namespace LMLocal.Application.Usage
 
         public List<UsageSourceRow> Sources { get; set; } = new List<UsageSourceRow>();
         public List<UsageModelRow> Models { get; set; } = new List<UsageModelRow>();
+
+        /// <summary>Solutions the session ran in, in order of first use; empty when its records know none.</summary>
+        public List<SolutionIdentity> Solutions { get; set; } = new List<SolutionIdentity>();
     }
 
     /// <summary>

@@ -53,6 +53,48 @@ namespace LMLocal.Tests.Unit
             Assert.That(result, Does.Contain("```js\nconst x = 1;\n```"));
         }
 
+        [Test]
+        public void BuildFence_ContentWithFourBackticks_LengthensTheFence()
+        {
+            // File content that itself holds a four-backtick block would close a four-backtick fence early.
+            string result = MarkdownCodeBlockFormatter.BuildFence("````\ncode", "md");
+
+            Assert.That(result, Is.EqualTo("`````md\n````\ncode\n`````"));
+        }
+
+        [Test]
+        public void BuildFenceDelimiter_IsAlwaysLongerThanTheLongestRun_AndAtLeastFour()
+        {
+            Assert.That(MarkdownCodeBlockFormatter.BuildFenceDelimiter((string)null), Is.EqualTo("````"));
+            Assert.That(MarkdownCodeBlockFormatter.BuildFenceDelimiter("no ticks"), Is.EqualTo("````"));
+            Assert.That(MarkdownCodeBlockFormatter.BuildFenceDelimiter("```"), Is.EqualTo("````"));
+            Assert.That(MarkdownCodeBlockFormatter.BuildFenceDelimiter("`````"), Is.EqualTo("``````"));
+            Assert.That(MarkdownCodeBlockFormatter.BuildFenceDelimiter(9), Is.EqualTo("``````````"));
+        }
+
+        [Test]
+        public void LongestBacktickRun_CountsTheLongestConsecutiveRun()
+        {
+            Assert.That(MarkdownCodeBlockFormatter.LongestBacktickRun(null), Is.Zero);
+            Assert.That(MarkdownCodeBlockFormatter.LongestBacktickRun("a`b``c```"), Is.EqualTo(3));
+        }
+
+        [Test]
+        public void RemoveCodeBlocks_LengthenedFence_IsStrippedAndItsPathCollected()
+        {
+            string text = "before\n\n"
+                + MarkdownCodeBlockFormatter.BuildFence("````\ncode\n````", "md", "// file: a.md")
+                + "\nafter";
+
+            var paths = new List<string>();
+            string result = MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, paths);
+
+            Assert.That(result, Does.Contain("before"));
+            Assert.That(result, Does.Contain("after"));
+            Assert.That(result, Does.Not.Contain("code"));
+            Assert.That(paths, Is.EqualTo(new[] { "a.md" }));
+        }
+
         // ────────────────────────────── FormatFileAsMarkdown ──────────────────────────────
 
         [Test]
@@ -261,6 +303,43 @@ namespace LMLocal.Tests.Unit
             string text = "plain prose with `inline` code";
 
             Assert.That(MarkdownCodeBlockFormatter.RemoveCodeBlocks(text), Is.EqualTo(text));
+        }
+
+        // ────────────────────── Attached document title ──────────────────────
+
+        [Test]
+        public void RemoveCodeBlocks_CollectsTheHeadingOfAnAttachedMarkdownFile()
+        {
+            string text = "посмотри\n\n"
+                + MarkdownCodeBlockFormatter.FormatFileAsMarkdown("# План\n\n```csharp\nvar hidden = 1;\n```\n\ntext", "Docs/plan.md");
+
+            var titles = new List<string>();
+            string result = MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, null, titles);
+
+            Assert.That(titles, Is.EqualTo(new[] { "План" }));
+            Assert.That(result, Does.Not.Contain("hidden"), "the block inside the four-backtick fence never surfaces");
+        }
+
+        [Test]
+        public void RemoveCodeBlocks_IgnoresTheHeadingOfANonMarkdownFile()
+        {
+            string text = MarkdownCodeBlockFormatter.FormatFileAsMarkdown("# not a heading\nclass A { }", "src/App.cs");
+
+            var titles = new List<string>();
+            MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, null, titles);
+
+            Assert.That(titles, Is.Empty);
+        }
+
+        [Test]
+        public void RemoveCodeBlocks_MarkdownWithoutHeading_CollectsNothing()
+        {
+            string text = MarkdownCodeBlockFormatter.FormatFileAsMarkdown("just text\nmore text", "Docs/plan.md");
+
+            var titles = new List<string>();
+            MarkdownCodeBlockFormatter.RemoveCodeBlocks(text, null, titles);
+
+            Assert.That(titles, Is.Empty);
         }
     }
 }

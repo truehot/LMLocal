@@ -762,5 +762,59 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             Assert.That(ChatHistoryQuery.Create("app.css").FileTerms, Is.EqualTo(new[] { "app" }));
         }
+
+        // ---------------------------------------------------------------
+        // Projection: the title of an attached document and the files a step changed.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void ProjectSession_AttachedMarkdownFile_ReportsItsHeading()
+        {
+            string message = "Посмотри план\n\n" + InsertFile("Docs\\plan.md", "# План\n\n```csharp\nvar hidden = 1;\n```");
+
+            var session = ChatHistoryScorer.ProjectSession("s", new[] { Msg("user", message, 0) });
+
+            Assert.That(session.Turns[0].DocTitle, Is.EqualTo("План"));
+            Assert.That(session.Turns[0].Question, Is.EqualTo("Посмотри план"));
+            Assert.That(session.Turns[0].QuestionFiles, Is.EqualTo(new[] { "Docs\\plan.md" }));
+        }
+
+        [Test]
+        public void ProjectSession_AttachedNonMarkdownFile_HasNoTitle()
+        {
+            string message = "Посмотри\n\n" + InsertFile("src/App.cs", "# not a heading\nclass A { }");
+
+            var session = ChatHistoryScorer.ProjectSession("s", new[] { Msg("user", message, 0) });
+
+            Assert.That(session.Turns[0].DocTitle, Is.Null);
+        }
+
+        [Test]
+        public void ProjectSession_WriteCall_AddsAChangedFile()
+        {
+            var session = ChatHistoryScorer.ProjectSession("s", new[]
+            {
+                Msg("user", "write the helper", 0),
+                Msg("assistant", "", 1, new[] { Call("call-1", "create_file", "{\"file_path\":\"src/Helper.cs\"}") }),
+                ToolMsg("call-1", "{\"success\":true}", 2),
+                Msg("assistant", "Done.", 3)
+            });
+
+            Assert.That(session.Turns[0].ChangedFiles, Is.EqualTo(new[] { "src/Helper.cs" }));
+            Assert.That(session.Turns[0].ToolFiles, Is.EqualTo(new[] { "src/Helper.cs" }));
+        }
+
+        [Test]
+        public void ProjectSession_ConsolidatedChangedLine_FillsChangedFiles()
+        {
+            string message = "Продолжи"
+                + "\n\n---\n\n## Tool Results\n\n```\ndump\n```\n\n"
+                + "Changed in this step (re-read before use): LMLocal\\Foo.cs, Docs\\plan.md (deleted)";
+
+            var session = ChatHistoryScorer.ProjectSession("s", new[] { Msg("user", message, 0) });
+
+            Assert.That(session.Turns[0].ChangedFiles, Is.EqualTo(new[] { "LMLocal\\Foo.cs" }));
+            Assert.That(session.Turns[0].DeletedFiles, Does.Contain("Docs\\plan.md"));
+        }
     }
 }

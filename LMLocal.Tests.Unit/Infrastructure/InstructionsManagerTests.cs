@@ -764,6 +764,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default) => Task.CompletedTask;
             public void ReplaceOrCreate(string sourceFileName, string destinationFileName) { }
             public string[] GetFiles(string path, string searchPattern) => Array.Empty<string>();
+            public string[] GetDirectories(string path) => Array.Empty<string>();
+            public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
             public string GetFileExtension(string filePath) => string.Empty;
             public bool DirectoryExists(string path) => false;
             public Task<List<FileSystemEntry>> EnumerateDirectoryAsync(string path, HashSet<string> excludedDirectoryNames, CancellationToken cancellationToken = default)

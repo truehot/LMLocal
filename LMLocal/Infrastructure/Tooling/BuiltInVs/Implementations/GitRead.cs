@@ -158,8 +158,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "- file_at_revision: 'revision' + 'path' (the file may no longer exist in the working tree), optional " +
                     "start_line/end_line/max_lines. Returns [line_number, text] pairs like read_file_lines. Binary files " +
                     "are rejected.\n\n" +
-                    "Cheap path: call status or diff without include_diff first, then diff/show with include_diff: true " +
-                    "and paths for the files you need. 'when did this text appear' -> log content_added_or_removed; " +
+                    "If the relevant files are unknown, call status or diff without include_diff to list the changes. " +
+                    "When the relevant paths are known, request diff/show directly with include_diff: true and paths. " +
+                    "'when did this text appear' -> log content_added_or_removed; " +
                     "'who changed these lines' -> blame or log line_range; 'how did it look before' -> file_at_revision. " +
                     "has_more_results means the answer was capped: continue log with page_token, or narrow paths / raise " +
                     "the limits; a 'warning' means git output exceeded 4 MB and was cut. A non-zero git exit code returns " +

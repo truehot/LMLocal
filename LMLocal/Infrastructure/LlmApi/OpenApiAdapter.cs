@@ -14,6 +14,7 @@ using LMLocal.Infrastructure.LlmApi.Provider;
 using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.LlmApi.Responses;
 using LMLocal.Infrastructure.Providers;
+using LMLocal.Infrastructure.Security;
 using LMLocal.Infrastructure.Tooling;
 using Newtonsoft.Json;
 
@@ -229,8 +230,7 @@ namespace LMLocal.Infrastructure.LlmApi
                 {
                     if (!string.IsNullOrEmpty(_settingsManager.UserAgent))
                         request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
-                    if (!string.IsNullOrEmpty(apiKey))
-                        request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                    ApplyAuthorization(request, apiKey);
                     ApplyProviderHeaders(request, headers);
 
 
@@ -315,8 +315,7 @@ namespace LMLocal.Infrastructure.LlmApi
 
                 if (!string.IsNullOrEmpty(_settingsManager.UserAgent))
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
-                if (!string.IsNullOrEmpty(apiKey))
-                    request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                ApplyAuthorization(request, apiKey);
                 ApplyProviderHeaders(request, headers);
 
                 response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
@@ -400,8 +399,7 @@ namespace LMLocal.Infrastructure.LlmApi
             {
                 if (!string.IsNullOrEmpty(_settingsManager.UserAgent))
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
-                if (!string.IsNullOrEmpty(apiKey))
-                    request.Headers.Add("Authorization", $"Bearer {apiKey}");
+                ApplyAuthorization(request, apiKey);
                 ApplyProviderHeaders(request, headers);
 
                 using (var response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
@@ -428,6 +426,20 @@ namespace LMLocal.Infrastructure.LlmApi
                     return null;
                 }
             }
+        }
+
+        /// <summary>
+        /// Adds the bearer token of a provider request; a key that cannot be decrypted on this computer fails the request instead of being sent.
+        /// </summary>
+        private static void ApplyAuthorization(HttpRequestMessage request, string apiKey)
+        {
+            if (string.IsNullOrEmpty(apiKey))
+                return;
+
+            if (ApiKeyProtection.IsProtected(apiKey))
+                throw new ApiException(new ApiErrorInfo { Message = ApiKeyProtection.UnreadableKeyMessage });
+
+            request.Headers.Add("Authorization", $"Bearer {apiKey}");
         }
 
         private string ResolveBaseUrl(string explicitUrl)
@@ -490,8 +502,7 @@ namespace LMLocal.Infrastructure.LlmApi
             {
                 if (!string.IsNullOrEmpty(_settingsManager.UserAgent))
                     request.Headers.UserAgent.ParseAdd(_settingsManager.UserAgent);
-                if (!string.IsNullOrEmpty(context.ApiKey))
-                    request.Headers.Add("Authorization", $"Bearer {context.ApiKey}");
+                ApplyAuthorization(request, context.ApiKey);
                 ApplyProviderHeaders(request, headers);
 
                 using (var response = await _httpClientWrapper.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false))

@@ -27,6 +27,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             return Task.FromResult(ReadAllText(path));
         }
+        public string[] GetDirectories(string path) => Array.Empty<string>();
+        public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            string text = ReadAllText(path);
+            int index = text.IndexOfAny(new[] { '\r', '\n' });
+            return Task.FromResult(index < 0 ? text : text.Substring(0, index));
+        }
         public Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
             _files[Normalize(path)] = data;
@@ -189,6 +196,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public (long Length, DateTime LastWriteTimeUtc) GetFileInfo(string path) => (_files[N(path)].Length, DateTime.MinValue);
         public string ReadAllText(string path) => Encoding.UTF8.GetString(_files[N(path)]).TrimStart('\uFEFF');
         public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(ReadAllText(path));
+        public string[] GetDirectories(string path) => Array.Empty<string>();
+        public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            string text = ReadAllText(path);
+            int index = text.IndexOfAny(new[] { '\r', '\n' });
+            return Task.FromResult(index < 0 ? text : text.Substring(0, index));
+        }
         public async Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
             await Task.Delay(200, cancellationToken).ConfigureAwait(false);
@@ -343,6 +357,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public (long Length, DateTime LastWriteTimeUtc) GetFileInfo(string path) => (_d[N(path)].Length, DateTime.MinValue);
         public string ReadAllText(string path) => Encoding.UTF8.GetString(_d[N(path)]).TrimStart('\uFEFF');
         public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(ReadAllText(path));
+        public string[] GetDirectories(string path) => Array.Empty<string>();
+        public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            string text = ReadAllText(path);
+            int index = text.IndexOfAny(new[] { '\r', '\n' });
+            return Task.FromResult(index < 0 ? text : text.Substring(0, index));
+        }
         public Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
             _d[N(path)] = data;
@@ -502,6 +523,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public (long Length, DateTime LastWriteTimeUtc) GetFileInfo(string path) => (_files[N(path)].Length, DateTime.MinValue);
         public string ReadAllText(string path) => Encoding.UTF8.GetString(_files[N(path)]).TrimStart('\uFEFF');
         public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(ReadAllText(path));
+        public string[] GetDirectories(string path) => Array.Empty<string>();
+        public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            string text = ReadAllText(path);
+            int index = text.IndexOfAny(new[] { '\r', '\n' });
+            return Task.FromResult(index < 0 ? text : text.Substring(0, index));
+        }
         public async Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
             await _allowWrite.Task.ConfigureAwait(false);
@@ -652,6 +680,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public (long Length, DateTime LastWriteTimeUtc) GetFileInfo(string path) => (_files[N(path)].Length, DateTime.MinValue);
         public string ReadAllText(string path) => Encoding.UTF8.GetString(_files[N(path)]).TrimStart('\uFEFF');
         public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(ReadAllText(path));
+        public string[] GetDirectories(string path) => Array.Empty<string>();
+        public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
+        {
+            string text = ReadAllText(path);
+            int index = text.IndexOfAny(new[] { '\r', '\n' });
+            return Task.FromResult(index < 0 ? text : text.Substring(0, index));
+        }
         public Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
             _files[N(path)] = data;

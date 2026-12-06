@@ -91,6 +91,7 @@
     <Compile Include="Application\ChatSession\SerializingMessageSinkTests.cs" />
     <Compile Include="Application\ChatSession\ToolActivityForwarderTests.cs" />
     <Compile Include="Application\Chat\CurrentDateLineTests.cs" />
+    <Compile Include="Application\SolutionGroupsTests.cs" />
     <Compile Include="Application\SubAgents\FileContentRendererTests.cs" />
     <Compile Include="Application\SubAgents\FileRefMarkerTests.cs" />
     <Compile Include="Application\SubAgents\ReadLedgerTests.cs" />
@@ -135,19 +136,23 @@
     <Compile Include="Core\Models\McpConfigFileTests.cs" />
     <Compile Include="Core\Models\ModelDefinitionTests.cs" />
     <Compile Include="Core\PromptTextTests.cs" />
+    <Compile Include="Core\SessionNameBuilderTests.cs" />
+    <Compile Include="Infrastructure\ApiKeyFileLockTests.cs" />
+    <Compile Include="Infrastructure\ApiKeyProtectionServiceTests.cs" />
+    <Compile Include="Infrastructure\ApiKeyProtectionTests.cs" />
+    <Compile Include="Infrastructure\ApiKeyStorageManagerTests.cs" />
     <Compile Include="Infrastructure\AppSettingsEqualityTests.cs" />
     <Compile Include="Infrastructure\AutocompletionsControllerTests.cs" />
     <Compile Include="Infrastructure\AzureModelResponseConverterTests.cs" />
     <Compile Include="Infrastructure\ApiErrorParserTests.cs" />
     <Compile Include="Infrastructure\ApiRequestBuilderTests.cs" />
     <Compile Include="Infrastructure\CertificatePathValidatorTests.cs" />
+    <Compile Include="Infrastructure\ChatHistoryMigrationTests.cs" />
     <Compile Include="Infrastructure\ChatLogSerializerTests.cs" />
-    <Compile Include="Infrastructure\ChatPersistenceServiceConcurrencyTests.cs" />
-    <Compile Include="Infrastructure\ChatPersistenceServiceOrderingTests.cs" />
-    <Compile Include="Infrastructure\ChatPersistenceServiceTests.cs" />
-    <Compile Include="Infrastructure\ChatPersistenceSessionTests.cs" />
+    <Compile Include="Infrastructure\ChatPersistenceServiceSessionFileTests.cs" />
     <Compile Include="Infrastructure\ChatSessionControllerTests.cs" />
     <Compile Include="Infrastructure\ChatSession\SessionResetterTests.cs" />
+    <Compile Include="Infrastructure\ConfigFileWriterTests.cs" />
     <Compile Include="Infrastructure\DefaultFileSystemTests.cs" />
     <Compile Include="Infrastructure\FileEncodingDetectorBufferTests.cs" />
     <Compile Include="Infrastructure\FileEncodingDetectorTests.cs" />
@@ -200,6 +205,9 @@
     <Compile Include="Infrastructure\SubAgents\SubAgentsParallelRunnerTests.cs" />
     <Compile Include="Infrastructure\SubAgents\SubAgentsToolSourceTests.cs" />
     <Compile Include="Infrastructure\Syntax\JsSyntaxCheckerTests.cs" />
+    <Compile Include="Infrastructure\Syntax\HtmlCssSyntaxCheckerTests.cs" />
+    <Compile Include="Infrastructure\Syntax\XmlSyntaxCheckerTests.cs" />
+    <Compile Include="Infrastructure\Syntax\JsonSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\Syntax\SyntaxCheckerFactoryTests.cs" />
     <Compile Include="Infrastructure\Syntax\VisualBasicSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\SystemTimeProviderTests.cs" />
@@ -244,6 +252,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ToolPaginationTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchResultCacheTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\BuildSolutionParseTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ChatHistoryExcerptTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ChatHistoryFileListTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ChatHistoryPathMatcherTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ChatHistoryScorerTests.cs" />
@@ -251,6 +260,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ContentTermScannerFallbackTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\FileToolsReadReplaceRoundTripTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\FindFilesNamesTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoFileLineTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoNamesTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GitReadTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\KnowledgePartialMatcherWindowTests.cs" />
@@ -318,6 +328,7 @@
     <Compile Include="Internal\BoundedMessageNotifierTests.cs" />
     <Compile Include="Internal\CalibrationOwnershipTests.cs" />
     <Compile Include="Internal\ChatGenerationServiceTests.cs" />
+    <Compile Include="Internal\ChatHistoryManagerAutoLoadTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerChatDateLineTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerClearTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerFailedRoundTests.cs" />
@@ -350,6 +361,7 @@
     <Compile Include="Internal\RateLimitRetryTests.cs" />
     <Compile Include="Internal\SessionManagerConcurrencyTests.cs" />
     <Compile Include="Internal\SessionManagerTests.cs" />
+    <Compile Include="Internal\SolutionHashTests.cs" />
     <Compile Include="Internal\StreamInactivityWatcherTests.cs" />
     <Compile Include="Internal\StreamProcessorFactoryTests.cs" />
     <Compile Include="Internal\StreamProcessorTests.cs" />

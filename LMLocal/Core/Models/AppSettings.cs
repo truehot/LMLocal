@@ -60,6 +60,10 @@ namespace LMLocal.Core.Models
         /// API key for authenticating to remote services. Optional for most local servers.
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
+        /// <summary>
+        /// When true, the API keys of settings.json, providers.json and subagents.json are stored encrypted with Windows DPAPI of the current user.
+        /// </summary>
+        public bool ProtectApiKeysOnDisk { get; set; } = false;
 
         /// <summary>
         /// When true, AI Tools are enabled (read-only).

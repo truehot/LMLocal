@@ -19,6 +19,7 @@ class BridgeMessageHandler {
 
         this.onReplaceRefused = createCallback();
         this.onProjectInstructionsChanged = createCallback();
+        this.onSolutionChanged = createCallback();
     }
 
     handleCompactionStart() {
@@ -322,6 +323,11 @@ class BridgeMessageHandler {
             changedFiles: message.ChangedFiles || [],
             visible: (message.ChangedFiles && message.ChangedFiles.length > 0)
         });
+    }
+
+    /** A solution was opened or closed: the conversation of the previous one is over. */
+    handleSolutionChanged(data) {
+        this.onSolutionChanged.emit(!!(data && data.Opened));
     }
 
     /** The solution changed, so the project instruction file may be another one. */

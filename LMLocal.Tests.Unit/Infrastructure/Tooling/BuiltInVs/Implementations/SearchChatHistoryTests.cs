@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -37,8 +38,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tool = new SearchChatHistory(_persistenceMock.Object, _cache, _settingsMock.Object);
 
             _persistenceMock
-                .Setup(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new List<ChatSessionLog>());
+                .Setup(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
         }
 
         // ---------------------------------------------------------------
@@ -93,9 +94,56 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private void SetupSessions(params ChatSessionLog[] sessions)
         {
+            SetupChats(SplitIntoChats(sessions));
+        }
+
+        /// <summary>
+        /// Hands the chats over the way the log reader does: newest first, one chat per user request, and never the session it was asked to skip.
+        /// </summary>
+        private void SetupChats(params ChatLog[] chats)
+        {
             _persistenceMock
-                .Setup(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new List<ChatSessionLog>(sessions));
+                .Setup(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, string, Func<ChatLog, bool>, CancellationToken>((solutionKey, skipSessionId, onChat, _) =>
+                {
+                    foreach (var chat in chats)
+                    {
+                        if (string.Equals(chat.SessionId, skipSessionId, StringComparison.Ordinal))
+                            continue;
+
+                        if (!onChat(chat))
+                            return;
+                    }
+                })
+                .Returns(Task.CompletedTask);
+        }
+
+        /// <summary>
+        /// Splits the given sessions into chats, newest first, the way the reader assembles them.
+        /// </summary>
+        private static ChatLog[] SplitIntoChats(ChatSessionLog[] sessions)
+        {
+            var chats = new List<ChatLog>();
+
+            foreach (var session in sessions)
+            {
+                ChatLog chat = null;
+
+                foreach (var entry in session.Entries)
+                {
+                    if (chat == null || string.Equals(entry.Message.Role, "user", StringComparison.OrdinalIgnoreCase))
+                    {
+                        chat = new ChatLog { SessionId = session.SessionId, Entries = new List<ChatLogEntry>() };
+                        chats.Add(chat);
+                    }
+
+                    chat.Entries.Add(entry);
+                }
+            }
+
+            chats.Reverse();
+
+            return chats.ToArray();
         }
 
         private static ChatHistorySearchResponse Run(SearchChatHistory tool, Dictionary<string, object> parameters)
@@ -132,10 +180,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(names, Does.Not.Contain("SessionTitle"));
             Assert.That(names, Does.Not.Contain("Role"));
             Assert.That(names, Does.Not.Contain("Heading"));
+            Assert.That(names, Does.Contain("DocTitle"));
             Assert.That(names, Does.Contain("Question"));
-            Assert.That(names, Does.Contain("AnswerStart"));
-            Assert.That(names, Does.Contain("Files"));
-            Assert.That(names, Does.Contain("LastAnswerStart"));
+            Assert.That(names, Does.Contain("Answer"));
+            Assert.That(names, Does.Contain("ChangedFiles"));
+            Assert.That(names, Does.Contain("ChangedTotal"));
+            Assert.That(names, Does.Contain("ContextFiles"));
+            Assert.That(names, Does.Contain("LastAnswer"));
         }
 
         [Test]
@@ -161,15 +212,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.Success, Is.True);
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].Question, Is.EqualTo("How to configure NLog?"));
-            Assert.That(resp.Results[0].AnswerStart, Is.EqualTo("Use InternalLogger."));
+            Assert.That(resp.Results[0].Answer, Is.EqualTo("Use InternalLogger."));
             Assert.That(resp.Results[0].Snippet, Is.Null, "the match is already visible in the question");
-            Assert.That(resp.Results[0].Files, Is.Null);
-            Assert.That(resp.Results[0].LastAnswerStart, Is.Null, "the match is in the session's last answer");
+            Assert.That(resp.Results[0].ChangedFiles, Is.Null);
+            Assert.That(resp.Results[0].ContextFiles, Is.Null);
+            Assert.That(resp.Results[0].LastAnswer, Is.Null, "the match is in the session's last answer");
             Assert.That(resp.TotalMatches, Is.EqualTo(1));
         }
 
         [Test]
-        public void Execute_MatchInAnswer_ReturnsAnswerStart()
+        public void Execute_MatchInAnswer_ReturnsTheAnswer()
         {
             SetupSessions(Log("s1", Msg("user", "how do I log?", 0), Msg("assistant", "Use NLog via InternalLogger.", 1)));
 
@@ -177,26 +229,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].Question, Is.EqualTo("how do I log?"));
-            Assert.That(resp.Results[0].AnswerStart, Does.Contain("NLog"));
-            Assert.That(resp.Results[0].Snippet, Is.Null, "the match is already visible in answer_start");
+            Assert.That(resp.Results[0].Answer, Does.Contain("NLog"));
+            Assert.That(resp.Results[0].Snippet, Is.Null, "the match is already visible in the answer");
         }
 
         [Test]
-        public void Execute_LongQuestion_IsTruncatedForPresentation()
+        public void Execute_LongQuestion_KeepsTheFirstAndTheLastLine()
         {
-            // Simulates the consolidated user message (short question + tool-result dumps): the
-            // question returned to the model must be truncated even though only its own text is searched.
-            string longQuestion = new string('x', 1000) + " NLog";
+            // Simulates the consolidated user message (short question + tool-result dumps): the whole text is searched
+            // but a reader is shown the first line and the last line.
+            string firstLine = new string('x', 200) + " NLog";
+            string lastLine = new string('y', 200);
+            string longQuestion = firstLine + "\n" + new string('m', 100) + "\n" + lastLine;
             SetupSessions(Log("s1", Msg("user", longQuestion, 0), Msg("assistant", "done", 1)));
 
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            var question = resp.Results[0].Question;
-            Assert.That(question.Length, Is.EqualTo(ChatHistoryScorer.MaxHeadingLength + 3));
-            Assert.That(question.EndsWith("..."), Is.True);
-            Assert.That(question.StartsWith(new string('x', ChatHistoryScorer.MaxHeadingLength)), Is.True);
-            Assert.That(question.Length, Is.LessThan(longQuestion.Length));
+            Assert.That(resp.Results[0].Question,
+                Is.EqualTo(firstLine.Substring(0, ChatHistoryExcerpt.MaxLineLength)
+                    + " … "
+                    + lastLine.Substring(0, ChatHistoryExcerpt.MaxLineLength) + "..."));
         }
 
         [Test]
@@ -213,7 +266,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void Execute_QuestionExactlyAtLimit_IsNotTruncated()
         {
-            string question = new string('x', 295) + " NLog"; // length == MaxHeadingLength (300)
+            string question = new string('x', 295) + " NLog"; // length == ChatHistoryExcerpt.MaxLength (300)
             SetupSessions(Log("s1", Msg("user", question, 0), Msg("assistant", "done", 1)));
 
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
@@ -223,20 +276,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
-        public void Execute_QuestionOneOverLimit_IsTruncated()
+        public void Execute_LongSingleLineQuestion_KeepsItsOpening()
         {
-            string question = new string('x', 296) + " NLog"; // length == MaxHeadingLength + 1
+            string question = new string('x', 296) + " NLog"; // length == ChatHistoryExcerpt.MaxLength + 1
             SetupSessions(Log("s1", Msg("user", question, 0), Msg("assistant", "done", 1)));
 
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].Question.Length, Is.EqualTo(ChatHistoryScorer.MaxHeadingLength + 3));
-            Assert.That(resp.Results[0].Question.EndsWith("..."), Is.True);
+            Assert.That(resp.Results[0].Question, Is.EqualTo(question.Substring(0, ChatHistoryExcerpt.MaxLength) + "..."));
+            Assert.That(resp.Results[0].Snippet, Does.Contain("NLog"), "the match sits past the shown opening");
         }
 
         [Test]
-        public void Execute_LongAnswer_AnswerStartIsTruncated()
+        public void Execute_LongAnswerWithoutHeadings_KeepsItsOpening()
         {
             string answer = new string('x', 1000) + " NLog";
             SetupSessions(Log("s1", Msg("user", "log setup", 0), Msg("assistant", answer, 1)));
@@ -244,11 +297,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].AnswerStart.Length, Is.EqualTo(ChatHistoryScorer.MaxAnswerStartLength + 3));
+            Assert.That(resp.Results[0].Answer, Is.EqualTo(answer.Substring(0, ChatHistoryExcerpt.MaxLength) + "..."));
         }
 
         [Test]
-        public void Execute_LongAnswer_MatchBeyondAnswerStart_ReturnsSnippet()
+        public void Execute_LongAnswer_MatchBeyondTheShownOpening_ReturnsSnippet()
         {
             string answer = new string('x', 400) + " NLog";
             SetupSessions(Log("s1", Msg("user", "log setup", 0), Msg("assistant", answer, 1)));
@@ -257,25 +310,49 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].Snippet, Does.Contain("NLog"),
-                "a match deeper in the answer is not visible in answer_start");
+                "a match deeper in the answer is not visible in the shown opening");
         }
 
         [Test]
-        public void Execute_MatchCutByAnswerStart_ReturnsSnippet()
+        public void Execute_MatchCutByTheExcerpt_ReturnsSnippet()
         {
-            // "NLog" starts two characters before the cut, so answer_start shows only "NL".
-            string answer = new string('x', ChatHistoryScorer.MaxAnswerStartLength - 3) + " NLog and more text";
+            // "NLog" starts two characters before the cut, so the shown answer holds only "NL".
+            string answer = new string('x', ChatHistoryExcerpt.MaxLength - 3) + " NLog and more text";
             SetupSessions(Log("s1", Msg("user", "log setup", 0), Msg("assistant", answer, 1)));
 
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].AnswerStart, Does.Not.Contain("NLog"));
-            Assert.That(resp.Results[0].Snippet, Does.Contain("NLog"), "a match cut by the truncation is still shown");
+            Assert.That(resp.Results[0].Answer, Does.Not.Contain("NLog"));
+            Assert.That(resp.Results[0].Snippet, Does.Contain("NLog"), "a match cut by the excerpt is still shown");
         }
 
         [Test]
-        public void Execute_MatchWhollyInsideAnswerStart_HasNoSnippet()
+        public void Execute_MatchShownOnlyInsideAnotherWord_ReturnsSnippet()
+        {
+            string answer = "ChatParser is ready. " + new string('x', 400) + " Parser";
+            SetupSessions(Log("s1", Msg("user", "log setup", 0), Msg("assistant", answer, 1)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "Parser" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].Snippet, Does.Contain(" Parser"), "\"ChatParser\" is another word");
+        }
+
+        [Test]
+        public void Execute_MatchDeepInQuestionButShownInAnswer_HasNoSnippet()
+        {
+            string question = new string('x', 400) + " NLog";
+            SetupSessions(Log("s1", Msg("user", question, 0), Msg("assistant", "Rotation for NLog is on.", 1)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog rotation" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].Snippet, Is.Null, "the word is already visible in the answer");
+        }
+
+        [Test]
+        public void Execute_MatchWhollyInsideTheAnswer_HasNoSnippet()
         {
             string answer = "Готово: NLog подключён. " + new string('x', 1000);
             SetupSessions(Log("s1", Msg("user", "log setup", 0), Msg("assistant", answer, 1)));
@@ -283,7 +360,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].AnswerStart, Does.Contain("NLog"));
+            Assert.That(resp.Results[0].Answer, Does.Contain("NLog"));
             Assert.That(resp.Results[0].Snippet, Is.Null);
         }
 
@@ -302,7 +379,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(json, Does.Not.Contain("secretQuestionCode"));
             Assert.That(json, Does.Not.Contain("SecretFileBody"));
             Assert.That(json, Does.Not.Contain("secretAnswerCode"));
-            Assert.That(resp.Results[0].Files, Does.Contain("src/App.cs"));
+            Assert.That(resp.Results[0].ContextFiles, Does.Contain("src/App.cs"));
         }
 
         [Test]
@@ -322,6 +399,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].SessionId, Is.EqualTo(otherId));
+        }
+
+        [Test]
+        public void Execute_TwoChatsOfOneSession_ReturnsTheNewerChat()
+        {
+            SetupSessions(Log("s1",
+                Msg("user", "NLog config of the older chat", 0),
+                Msg("assistant", "older answer", 1),
+                Msg("user", "продолжи with NLog tracing", 30),
+                Msg("assistant", "newer answer", 31)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1), "both chats of one session are one session for the ranking");
+            Assert.That(resp.Results[0].Question, Is.EqualTo("продолжи with NLog tracing"),
+                "the newer chat of the session supersedes the older one");
+            Assert.That(resp.Results[0].Answer, Is.EqualTo("newer answer"));
         }
 
         // ---------------------------------------------------------------
@@ -350,7 +444,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].Question, Is.EqualTo("implement the plan"));
-            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "Docs\\plan.md" }));
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "Docs\\plan.md" }));
         }
 
         [Test]
@@ -366,7 +460,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
             Assert.That(resp.Results[0].Question, Is.EqualTo("now add NLog logging"));
-            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "Docs\\plan.md" }),
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "Docs\\plan.md" }),
                 "the topic of the session comes from its first question");
         }
 
@@ -380,14 +474,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "logging" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "LMLocal\\Logging.cs", "Docs\\logging.md" }));
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "LMLocal\\Logging.cs", "Docs\\logging.md" }));
         }
 
         [Test]
         public void Execute_Files_AreCapped()
         {
             string message = "implement the plan";
-            for (int i = 0; i < ChatHistoryScorer.MaxFilesInResult + 4; i++)
+            for (int i = 0; i < ChatHistoryFileList.MaxContextFilesWithoutChanges + 4; i++)
                 message += "\n\n" + InsertFile($"Docs\\plan{i}.md", "# Plan " + i);
 
             SetupSessions(Log("s1", Msg("user", message, 0)));
@@ -395,11 +489,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "implement" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].Files, Has.Count.EqualTo(ChatHistoryScorer.MaxFilesInResult));
+            Assert.That(resp.Results[0].ContextFiles, Has.Count.EqualTo(ChatHistoryFileList.MaxContextFilesWithoutChanges));
         }
 
         [Test]
-        public void Execute_LastAnswerStart_IsTheLastAnswerOfTheSession()
+        public void Execute_LastAnswer_IsTheLastAnswerOfTheSession()
         {
             SetupSessions(Log("s1",
                 Msg("user", "NLog config", 0),
@@ -410,19 +504,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].AnswerStart, Is.EqualTo("first answer"));
-            Assert.That(resp.Results[0].LastAnswerStart, Is.EqualTo("final answer"));
+            Assert.That(resp.Results[0].Answer, Is.EqualTo("first answer"));
+            Assert.That(resp.Results[0].LastAnswer, Is.EqualTo("final answer"));
         }
 
         [Test]
-        public void Execute_LastAnswerStart_OmittedWhenTheMatchIsTheLastAnswer()
+        public void Execute_LastAnswer_OmittedWhenTheMatchIsTheLastAnswer()
         {
             SetupSessions(Log("s1", Msg("user", "NLog config", 0), Msg("assistant", "done", 1)));
 
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].LastAnswerStart, Is.Null);
+            Assert.That(resp.Results[0].LastAnswer, Is.Null);
         }
 
         [Test]
@@ -466,41 +560,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.Success, Is.True);
             Assert.That(resp.TotalMatches, Is.EqualTo(0));
             Assert.That(resp.Outcome, Is.EqualTo(ChatHistorySearchOutcome.NoMatches));
-        }
-
-        // ---------------------------------------------------------------
-        // scope (reserved: kept internal for the future; not exposed in the tool schema)
-        // ---------------------------------------------------------------
-
-        [Test]
-        public void Execute_ScopeAll_Works()
-        {
-            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
-
-            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" }, { "scope", "all" } });
-
-            Assert.That(resp.Success, Is.True);
-            Assert.That(resp.Results, Has.Count.EqualTo(1));
-        }
-
-        [Test]
-        public void Execute_ScopeCurrentSolution_IsAccepted()
-        {
-            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
-
-            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" }, { "scope", "current_solution" } });
-
-            Assert.That(resp.Success, Is.True);
-            Assert.That(resp.Results, Has.Count.EqualTo(1));
-        }
-
-        [Test]
-        public void Execute_InvalidScope_ReturnsError()
-        {
-            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" }, { "scope", "nonsense" } });
-
-            Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("scope"));
         }
 
         // ---------------------------------------------------------------
@@ -643,7 +702,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(wide.Note, Does.Contain("matched_terms"), "the wide page carries a partial result");
             Assert.That(narrow.Results, Has.Count.EqualTo(3));
             Assert.That(narrow.Note, Is.Null, "the narrow page has no partial result");
-            _persistenceMock.Verify(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()), Times.Once);
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -741,10 +800,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
-        public void Execute_ScansAtMostMaxSessionsToScan()
+        public void Execute_ScansAtMostMaxChatsToScan_NewestFirst()
         {
-            var sessions = new List<ChatSessionLog>();
-            for (int i = 0; i < SearchChatHistory.MaxSessionsToScan + 5; i++)
+            var sessions = new List<ChatSessionLog> { Log("oldest", Msg("user", "Zebra quokka", 0)) };
+            for (int i = 1; i <= SearchChatHistory.MaxChatsToScan + 10; i++)
                 sessions.Add(Log($"s{i:D5}", Msg("user", $"NLog config number {i}", i)));
 
             SetupSessions(sessions.ToArray());
@@ -752,7 +811,76 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
             Assert.That(resp.Success, Is.True);
-            Assert.That(resp.TotalMatches, Is.EqualTo(SearchChatHistory.MaxSessionsToScan));
+            Assert.That(resp.TotalMatches, Is.EqualTo(SearchChatHistory.MaxChatsToScan), "only the newest chats are projected");
+
+            var beyondTheLimit = Run(_tool, new Dictionary<string, object> { { "query", "quokka" } });
+
+            Assert.That(beyondTheLimit.Outcome, Is.EqualTo(ChatHistorySearchOutcome.NoMatches), "the chat past the limit is never read");
+        }
+
+        [Test]
+        public void Execute_ChatsOfTheCurrentSession_DoNotUseTheScanLimit()
+        {
+            var currentGuid = Guid.NewGuid();
+            _persistenceMock.SetupGet(p => p.CurrentSessionId).Returns((Guid?)currentGuid);
+
+            var sessions = new List<ChatSessionLog>();
+            for (int i = 1; i <= SearchChatHistory.MaxChatsToScan; i++)
+                sessions.Add(Log($"s{i:D5}", Msg("user", $"NLog config number {i}", i)));
+
+            sessions.Insert(SearchChatHistory.MaxChatsToScan / 2, Log(currentGuid.ToString(), Msg("user", "NLog of the live session", 0)));
+
+            SetupSessions(sessions.ToArray());
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            Assert.That(resp.TotalMatches, Is.EqualTo(SearchChatHistory.MaxChatsToScan),
+                "the live session leaves the places of the limit to the archived chats");
+            Assert.That(resp.Results.Select(result => result.SessionId), Does.Not.Contain(currentGuid.ToString()));
+        }
+
+        [Test]
+        public void Execute_ScansTheSessionsOfTheOpenSolution()
+        {
+            _persistenceMock.SetupGet(p => p.CurrentSolutionKey).Returns("9f2c4a1b");
+            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
+
+            Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            _persistenceMock.Verify(p => p.ReadChatsAsync("9f2c4a1b", It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public void Execute_WithoutAnOpenSolution_ScansEveryFolder()
+        {
+            _persistenceMock.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
+
+            Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            _persistenceMock.Verify(p => p.ReadChatsAsync(null, It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public void Execute_PassesTheIdOfTheLiveSession_SoTheReaderSkipsIt()
+        {
+            var currentGuid = Guid.NewGuid();
+            _persistenceMock.SetupGet(p => p.CurrentSessionId).Returns((Guid?)currentGuid);
+            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
+
+            Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), currentGuid.ToString(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public void Execute_WithoutALiveSession_SkipsNoFile()
+        {
+            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
+
+            Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), null, It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         private static ChatSessionLog[] BuildDistinctSessions(int count)
@@ -797,8 +925,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
 
-            _persistenceMock.Verify(p => p.LoadSessionByIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-            _persistenceMock.Verify(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()), Times.Once);
+            _persistenceMock.Verify(p => p.LoadSessionByIdAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -810,7 +938,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Run(_tool, parameters);
             Run(_tool, parameters);
 
-            _persistenceMock.Verify(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()), Times.Once);
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -823,7 +951,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(first.Results, Has.Count.EqualTo(3));
             Assert.That(second.Results, Has.Count.EqualTo(5));
-            _persistenceMock.Verify(p => p.ReadAllSessionsAsync(It.IsAny<CancellationToken>()), Times.Once);
+            _persistenceMock.Verify(p => p.ReadChatsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<ChatLog, bool>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         // ---------------------------------------------------------------
@@ -913,7 +1041,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "scorer" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "LMLocal/Search/ChatHistoryScorer.cs" }),
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "LMLocal/Search/ChatHistoryScorer.cs" }),
                 "an answer that names a bare name is turned into the path the turn read");
         }
 
@@ -929,14 +1057,176 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = Run(_tool, new Dictionary<string, object> { { "query", "parser" } });
 
             Assert.That(resp.Results, Has.Count.EqualTo(1));
-            Assert.That(resp.Results[0].Files, Is.EqualTo(new[] { "src/Parser.cs", "Docs/notes.md" }));
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "src/Parser.cs", "Docs/notes.md" }));
         }
 
         [Test]
         public void SessionsCacheKey_IsVersioned()
         {
-            Assert.That(SearchChatHistory.SessionsCacheKey, Is.EqualTo("chat_history_sessions|v3"),
+            Assert.That(SearchChatHistory.SessionsCacheKey, Is.EqualTo("chat_history_sessions|v4"),
                 "a session projected by an older build must not be reused");
+        }
+
+        // ---------------------------------------------------------------
+        // What the result shows: the attached document, the answer excerpt, the files the turn changed.
+        // ---------------------------------------------------------------
+
+        [Test]
+        public void Execute_AttachedMarkdown_ReportsItsHeadingAsDocTitle()
+        {
+            string document = "# Plan\n\n```csharp\nvar hiddenBody = 1;\n```\n\ntext";
+            string message = "посмотри план\n\n" + InsertFile("Docs\\plan.md", document);
+            SetupSessions(Log("s1", Msg("user", message, 0)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "посмотри" } });
+            string json = JsonConvert.SerializeObject(resp);
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].DocTitle, Is.EqualTo("Plan"));
+            Assert.That(json, Does.Not.Contain("hiddenBody"),
+                "a three-backtick block inside the four-backtick file fence never reaches the result");
+        }
+
+        [Test]
+        public void Execute_WithoutAnAttachedDocument_DocTitleIsOmitted()
+        {
+            SetupSessions(Log("s1", Msg("user", "NLog config", 0)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "NLog" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].DocTitle, Is.Null);
+        }
+
+        [Test]
+        public void Execute_AnswerWithHeadings_KeepsEveryHeadingAndTheLinesUnderIt()
+        {
+            string answer = "План реализован.\n"
+                + "## Что сделано\n"
+                + "1. Новый файл ChatLog.cs\n"
+                + "2. Метод ReadChatsAsync\n"
+                + "3. Третья строка раздела\n"
+                + "## Тесты\n"
+                + new string('t', 300);
+
+            SetupSessions(Log("s1", Msg("user", "реализуй план", 0), Msg("assistant", answer, 1)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "реализуй" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            string shown = resp.Results[0].Answer;
+
+            Assert.That(shown, Does.Contain("## Что сделано"));
+            Assert.That(shown, Does.Contain("1. Новый файл ChatLog.cs"), "a line ends at a line break, not at the dot of a number");
+            Assert.That(shown, Does.Contain("2. Метод ReadChatsAsync"));
+            Assert.That(shown, Does.Not.Contain("3. Третья строка раздела"), "only two lines are kept under a heading");
+            Assert.That(shown, Does.Contain("## Тесты"));
+            Assert.That(shown.Length, Is.LessThanOrEqualTo(ChatHistoryExcerpt.MaxLength + "...".Length));
+        }
+
+        [Test]
+        public void Execute_ChangedFile_IsListedAsChangedAndNotRepeatedAsContext()
+        {
+            SetupSessions(Log("s1",
+                Msg("user", "add write logging", 0),
+                CallMsg(new[] { Call("call-1", "create_file", "{\"file_path\":\"src/Logging.cs\"}") }, 1),
+                ToolResult("call-1", "{\"success\":true}", 2),
+                Msg("assistant", "Done.", 3)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "logging" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].ChangedFiles, Is.EqualTo(new[] { "src/Logging.cs" }));
+            Assert.That(resp.Results[0].ContextFiles, Is.Null, "a changed file is not repeated as a context file");
+            Assert.That(resp.Results[0].ChangedTotal, Is.Null);
+        }
+
+        [Test]
+        public void Execute_ChangedInThisStep_CountsAsAChangedFile()
+        {
+            string message = "продолжи"
+                + "\n\n---\n\n## Tool Results\n\ndump\n\n"
+                + "Changed in this step (re-read before use): src/App.cs, src/Old.cs (deleted)";
+
+            SetupSessions(Log("s1", Msg("user", message, 0)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "продолжи" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].ChangedFiles, Is.EqualTo(new[] { "src/App.cs" }));
+            Assert.That(resp.Results[0].ContextFiles, Is.Null, "a file the step deleted is not shown at all");
+        }
+
+        [Test]
+        public void Execute_SixChangedFiles_ShowFiveAndTheTotal()
+        {
+            var calls = new List<ChatToolCall>();
+            for (int i = 0; i < 6; i++)
+                calls.Add(Call($"call-{i}", "create_file", "{\"file_path\":\"src/File" + i + ".cs\"}"));
+
+            var entries = new List<ChatLogEntry> { Msg("user", "write the files", 0), CallMsg(calls, 1) };
+            for (int i = 0; i < calls.Count; i++)
+                entries.Add(ToolResult($"call-{i}", "{\"success\":true}", 2));
+
+            SetupSessions(Log("s1", entries.ToArray()));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "write" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].ChangedFiles, Has.Count.EqualTo(ChatHistoryFileList.MaxChangedFiles));
+            Assert.That(resp.Results[0].ChangedTotal, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void Execute_FiveChangedFiles_HaveNoTotal()
+        {
+            var calls = new List<ChatToolCall>();
+            for (int i = 0; i < ChatHistoryFileList.MaxChangedFiles; i++)
+                calls.Add(Call($"call-{i}", "create_file", "{\"file_path\":\"src/File" + i + ".cs\"}"));
+
+            var entries = new List<ChatLogEntry> { Msg("user", "write the files", 0), CallMsg(calls, 1) };
+            for (int i = 0; i < calls.Count; i++)
+                entries.Add(ToolResult($"call-{i}", "{\"success\":true}", 2));
+
+            SetupSessions(Log("s1", entries.ToArray()));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "write" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].ChangedFiles, Has.Count.EqualTo(ChatHistoryFileList.MaxChangedFiles));
+            Assert.That(resp.Results[0].ChangedTotal, Is.Null);
+        }
+
+        [Test]
+        public void Execute_ReadFile_IsAContextFile_NotAChangedOne()
+        {
+            SetupSessions(Log("s1",
+                Msg("user", "how does the scorer work?", 0),
+                CallMsg(new[] { Call("call-1", "read_file_lines", "{\"file_path\":\"src/Scorer.cs\"}") }, 1),
+                ToolResult("call-1", "{\"success\":true}", 2)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "scorer" } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(1));
+            Assert.That(resp.Results[0].ChangedFiles, Is.Null);
+            Assert.That(resp.Results[0].ContextFiles, Is.EqualTo(new[] { "src/Scorer.cs" }));
+        }
+
+        [Test]
+        public void Execute_SameQuestionAndAnswer_DifferentAttachedDocuments_StayTwoResults()
+        {
+            SetupSessions(
+                Log("first",
+                    Msg("user", "посмотри план и реализуй\n\n" + InsertFile("Docs\\a.md", "# Plan A"), 0),
+                    Msg("assistant", "План реализован.", 1)),
+                Log("second",
+                    Msg("user", "посмотри план и реализуй\n\n" + InsertFile("Docs\\b.md", "# Plan B"), 2),
+                    Msg("assistant", "План реализован.", 3)));
+
+            var resp = Run(_tool, new Dictionary<string, object> { { "query", "посмотри план" }, { "max_results", 5 } });
+
+            Assert.That(resp.Results, Has.Count.EqualTo(2), "the attached document is part of what makes two results the same");
+            Assert.That(resp.Results[0].DocTitle, Is.Not.EqualTo(resp.Results[1].DocTitle));
         }
     }
 }

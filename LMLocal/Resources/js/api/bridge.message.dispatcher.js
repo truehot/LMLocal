@@ -117,6 +117,10 @@ class BridgeMessageDispatcher {
                 this._handler.handleProjectInstructionsChanged();
                 break;
 
+            case 'SolutionChanged':
+                this._handler.handleSolutionChanged(data);
+                break;
+
             case 'RateLimitWait':
                 this._handler.handleRateLimitWait(data);
                 break;

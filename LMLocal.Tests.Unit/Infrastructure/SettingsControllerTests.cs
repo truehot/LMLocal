@@ -17,6 +17,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         private Mock<ISettingsManager> _settingsManagerMock;
         private Mock<ITestConnectionService> _testConnectionServiceMock;
         private Mock<ICertificatePathValidator> _certificatePathValidatorMock;
+        private Mock<IApiKeyProtectionService> _apiKeyProtectionServiceMock;
         private SettingsController _controller;
 
         [SetUp]
@@ -29,10 +30,12 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             _testConnectionServiceMock = new Mock<ITestConnectionService>();
             _certificatePathValidatorMock = new Mock<ICertificatePathValidator>();
+            _apiKeyProtectionServiceMock = new Mock<IApiKeyProtectionService>();
             _controller = new SettingsController(
                 _settingsManagerMock.Object,
                 _testConnectionServiceMock.Object,
-                _certificatePathValidatorMock.Object);
+                _certificatePathValidatorMock.Object,
+                _apiKeyProtectionServiceMock.Object);
         }
 
         [TearDown]
@@ -42,6 +45,72 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _settingsManagerMock = null;
             _testConnectionServiceMock = null;
             _certificatePathValidatorMock = null;
+            _apiKeyProtectionServiceMock = null;
+        }
+
+        // =========================================================================
+        // SetApiKeyProtectionAsync / GetApiKeyProtectionStatusAsync
+        // =========================================================================
+
+        [Test]
+        public async Task SetApiKeyProtectionAsync_DelegatesRequestedModeAndReturnsResultJson()
+        {
+            _apiKeyProtectionServiceMock
+                .Setup(s => s.SetModeAsync(true, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ApiKeyProtectionResult
+                {
+                    Success = true,
+                    Status = new ApiKeyProtectionStatus { Protected = true }
+                });
+
+            var result = await _controller.SetApiKeyProtectionAsync("{\"protect\":true}");
+
+            Assert.That(result, Does.Contain("\"Success\":true"));
+            Assert.That(result, Does.Contain("\"Protected\":true"));
+            _apiKeyProtectionServiceMock.Verify(s => s.SetModeAsync(true, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task SetApiKeyProtectionAsync_NullJson_ReturnsErrorWithoutCallingTheService()
+        {
+            var result = await _controller.SetApiKeyProtectionAsync(null);
+
+            Assert.That(result, Does.Contain("\"Success\":false"));
+            _apiKeyProtectionServiceMock.Verify(s => s.SetModeAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task SetApiKeyProtectionAsync_WhenServiceThrows_ReturnsErrorJson()
+        {
+            _apiKeyProtectionServiceMock
+                .Setup(s => s.SetModeAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("disk failure"));
+
+            var result = await _controller.SetApiKeyProtectionAsync("{\"protect\":false}");
+
+            Assert.That(result, Does.Contain("\"Success\":false"));
+            Assert.That(result, Does.Contain("disk failure"));
+        }
+
+        [Test]
+        public async Task GetApiKeyProtectionStatusAsync_ReturnsStatusJson()
+        {
+            _apiKeyProtectionServiceMock
+                .Setup(s => s.GetStatusAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ApiKeyProtectionStatus
+                {
+                    Protected = true,
+                    Files =
+                    {
+                        new ApiKeyProtectionFileStatus { FileName = "providers.json", MismatchedKeys = 1 }
+                    }
+                });
+
+            var result = await _controller.GetApiKeyProtectionStatusAsync();
+
+            Assert.That(result, Does.Contain("\"Protected\":true"));
+            Assert.That(result, Does.Contain("providers.json"));
+            Assert.That(result, Does.Contain("\"MismatchedKeys\":1"));
         }
 
         // =========================================================================

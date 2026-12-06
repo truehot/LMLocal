@@ -120,9 +120,9 @@ namespace LMLocal.Application.Chat
         Task ConsolidateLastExchangeAsync();
 
         /// <summary>
-        /// Returns lightweight summaries of recent chat sessions (last <paramref name="limit"/> sessions).
+        /// Builds the cards of the newest sessions of one solution folder (<paramref name="solutionKey"/> null reads every folder), newest activity first.
         /// </summary>
-        Task<List<ChatSessionSummary>> GetChatSessionsAsync(int limit = ChatLogConstants.DefaultSessionListLimit);
+        Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey);
 
         /// <summary>
         /// Loads all messages for a specific session by ID and makes it the working session (replaces in-memory history without spawning a new session boundary).
@@ -479,9 +479,7 @@ namespace LMLocal.Application.Chat
             if (string.IsNullOrEmpty(text))
                 return false;
 
-            return text == ChatMessagePlaceholders.SummaryRequest
-                || text == ChatMessagePlaceholders.ForcedSummaryUser
-                || ChatMessagePlaceholders.IsImagePlaceholder(text);
+            return ChatMessagePlaceholders.IsServiceText(text) || ChatMessagePlaceholders.IsImagePlaceholder(text);
         }
 
         /// <summary>
@@ -834,25 +832,123 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Loads the last persisted session into in-memory history (if empty) and returns its messages.
+        /// Restores the conversation of this window for the open solution: its own last session when it has one, otherwise a copy of the newest free session of that solution, otherwise nothing. A window that already holds a conversation keeps it and gets it back.
         /// </summary>
         public async Task<List<ChatMessage>> LoadLastSessionAsync()
         {
-            var messages = await _persistence.LoadLastSessionAsync().ConfigureAwait(false);
-
-            if (messages.Count > 0)
+            try
             {
-                lock (_lock)
+                return await RestoreSessionAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("Failed to restore the last chat session", ex);
+                return new List<ChatMessage>();
+            }
+        }
+
+        /// <summary>
+        /// Walks the sessions of the open solution newest first: a session of this Visual Studio installation and tab is continued under its own id, and only when there is none is the newest free session of another window loaded as a copy. The header of a session is read when the walk reaches it, so a window that finds its own conversation opens no other file.
+        /// </summary>
+        private async Task<List<ChatMessage>> RestoreSessionAsync()
+        {
+            var current = GetHistoryCopy();
+
+            if (current.Count > 0)
+                return current.ToList();
+
+            var sessions = await _persistence.ListSessionsAsync(_persistence.CurrentSolutionKey).ConfigureAwait(false);
+
+            if (sessions == null || sessions.Count == 0)
+                return new List<ChatMessage>();
+
+            string vs = _persistence.CurrentVsKey ?? string.Empty;
+            string tabId = _persistence.CurrentTabId ?? string.Empty;
+            var readable = new List<ChatSessionInfo>(sessions.Count);
+
+            foreach (var session in sessions)
+            {
+                if (!await _persistence.ReadSessionHeaderAsync(session).ConfigureAwait(false))
+                    continue;
+
+                readable.Add(session);
+
+                if (!IsOwnSession(session, vs, tabId) || _persistence.IsSessionTaken(session))
+                    continue;
+
+                var own = await _persistence.LoadSessionAsync(session, continueSession: true).ConfigureAwait(false);
+
+                if (!HasConversation(own))
+                    continue;
+
+                ApplyLoadedHistory(own);
+                return own;
+            }
+
+            foreach (var session in readable)
+            {
+                if (_persistence.IsSessionTaken(session))
+                    continue;
+
+                var copy = await _persistence.LoadSessionAsync(session).ConfigureAwait(false);
+
+                if (!HasConversation(copy))
+                    continue;
+
+                ApplyLoadedHistory(copy);
+                await _persistence.StartSessionWithMessagesAsync(copy, CancellationToken.None).ConfigureAwait(false);
+                return copy;
+            }
+
+            return new List<ChatMessage>();
+        }
+
+        /// <summary>
+        /// A session of this Visual Studio installation and tab; sessions of earlier versions recorded neither, so they are never continued in place.
+        /// </summary>
+        private static bool IsOwnSession(ChatSessionInfo session, string vs, string tabId)
+        {
+            return session != null
+                && !string.IsNullOrEmpty(vs)
+                && string.Equals(session.Vs, vs, StringComparison.Ordinal)
+                && string.Equals(session.TabId, tabId, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// True when the loaded messages hold a request or an answer: a file with only its header, or with the tool steps of a crashed run, is skipped.
+        /// </summary>
+        private static bool HasConversation(IReadOnlyList<ChatMessage> messages)
+        {
+            if (messages == null)
+                return false;
+
+            foreach (var message in messages)
+            {
+                string role = message?.Role;
+
+                if (string.Equals(role, "user", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (_history.Count == 0)
-                    {
-                        _history.AddRange(messages);
-                        InvalidateCacheLocked();
-                    }
+                    return true;
                 }
             }
 
-            return messages.ToList();
+            return false;
+        }
+
+        /// <summary>
+        /// Puts the restored conversation into an empty history; a non-empty history is left alone.
+        /// </summary>
+        private void ApplyLoadedHistory(List<ChatMessage> messages)
+        {
+            lock (_lock)
+            {
+                if (_history.Count > 0)
+                    return;
+
+                _history.AddRange(messages);
+                InvalidateCacheLocked();
+            }
         }
 
         /// <summary>
@@ -943,13 +1039,21 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Returns lightweight summaries of recent chat sessions: the last <paramref name="limit"/> sessions by activity,
-        /// newest first.
+        /// Builds the cards of the newest sessions of one solution folder (<paramref name="solutionKey"/> null reads every folder) from the session files one at a time, newest activity first; only the cards are kept in memory.
         /// </summary>
-        public async Task<List<ChatSessionSummary>> GetChatSessionsAsync(int limit = ChatLogConstants.DefaultSessionListLimit)
+        public async Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey)
         {
-            var logs = await _persistence.ReadAllSessionsAsync().ConfigureAwait(false);
-            return ChatSessionSummaryBuilder.Build(logs, limit);
+            var summaries = new List<ChatSessionSummary>();
+
+            await _persistence.ReadSessionsAsync(solutionKey, log =>
+            {
+                ChatSessionSummary summary = ChatSessionSummaryBuilder.BuildOne(log);
+
+                if (summary != null)
+                    summaries.Add(summary);
+            }).ConfigureAwait(false);
+
+            return ChatSessionSummaryBuilder.Order(summaries);
         }
 
         /// <summary>

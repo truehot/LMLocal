@@ -59,9 +59,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "Returns a read-only summary and diff of the pending file changes recorded by the built-in write tools " +
                     "in the current solution.\n\n" +
                     "By default this returns ONLY the list of changed files with per-file added/removed counts — no diff bodies. " +
-                    "Pass include_diff: true to get the actual unified diff hunks. That two-step use is the intended cheap path: " +
-                    "call once with no parameters to see what changed, then call again with files: [...] and include_diff: true " +
-                    "to read only the files you need.\n\n" +
+                    "Pass include_diff: true to get the actual unified diff hunks. If the relevant files are unknown, " +
+                    "call once with no parameters to list the changes. When the relevant paths are known, request their diffs " +
+                    "directly with files: [...] and include_diff: true.\n\n" +
                     "Parameters:\n" +
                     "- include_diff (optional bool, default false): when false the \"hunks\" key is omitted entirely and only file " +
                     "metadata is returned. When true each file carries its unified diff hunks, capped by max_lines.\n" +

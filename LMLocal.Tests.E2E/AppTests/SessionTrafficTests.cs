@@ -423,6 +423,11 @@ public class SessionTrafficTests : AppTestBase
 
         await dialog.Locator("[data-setting='Provider']").SelectOptionAsync(new SelectOptionValue { Index = 1 });
         await dialog.Locator(".modal-footer button.btn-primary").ClickAsync();
+
+        // A rejected save keeps the dialog open with the entered values.
+        await Expect(Page.Locator("#app-toast.show")).ToContainTextAsync("Failed to save settings", new() { Timeout = 3000 });
+        await Expect(dialog).ToBeVisibleAsync();
+        await dialog.Locator("#settings-dialog-cancel").ClickAsync();
         await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
 
         await ExpectTooltipAsync(SessionTitle("67", "11,000", "10k", "1k"));

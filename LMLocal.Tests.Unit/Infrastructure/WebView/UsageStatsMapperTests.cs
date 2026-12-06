@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LMLocal.Application.Usage;
+using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.WebView.Models;
 using NUnit.Framework;
@@ -118,6 +119,64 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             Assert.That(response.Days[0].Date, Is.EqualTo("2026-11-20"));
             Assert.That(response.Days[0].Sessions[0].First, Is.EqualTo("2026-11-19T22:30:00.0000000Z"),
                 "The dialog formats the time in the viewer's zone, so the backend sends UTC and never converts it.");
+        }
+
+        [Test]
+        public void Solutions_ShowThePathAndAddTheFolderWhenTwoShareAName()
+        {
+            var stats = new UsageStats { HasData = true };
+            stats.Solutions.Add(new UsageSolutionRow { Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln", Folder = @"D:\Work\lmlocal", Prompt = 10 });
+            stats.Solutions.Add(new UsageSolutionRow { Name = "LMLocal", Path = @"D:\Work\lmlocal-wt\LMLocal.sln", Folder = @"D:\Work\lmlocal-wt", Prompt = 5 });
+            stats.Solutions.Add(new UsageSolutionRow { Prompt = 1 });
+
+            UsageStatsResponse response = UsageStatsMapper.From(stats, UsagePeriod.Current);
+
+            Assert.That(response.Solutions[0].Name, Is.EqualTo("LMLocal (lmlocal)"));
+            Assert.That(response.Solutions[1].Name, Is.EqualTo("LMLocal (lmlocal-wt)"),
+                "the folder tells two clones of one repository apart");
+            Assert.That(response.Solutions[0].Path, Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"),
+                "the tooltip carries the full path");
+            Assert.That(response.Solutions[2].Name, Is.Null, "the dialog shows 'No solution' for the records without a solution");
+        }
+
+        [Test]
+        public void Solutions_KeepTheNameWhenItIsUnique()
+        {
+            var stats = new UsageStats { HasData = true };
+            stats.Solutions.Add(new UsageSolutionRow { Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln", Prompt = 10 });
+            stats.Solutions.Add(new UsageSolutionRow { Name = "BuildFixture", Path = @"D:\Work\build\BuildFixture.sln", Prompt = 5 });
+
+            UsageStatsResponse response = UsageStatsMapper.From(stats, UsagePeriod.Current);
+
+            Assert.That(response.Solutions[0].Name, Is.EqualTo("LMLocal"));
+            Assert.That(response.Solutions[1].Name, Is.EqualTo("BuildFixture"));
+        }
+
+        [Test]
+        public void Session_CarriesItsSolutions()
+        {
+            var stats = new UsageStats { HasData = true };
+            stats.Solutions.Add(new UsageSolutionRow { Name = "LMLocal", Prompt = 10 });
+            stats.Days.Add(new UsageDayGroup
+            {
+                DateLocal = new DateTime(2026, 11, 20),
+                Sessions = new List<UsageSessionRow>
+                {
+                    new UsageSessionRow
+                    {
+                        SessionId = "s1",
+                        Solutions = new List<SolutionIdentity>
+                        {
+                            new SolutionIdentity { Name = "LMLocal", Path = @"D:\Work\lmlocal\LMLocal.sln", Folder = @"D:\Work\lmlocal" }
+                        }
+                    }
+                }
+            });
+
+            UsageStatsResponse response = UsageStatsMapper.From(stats, UsagePeriod.Today);
+
+            Assert.That(response.Days[0].Sessions[0].Solutions[0].Name, Is.EqualTo("LMLocal"));
+            Assert.That(response.Days[0].Sessions[0].Solutions[0].Path, Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"));
         }
     }
 }

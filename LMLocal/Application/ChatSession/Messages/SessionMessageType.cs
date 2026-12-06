@@ -64,6 +64,9 @@
         StreamToolTokens,
 
         /// <summary>The solution changed, so the project instruction file may be another one; sent outside a session.</summary>
-        ProjectInstructionsChanged
+        ProjectInstructionsChanged,
+
+        /// <summary>A solution was opened or closed and the conversation of the previous one is over; sent outside a session.</summary>
+        SolutionChanged
     }
 }
