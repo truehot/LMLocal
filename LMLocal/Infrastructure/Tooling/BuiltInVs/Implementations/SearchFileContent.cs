@@ -31,6 +31,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly ISearchResultCache _searchCache;
         private readonly IFileSystem _fileSystem;
         private readonly SearchScopeResolver _scopeResolver;
+        private readonly IToolPathResolver _toolPathResolver;
         private const int DefaultPageSize = 25;
         private const int MaxPageSize = 500;
         private const int MaxFilesToScan = 4000;
@@ -52,7 +53,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IPathResolver pathResolver,
             IVsSolutionFilesScanner solutionFilesScanner,
             ISearchResultCache searchCache,
-            IFileSystem fileSystem)
+            IFileSystem fileSystem,
+            IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
@@ -60,6 +62,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _scopeResolver = new SearchScopeResolver(_pathResolver, _fileSystem);
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem, null, _scopeResolver);
         }
 
         public ToolDefinition GetToolInfo()
@@ -76,7 +79,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         { "text", new ToolDetails { Type = "string", Description = "The exact plain-text substring to search for inside file contents. When the user requests a literal search, pass the requested text exactly as written, without replacing placeholders, generating values, normalizing characters, or otherwise modifying it. Matching is case-insensitive. Required unless 'texts' is passed." } },
                         { "group_by", new ToolDetails { Type = "string", Description = "'file' (default) groups matches by file. Use 'text' to collapse identical matching lines, reducing duplicate results and pagination; each distinct line still includes all file:line locations." } },
                         { "extension_filter", new ToolDetails { Type = "string", Description = "Exact file extension to narrow the search, as a plain dot-prefixed string with NO wildcard characters — e.g. '.cs', '.csproj', '.js'. Do NOT use glob patterns: pass '.cs', never '*.cs'. If omitted, searches all file types." } },
-                        { "path", new ToolDetails { Type = "string", Description = "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Solution-relative or absolute, inside the solution directory. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A solution-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'." } },
+                        { "path", new ToolDetails { Type = "string", Description = "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Solution-relative or absolute, inside the solution directory. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A solution-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'. Several places: an array, or one string separated by commas; each item follows the same rules." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so text, path, extension_filter and group_by may be left out. Pass 'last' (together with the same text and filters) to get the last page, 'first' for the first." } },
                         { "max_results", new ToolDetails { Type = "integer", Description = "Number of results to return per page. Default 25, max 500. Use a larger value for broad or complete searches to reduce pagination." } },
                         { TextsParameter, new ToolDetails { Type = "array", Items = new ToolDetails { Type = "string" }, Description = $"Several literal texts to search in one call (up to {MaxTexts}), each exactly as written, like 'text'. The response has one block per text in 'terms'; max_results applies to each block, and all blocks together return at most {MaxPageSize} matches. Use instead of 'text' when the texts are known up front." } }
@@ -135,13 +138,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
                 SearchScope scope = null;
-                if (!string.IsNullOrWhiteSpace(request.SearchPath))
+                if (request.SearchPathValue != null)
                 {
-                    var (resolved, scopeError) = await _scopeResolver.ResolveAsync(
-                        request.SearchPath, solutionDir, name => FindProjectDirectoriesAsync(name, cancellationToken), cancellationToken);
-                    if (scopeError != null)
-                        return Error(grouping, scopeError);
-                    scope = resolved;
+                    ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                        request.SearchPathValue, "path", ToolPathKind.ScopeList, true, solutionDir, cancellationToken,
+                        name => FindProjectDirectoriesAsync(name, cancellationToken)).ConfigureAwait(false);
+                    if (!resolved.Success)
+                        return Error(grouping, resolved.Error);
+                    scope = resolved.Scope;
                 }
 
                 string warning = AppendNote(selection.Warning, scope?.Note);
@@ -186,17 +190,27 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         scanLimitReached = TrimToLimit(allFiles, MaxFilesToScan);
                         await TaskScheduler.Default;
                     }
-                    else if (scope.Kind == SearchScopeKind.File)
-                    {
-                        await TaskScheduler.Default;
-                        allFiles = new List<string> { scope.FilePath };
-                        if (!string.IsNullOrWhiteSpace(request.FileExtensions))
-                            scopeNote = "extension_filter was ignored because path is a file.";
-                    }
                     else
                     {
                         await TaskScheduler.Default;
-                        allFiles = await _scopeResolver.EnumerateFolderFilesAsync(scope.Directories, request.FileExtensions, MaxFilesToScan + 1, cancellationToken).ConfigureAwait(false);
+                        allFiles = new List<string>(scope.Files);
+                        if (scope.Directories.Count > 0)
+                        {
+                            List<string> fromFolders = await _scopeResolver
+                                .EnumerateFolderFilesAsync(scope.Directories, request.FileExtensions, MaxFilesToScan + 1, cancellationToken)
+                                .ConfigureAwait(false);
+                            var named = new HashSet<string>(allFiles, StringComparer.OrdinalIgnoreCase);
+                            foreach (string folderFile in fromFolders)
+                            {
+                                if (named.Add(folderFile))
+                                    allFiles.Add(folderFile);
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(request.FileExtensions))
+                        {
+                            scopeNote = "extension_filter was ignored because path is a file.";
+                        }
+
                         scanLimitReached = TrimToLimit(allFiles, MaxFilesToScan);
                     }
 
@@ -519,6 +533,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return message;
         }
 
+        /// <summary>Raw <c>path</c> value, or null when it is absent or blank.</summary>
+        private static object ReadSearchPathValue(Dictionary<string, object> parameters)
+        {
+            if (parameters == null || !parameters.TryGetValue("path", out object pathObj) || pathObj == null)
+                return null;
+
+            if (pathObj is string text && string.IsNullOrWhiteSpace(text))
+                return null;
+
+            return pathObj;
+        }
+
         internal sealed class SearchRequest
         {
             public List<string> Terms;
@@ -526,7 +552,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             /// <summary>'texts' was passed: the response is <see cref="SearchMultiTermResponse"/>, one block per text.</summary>
             public bool IsMulti;
 
-            public string FileExtensions, SearchPath, PageToken, Error;
+            public string FileExtensions, PageToken, Error;
+
+            /// <summary>Raw <c>path</c> value: one path, an array or a string with several paths.</summary>
+            public object SearchPathValue;
             public int PageSize = DefaultPageSize;
             public SearchGrouping Grouping = SearchGrouping.File;
         }
@@ -570,7 +599,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Terms = terms,
                 IsMulti = isMulti,
                 FileExtensions = parameters.TryGetValue("extension_filter", out object extObj) ? extObj as string : null,
-                SearchPath = parameters.TryGetValue("path", out object pathObj) ? pathObj as string : null,
+                SearchPathValue = ReadSearchPathValue(parameters),
                 PageToken = ToolPagination.ReadToken(parameters)
             };
 

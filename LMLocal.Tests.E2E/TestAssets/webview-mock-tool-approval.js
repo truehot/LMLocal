@@ -4,6 +4,8 @@
 //   window.__approvalHostResult    true | false | 'throw' (default true): the answer of ResolveToolApprovalAsync
 //   window.__approvalHostDelayMs   delay of that answer (default 0)
 //   window.__approvalArguments     ArgumentsJson of the call (default a small JSON object)
+//   window.__approvalCode          Code of a script call (shown as code instead of the arguments, and sent as StreamToolCode
+//                                  before the card); unset for other tools
 // Every answer the page sends is recorded in window.__approvalCalls.
 const _listeners = [];
 const _timers = [];
@@ -72,13 +74,23 @@ const __mockBridge = {
             ArgumentsJson: __approvalArguments(),
             Message: 'Running read_text_file...'
         }, 50);
+        // A script call: the code checked before the card goes under the status line of the call.
+        if (typeof window.__approvalCode === 'string') {
+            __emitLater({
+                Type: 'StreamToolCode',
+                FunctionName: APPROVAL_TOOL,
+                CallId: APPROVAL_CALL_ID,
+                Code: window.__approvalCode
+            }, 90);
+        }
         // No StreamToolEnd until the card is answered: the backend holds the call.
         __emitLater({
             Type: 'StreamToolApproval',
             CallId: APPROVAL_CALL_ID,
             ServerName: APPROVAL_SERVER,
             ToolName: APPROVAL_TOOL,
-            ArgumentsJson: __approvalArguments()
+            ArgumentsJson: __approvalArguments(),
+            Code: window.__approvalCode
         }, 120);
     },
     ResolveToolApprovalAsync: async (callId, decision) => {

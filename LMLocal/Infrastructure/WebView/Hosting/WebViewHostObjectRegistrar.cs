@@ -5,7 +5,7 @@ using LMLocal.Infrastructure.WebView.Controllers;
 namespace LMLocal.Infrastructure.WebView.Hosting
 {
     /// <summary>
-    /// Registers the fixed set of host objects (bridge + 13 controllers) into the WebView2 page.
+    /// Registers the fixed set of host objects (bridge + host controller + 14 controllers) into the WebView2 page.
     /// </summary>
     internal sealed class WebViewHostObjectRegistrar : IWebViewHostObjectRegistrar
     {
@@ -24,6 +24,7 @@ namespace LMLocal.Infrastructure.WebView.Hosting
         public const string RecentModels = "recentModels";
         public const string FileLinks = "fileLinks";
         public const string Usage = "usage";
+        public const string Scripts = "scripts";
 
         private readonly IWebViewBridgeFactory _bridgeFactory;
         private readonly IWebViewHostController _hostController;
@@ -40,6 +41,7 @@ namespace LMLocal.Infrastructure.WebView.Hosting
         private readonly IRecentModelsController _recentModelsController;
         private readonly IFileLinksController _fileLinksController;
         private readonly IUsageController _usageController;
+        private readonly IScriptsController _scriptsController;
 
         public WebViewHostObjectRegistrar(
             IWebViewBridgeFactory bridgeFactory,
@@ -56,7 +58,8 @@ namespace LMLocal.Infrastructure.WebView.Hosting
             ISubAgentsController subAgentsController,
             IRecentModelsController recentModelsController,
             IFileLinksController fileLinksController,
-            IUsageController usageController)
+            IUsageController usageController,
+            IScriptsController scriptsController)
         {
             _bridgeFactory = bridgeFactory ?? throw new ArgumentNullException(nameof(bridgeFactory));
             _hostController = hostController ?? throw new ArgumentNullException(nameof(hostController));
@@ -73,6 +76,7 @@ namespace LMLocal.Infrastructure.WebView.Hosting
             _recentModelsController = recentModelsController ?? throw new ArgumentNullException(nameof(recentModelsController));
             _fileLinksController = fileLinksController ?? throw new ArgumentNullException(nameof(fileLinksController));
             _usageController = usageController ?? throw new ArgumentNullException(nameof(usageController));
+            _scriptsController = scriptsController ?? throw new ArgumentNullException(nameof(scriptsController));
         }
 
         public void Register(IWebViewHostObjectSink sink, Func<Task> focusAction)
@@ -101,6 +105,7 @@ namespace LMLocal.Infrastructure.WebView.Hosting
             sink.AddHostObject(RecentModels, _recentModelsController);
             sink.AddHostObject(FileLinks, _fileLinksController);
             sink.AddHostObject(Usage, _usageController);
+            sink.AddHostObject(Scripts, _scriptsController);
         }
     }
 }

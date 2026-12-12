@@ -1,4 +1,4 @@
-﻿import { Config } from '@app/constants/app.globals.js';
+﻿import { Config, UIText } from '@app/constants/app.globals.js';
 import { attachCopyAction } from '@app/chat/message.actions.js';
 import { openImageInNewTab } from '@app/lib/image.utils.js';
 
@@ -8,9 +8,11 @@ import { openImageInNewTab } from '@app/lib/image.utils.js';
  *  - plain text content (includes the "[images: N]" placeholder from loaded history)
  *  - multimodal content arrays [{type:'text'|'image_url', ...}] (defensive)
  *  - liveDataUrls: pasted images of the current message, rendered before persistence
+ *  - options.displayContent: text the user typed, when the prompt also carries a skill text
+ *  - options.skillName: skill the prompt called with /name, shown as a label
  **/
 
-export function createUserMessage(content, container, scrollManager, liveDataUrls = null) {
+export function createUserMessage(content, container, scrollManager, liveDataUrls = null, options = {}) {
     const div = document.createElement('div');
     div.className = 'message user-message expandable';
     const contentDiv = document.createElement('div');
@@ -41,6 +43,19 @@ export function createUserMessage(content, container, scrollManager, liveDataUrl
         }
     } else if (typeof content === 'string') {
         textParts.push(content);
+    }
+
+    if (options.displayContent) {
+        textParts.length = 0;
+        textParts.push(options.displayContent);
+    }
+
+    const skillName = options.skillName;
+    if (skillName) {
+        const label = document.createElement('span');
+        label.className = 'skill-label';
+        label.textContent = UIText.SKILL_LABEL.replace('{name}', skillName);
+        div.appendChild(label);
     }
 
     if (textParts.length > 0) {

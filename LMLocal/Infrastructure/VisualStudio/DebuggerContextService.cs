@@ -1,18 +1,13 @@
 using System;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using EnvDTE;
-using StackFrame2 = EnvDTE90a.StackFrame2;
-// Only the type, not the namespace: 'Debugger' must keep resolving to EnvDTE.Debugger.
-using Stopwatch = System.Diagnostics.Stopwatch;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.VisualStudio.DebuggerContext;
 using Microsoft.VisualStudio.Shell;
-using Microsoft.VisualStudio.Threading;
 
 namespace LMLocal.Infrastructure.VisualStudio
 {
@@ -28,31 +23,16 @@ namespace LMLocal.Infrastructure.VisualStudio
         void Initialize();
     }
 
-    /// <summary>
-    /// The only place in the solution that talks to the Visual Studio debugger automation model.
-    /// </summary>
+    /// <summary>Coordinates one stop: decides whether the banner is shown, correlates the engine exception data and delegates the collection.</summary>
     internal sealed class DebuggerContextService : IDebuggerContextTracker, IDisposable
     {
-        private const int MaxFrames = 5;
-        private const int MaxLocals = 20;
-        private const int MaxExceptionDepth = 3;
-
-        /// <summary>Hard cap on a single value read from the debugger, before the prompt limit applies.</summary>
-        private const int MaxRawValueLength = 500;
-
-        private const int ExpressionTimeoutMs = 1000;
-
-        /// <summary>
-        /// The whole collection shares one budget: every read blocks the UI thread, so slow evaluations
-        /// must not be able to freeze Visual Studio for the sum of all their timeouts.
-        /// </summary>
-        private const int CollectBudgetMs = 3000;
-
-        /// <summary>The pseudo variable that holds the exception the debugger stopped on.</summary>
-        private const string ExceptionRoot = "$exception";
-
         private readonly ISettingsManager _settingsManager;
         private readonly IVsDependencies _vsDependencies;
+        private readonly IDebuggerSessionReader _sessionReader;
+        private readonly IDebuggerExceptionEventSource _exceptionEventSource;
+        private readonly DebugStopCorrelation _correlation;
+        private readonly DebuggerStopCollector _collector;
+        private readonly DebuggerThreading _threading;
 
         // Strong references on purpose: a COM event object that no field points at can be collected
         // by the GC, and the subscription then dies silently.
@@ -60,13 +40,26 @@ namespace LMLocal.Infrastructure.VisualStudio
         private DebuggerEvents _debuggerEvents;
 
         private volatile DebugStopInfo _current;
+        private long _stopGeneration;
         private bool _initialized;
         private bool _disposed;
 
-        public DebuggerContextService(ISettingsManager settingsManager, IVsDependencies vsDependencies)
+        public DebuggerContextService(
+            ISettingsManager settingsManager,
+            IVsDependencies vsDependencies,
+            IDebuggerSessionReader sessionReader,
+            IDebuggerExceptionEventSource exceptionEventSource,
+            DebugStopCorrelation correlation,
+            DebuggerStopCollector collector,
+            DebuggerThreading threading)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _sessionReader = sessionReader ?? throw new ArgumentNullException(nameof(sessionReader));
+            _exceptionEventSource = exceptionEventSource ?? throw new ArgumentNullException(nameof(exceptionEventSource));
+            _correlation = correlation ?? throw new ArgumentNullException(nameof(correlation));
+            _collector = collector ?? throw new ArgumentNullException(nameof(collector));
+            _threading = threading ?? throw new ArgumentNullException(nameof(threading));
         }
 
         /// <inheritdoc />
@@ -102,6 +95,10 @@ namespace LMLocal.Infrastructure.VisualStudio
                 _debuggerEvents.OnEnterBreakMode += OnEnterBreakMode;
                 _debuggerEvents.OnEnterRunMode += OnEnterRunMode;
                 _debuggerEvents.OnEnterDesignMode += OnEnterDesignMode;
+
+                _exceptionEventSource.ExceptionEvent += OnExceptionEvent;
+                _exceptionEventSource.Subscribe();
+
                 _settingsManager.SettingsChanged += OnSettingsChanged;
 
                 _initialized = true;
@@ -122,13 +119,17 @@ namespace LMLocal.Infrastructure.VisualStudio
 
             try
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+                return await _threading.RunOnMainThreadAsync(CollectOnMainThread, cancellationToken);
             }
             catch (OperationCanceledException)
             {
                 return null;
             }
+        }
 
+        /// <summary>The whole collection; every DTE read in it requires the UI thread.</summary>
+        private DebugStopContext CollectOnMainThread()
+        {
             DebugStopInfo info = _current;
             if (info == null || _disposed)
             {
@@ -136,35 +137,15 @@ namespace LMLocal.Infrastructure.VisualStudio
                 return null;
             }
 
-            DTE dte = _dte;
-            if (dte == null)
-                return new DebugStopContext { Info = info };
-
-            if (!IsBreakMode(dte))
-            {
-                InternalLogger.Info("ExplainDebugStop: Visual Studio is no longer in Break Mode; nothing is collected.");
-                return null;
-            }
-
-            Stopwatch budget = Stopwatch.StartNew();
-
-            var context = new DebugStopContext
-            {
-                Info = info,
-                Frames = CollectFrames(dte, info, budget),
-                Locals = CollectLocals(dte, budget)
-            };
-
-            if (info.Kind == DebugStopKind.Exception)
-                context.Exceptions = CollectExceptions(dte, budget);
-
-            return context;
+            return _collector.Collect(info, _correlation.GetSnapshot(_stopGeneration));
         }
 
         #region Debugger events
 
         /// <summary>
-        /// The single place that decides whether the banner is shown. Only the cheap part is read here.
+        /// The single place that decides whether the banner is shown. Only the cheap part is read here: no
+        /// stack and no variables, because evaluating them at the moment of the stop can fight with the
+        /// Exception Helper.
         /// </summary>
         private void OnEnterBreakMode(dbgEventReason reason, ref dbgExecutionAction executionAction)
         {
@@ -173,13 +154,18 @@ namespace LMLocal.Infrastructure.VisualStudio
             // The action is deliberately left untouched: overriding it would change what the debugger does.
             try
             {
-                DebugStopReason stopReason = MapReason(reason);
+                DebugStopReason stopReason = DebugStopPolicy.FromEventReasonName(reason.ToString());
 
                 if (!IsFeatureEnabled() || !DebugStopPolicy.ShouldShow(stopReason))
                 {
+                    InvalidateCorrelation();
                     PublishStop(null);
                     return;
                 }
+
+                int threadId = _sessionReader.ReadCurrentThreadId();
+                long generation = _correlation.BeginStop(stopReason, threadId);
+                _stopGeneration = generation;
 
                 var info = new DebugStopInfo
                 {
@@ -187,10 +173,12 @@ namespace LMLocal.Infrastructure.VisualStudio
                     Kind = DebugStopPolicy.GetKind(stopReason)
                 };
 
-                ReadLocation(info);
+                DebugFrameLocation location = _sessionReader.ReadLocation();
+                info.File = location.File;
+                info.Line = location.Line;
 
                 InternalLogger.Info(
-                    $"DebuggerContextService: stop '{stopReason}' at '{info.File}' line {info.Line}.");
+                    $"DebuggerContextService: stop '{stopReason}' at '{info.File}' line {info.Line} (generation {generation}).");
 
                 PublishStop(info);
             }
@@ -202,12 +190,33 @@ namespace LMLocal.Infrastructure.VisualStudio
 
         private void OnEnterRunMode(dbgEventReason reason)
         {
+            InvalidateCorrelation();
             PublishStop(null);
         }
 
         private void OnEnterDesignMode(dbgEventReason reason)
         {
+            InvalidateCorrelation();
             PublishStop(null);
+        }
+
+        /// <summary>
+        /// Called on the debugger thread. It only records the snapshot; the stop itself is read later, on the click.
+        /// Nothing is recorded while the feature is off.
+        /// </summary>
+        private void OnExceptionEvent(DebugExceptionEventSnapshot snapshot)
+        {
+            if (_disposed || !IsFeatureEnabled())
+                return;
+
+            try
+            {
+                _correlation.OnExceptionEvent(snapshot);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("DebuggerContextService: correlating a debug engine exception event failed", ex);
+            }
         }
 
         private void OnSettingsChanged(AppSettings settings)
@@ -215,7 +224,10 @@ namespace LMLocal.Infrastructure.VisualStudio
             try
             {
                 if (settings?.EnableDebuggerContext == false)
+                {
+                    InvalidateCorrelation();
                     PublishStop(null);
+                }
             }
             catch (Exception ex)
             {
@@ -224,8 +236,6 @@ namespace LMLocal.Infrastructure.VisualStudio
         }
 
         #endregion
-
-        #region Reading the stop
 
         private bool IsFeatureEnabled()
         {
@@ -245,391 +255,6 @@ namespace LMLocal.Infrastructure.VisualStudio
             }
         }
 
-        /// <summary>
-        /// The file and the line of the frame the debugger stopped at.
-        /// </summary>
-        private void ReadLocation(DebugStopInfo info)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            try
-            {
-                if (!(_dte?.Debugger?.CurrentStackFrame is StackFrame2 frame))
-                {
-                    InternalLogger.Info("DebuggerContextService: the current stack frame exposes no source location.");
-                    return;
-                }
-
-                info.File = Trimmed(SafeRead(() =>
-                {
-                    ThreadHelper.ThrowIfNotOnUIThread();
-                    return frame.FileName;
-                }));
-                info.Line = SafeReadLineNumber(() =>
-                {
-                    ThreadHelper.ThrowIfNotOnUIThread();
-                    return frame.LineNumber;
-                });
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("DebuggerContextService: cannot read the stopping frame", ex);
-            }
-        }
-
-        private static bool IsBreakMode(DTE dte)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            try
-            {
-                return dte.Debugger?.CurrentMode == dbgDebugMode.dbgBreakMode;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("DebuggerContextService: cannot read the debugger mode", ex);
-                return false;
-            }
-        }
-
-        private static IReadOnlyList<DebugStackFrameInfo> CollectFrames(DTE dte, DebugStopInfo info, Stopwatch budget)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            var frames = new List<DebugStackFrameInfo>();
-
-            try
-            {
-                StackFrames stackFrames = dte.Debugger?.CurrentThread?.StackFrames;
-                if (stackFrames == null)
-                    return frames;
-
-                foreach (StackFrame frame in stackFrames)
-                {
-                    if (frames.Count >= MaxFrames || BudgetExhausted(budget, "the stack"))
-                        break;
-
-                    if (frame == null)
-                        continue;
-
-                    var item = new DebugStackFrameInfo
-                    {
-                        FunctionName = SafeRead(() =>
-                        {
-                            ThreadHelper.ThrowIfNotOnUIThread();
-                            return frame.FunctionName;
-                        })
-                    };
-
-                    if (frame is StackFrame2 frame2)
-                    {
-                        item.File = Trimmed(SafeRead(() =>
-                        {
-                            ThreadHelper.ThrowIfNotOnUIThread();
-                            return frame2.FileName;
-                        }));
-                        item.Line = SafeReadLineNumber(() =>
-                        {
-                            ThreadHelper.ThrowIfNotOnUIThread();
-                            return frame2.LineNumber;
-                        });
-                    }
-
-                    if (frames.Count == 0 && info != null)
-                    {
-                        if (item.File == null)
-                            item.File = info.File;
-
-                        if (item.Line <= 0)
-                            item.Line = info.Line;
-                    }
-
-                    frames.Add(item);
-                }
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("DebuggerContextService: cannot read the stack frames", ex);
-            }
-
-            return frames;
-        }
-
-        private static IReadOnlyList<DebugLocalVariable> CollectLocals(DTE dte, Stopwatch budget)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            var locals = new List<DebugLocalVariable>();
-
-            try
-            {
-                Expressions expressions = dte.Debugger?.CurrentStackFrame?.Locals;
-                if (expressions == null)
-                    return locals;
-
-                foreach (Expression expression in expressions)
-                {
-                    if (locals.Count >= MaxLocals || BudgetExhausted(budget, "the local variables"))
-                        break;
-
-                    if (expression == null)
-                        continue;
-
-                    string name = ReadName(expression);
-                    if (string.IsNullOrWhiteSpace(name))
-                        continue;
-
-                    string type = ReadType(expression);
-                    string value = DebugLocalVariable.IsSensitiveName(name)
-                        ? DebugLocalVariable.HiddenValue
-                        : ReadValue(expression, type);
-
-                    locals.Add(new DebugLocalVariable { Name = name, Type = type, Value = value });
-                }
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("DebuggerContextService: cannot read the local variables", ex);
-            }
-
-            return locals;
-        }
-
-        /// <summary>
-        /// The exception chain, read through explicit expressions.
-        /// </summary>
-        private static IReadOnlyList<DebugExceptionInfo> CollectExceptions(DTE dte, Stopwatch budget)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            var chain = new List<DebugExceptionInfo>();
-
-            try
-            {
-                Debugger debugger = dte.Debugger;
-                if (debugger == null)
-                    return chain;
-
-                string path = ExceptionRoot;
-                bool timedOut;
-                Expression current = Evaluate(debugger, path, out timedOut);
-
-                while (current != null && chain.Count < MaxExceptionDepth)
-                {
-                    if (timedOut)
-                    {
-                        InternalLogger.Warn("ExplainDebugStop: reading '$exception' timed out; the chain is incomplete.");
-                        break;
-                    }
-
-                    if (BudgetExhausted(budget, "the exception chain"))
-                        break;
-
-                    string type = Trimmed(ReadType(current));
-                    string message = Trimmed(DebugStopText.Unquote(ValueOf(Evaluate(debugger, path + ".Message", out _))));
-
-                    if (type == null && message == null)
-                        break;
-
-                    chain.Add(new DebugExceptionInfo { Type = type, Message = message });
-
-                    Expression inner = Evaluate(debugger, path + ".InnerException", out timedOut);
-                    if (HasValue(inner))
-                    {
-                        path += ".InnerException";
-                        current = inner;
-                        continue;
-                    }
-
-                    if (IsAggregate(type))
-                    {
-                        inner = Evaluate(debugger, path + ".InnerExceptions[0]", out timedOut);
-                        if (HasValue(inner))
-                        {
-                            path += ".InnerExceptions[0]";
-                            current = inner;
-                            continue;
-                        }
-                    }
-
-                    break;
-                }
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("DebuggerContextService: cannot read '$exception'", ex);
-            }
-
-            if (chain.Count == 0)
-                InternalLogger.Info("ExplainDebugStop: '$exception' is not available; the prompt has no exception block.");
-
-            return chain;
-        }
-
-        private static bool IsAggregate(string type)
-        {
-            return type?.IndexOf("AggregateException", StringComparison.Ordinal) >= 0;
-        }
-
-        /// <summary>
-        /// Evaluates one strict expression.
-        /// </summary>
-        private static Expression Evaluate(Debugger debugger, string expression, out bool timedOut)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            timedOut = false;
-
-            try
-            {
-                Stopwatch stopwatch = Stopwatch.StartNew();
-                Expression result = debugger.GetExpression(expression, true, ExpressionTimeoutMs);
-                timedOut = stopwatch.ElapsedMilliseconds >= ExpressionTimeoutMs;
-
-                if (result == null || !IsValid(result))
-                    return null;
-
-                return result;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"DebuggerContextService: cannot evaluate '{expression}'", ex);
-                return null;
-            }
-        }
-
-        private static string ValueOf(Expression expression)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            return expression == null ? null : SafeRead(() =>
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                return expression.Value;
-            });
-        }
-
-        private static string ReadName(Expression expression)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            return SafeRead(() =>
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                return expression.Name;
-            });
-        }
-
-        private static string ReadType(Expression expression)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            return SafeRead(() =>
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                return expression.Type;
-            });
-        }
-
-        private static bool IsValid(Expression expression)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            return SafeReadBool(() =>
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                return expression.IsValidValue;
-            });
-        }
-
-        /// <summary>True when the expression evaluated to anything but null.</summary>
-        private static bool HasValue(Expression expression)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            return DebugStopText.HasValue(ValueOf(expression));
-        }
-
-        /// <summary>
-        /// The value of a local is read only for types that cannot run code: reading <c>.Value</c> of an
-        /// object can invoke its DebuggerDisplay or ToString inside the debugged process, and up to
-        /// <see cref="MaxLocals"/> of them would run on the UI thread.
-        /// </summary>
-        private static string ReadValue(Expression expression, string type)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            if (!DebugStopText.IsSimpleType(type))
-                return null;
-
-            string value = ValueOf(expression);
-            if (string.IsNullOrEmpty(value))
-                return null;
-
-            return value.Length > MaxRawValueLength ? value.Substring(0, MaxRawValueLength) : value;
-        }
-
-        private static string SafeRead(Func<string> read, [CallerLineNumber] int callerLine = 0)
-        {
-            try
-            {
-                return read();
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"DebuggerContextService: a debugger read failed (called at line {callerLine})", ex);
-                return null;
-            }
-        }
-
-        private static bool SafeReadBool(Func<bool> read, [CallerLineNumber] int callerLine = 0)
-        {
-            try
-            {
-                return read();
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"DebuggerContextService: a debugger read failed (called at line {callerLine})", ex);
-                return false;
-            }
-        }
-
-        /// <summary>Reads a one-based line number; 0 stands for "unknown".</summary>
-        private static int SafeReadLineNumber(Func<uint> read, [CallerLineNumber] int callerLine = 0)
-        {
-            try
-            {
-                uint line = read();
-                return line > 0 && line <= int.MaxValue ? (int)line : 0;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"DebuggerContextService: a debugger read failed (called at line {callerLine})", ex);
-                return 0;
-            }
-        }
-
-        private static string Trimmed(string value)
-        {
-            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-        }
-
-        /// <summary>
-        /// True once the shared budget of a collection is used up.
-        /// </summary>
-        private static bool BudgetExhausted(Stopwatch budget, string what)
-        {
-            if (budget == null || budget.ElapsedMilliseconds < CollectBudgetMs)
-                return false;
-
-            InternalLogger.Warn(
-                $"ExplainDebugStop: the {CollectBudgetMs} ms collection budget is exhausted; {what} is incomplete.");
-            return true;
-        }
-
-        #endregion
-
         #region Publishing
 
         /// <summary>
@@ -640,26 +265,9 @@ namespace LMLocal.Infrastructure.VisualStudio
             if (_disposed)
                 return;
 
-            if (ThreadHelper.CheckAccess())
-            {
-                ApplyStop(info);
-                return;
-            }
-
             try
             {
-                JoinableTaskFactory joinableTaskFactory = ThreadHelper.JoinableTaskFactory;
-                if (joinableTaskFactory == null)
-                {
-                    ApplyStop(info);
-                    return;
-                }
-
-                _ = joinableTaskFactory.RunAsync(async () =>
-                {
-                    await joinableTaskFactory.SwitchToMainThreadAsync();
-                    ApplyStop(info);
-                });
+                _threading.RunOnMainThread(() => ApplyStop(info));
             }
             catch (Exception ex)
             {
@@ -693,25 +301,26 @@ namespace LMLocal.Infrastructure.VisualStudio
         }
 
         /// <summary>
-        /// Maps the automation enum onto the Core enum.
+        /// Drops everything correlated with the stop episode that is ending. A later stop never inherits it.
         /// </summary>
-        private static DebugStopReason MapReason(dbgEventReason reason)
+        private void InvalidateCorrelation()
         {
-            return DebugStopPolicy.FromEventReasonName(reason.ToString());
+            _stopGeneration = 0;
+            _correlation.Invalidate();
         }
 
         #endregion
 
-        private void UnsubscribeDebuggerEvents()
+        private void UnsubscribeDebuggerEvents(DebuggerEvents debuggerEvents)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
-            if (_debuggerEvents == null)
+            if (debuggerEvents == null)
                 return;
 
-            _debuggerEvents.OnEnterBreakMode -= OnEnterBreakMode;
-            _debuggerEvents.OnEnterRunMode -= OnEnterRunMode;
-            _debuggerEvents.OnEnterDesignMode -= OnEnterDesignMode;
+            debuggerEvents.OnEnterBreakMode -= OnEnterBreakMode;
+            debuggerEvents.OnEnterRunMode -= OnEnterRunMode;
+            debuggerEvents.OnEnterDesignMode -= OnEnterDesignMode;
         }
 
         public void Dispose()
@@ -725,11 +334,16 @@ namespace LMLocal.Infrastructure.VisualStudio
             try
             {
                 _settingsManager.SettingsChanged -= OnSettingsChanged;
+                _exceptionEventSource.ExceptionEvent -= OnExceptionEvent;
 
-                ThreadHelper.JoinableTaskFactory.Run(async () =>
+                // Captured: off the UI thread the unsubscription runs later, after the field is cleared below.
+                DebuggerEvents debuggerEvents = _debuggerEvents;
+
+                _threading.RunOnMainThread(() =>
                 {
-                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                    UnsubscribeDebuggerEvents();
+                    ThreadHelper.ThrowIfNotOnUIThread();
+                    UnsubscribeDebuggerEvents(debuggerEvents);
+                    _exceptionEventSource.Unsubscribe();
                 });
             }
             catch (Exception ex)
@@ -738,6 +352,7 @@ namespace LMLocal.Infrastructure.VisualStudio
             }
             finally
             {
+                InvalidateCorrelation();
                 _debuggerEvents = null;
                 _dte = null;
                 _current = null;

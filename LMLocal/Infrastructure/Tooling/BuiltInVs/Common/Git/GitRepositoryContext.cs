@@ -104,7 +104,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
             }
 
             string absolute;
-            if (!_pathResolver.TryResolveFilePath(userPath.Trim(), SolutionDir, out absolute) || string.IsNullOrEmpty(absolute))
+            if (!_pathResolver.TryResolveFilePath(ToolPathResolver.Normalize(userPath), SolutionDir, out absolute) || string.IsNullOrEmpty(absolute))
             {
                 error = $"Cannot resolve path: {userPath}";
                 return false;

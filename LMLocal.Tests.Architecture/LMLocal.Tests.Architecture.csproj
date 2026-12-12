@@ -22,6 +22,8 @@
   <ItemGroup>
     <!-- Build order + copies LMLocal.dll next to the tests; the tests read it by path, not by loading types. -->
     <ProjectReference Include="..\LMLocal\LMLocal.csproj" />
+    <!-- The script host is a separate process; the test checks its assembly references only. -->
+    <ProjectReference Include="..\LMLocal.ScriptHost\LMLocal.ScriptHost.csproj" />
   </ItemGroup>
 
 </Project>

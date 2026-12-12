@@ -55,6 +55,12 @@ namespace LMLocal.Application.ChatSessionStream
         /// <summary>User prompt for a user round.</summary>
         public string Prompt { get; set; }
 
+        /// <summary>Text the user typed when <see cref="Prompt"/> holds a skill text; null otherwise.</summary>
+        public string DisplayText { get; set; }
+
+        /// <summary>Name of the skill the prompt called with /name; null otherwise.</summary>
+        public string SkillName { get; set; }
+
         /// <summary>
         /// Optional instruction appended as a user message AFTER the round's tool results.
         /// </summary>
@@ -176,7 +182,12 @@ namespace LMLocal.Application.ChatSessionStream
                 }
                 else if (!request.IsContextOverflowRetry)
                 {
-                    history.AddUserMessage(request.Prompt, request.ActiveDocumentContent, request.Images);
+                    history.AddUserMessage(
+                        request.Prompt,
+                        request.ActiveDocumentContent,
+                        request.Images,
+                        request.DisplayText,
+                        request.SkillName);
                 }
 
                 var messages = history.BuildUserMessagesWithHistory(request.SystemPrompt);

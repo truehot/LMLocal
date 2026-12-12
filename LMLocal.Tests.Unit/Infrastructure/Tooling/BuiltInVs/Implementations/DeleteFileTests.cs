@@ -130,7 +130,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var resp = result as DeleteFileResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("Invalid file path"));
+            Assert.That(resp.ErrorMessage, Does.Contain("Invalid path in 'file_path'"));
         }
 
         [Test]

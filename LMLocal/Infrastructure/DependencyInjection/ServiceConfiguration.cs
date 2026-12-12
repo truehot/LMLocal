@@ -6,6 +6,7 @@ using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.ModelsList;
+using LMLocal.Application.Skills;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Usage;
 using LMLocal.Application.Tool;
@@ -22,6 +23,7 @@ using LMLocal.Infrastructure.Providers;
 using LMLocal.Infrastructure.RecentModels;
 using LMLocal.Infrastructure.Security;
 using LMLocal.Infrastructure.Settings;
+using LMLocal.Infrastructure.Skills;
 using LMLocal.Infrastructure.Streaming;
 using LMLocal.Infrastructure.SubAgents;
 using LMLocal.Infrastructure.Syntax;
@@ -31,12 +33,18 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure;
 using LMLocal.Infrastructure.VisualStudio;
+using LMLocal.Infrastructure.VisualStudio.DebuggerContext;
 using LMLocal.Infrastructure.Tooling.Mcp;
 using LMLocal.Infrastructure.Tooling.Mcp.Abstractions;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
+using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Infrastructure.WebView;
 using LMLocal.Infrastructure.WebView.Controllers;
 using LMLocal.Infrastructure.WebView.Environment;
@@ -96,6 +104,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IInstructionDefaultsProvider, FileInstructionDefaultsProvider>();
             services.AddSingleton<IInstructionsManager, InstructionsManager>();
             services.AddSingleton<IMcpConfigManager, McpConfigManager>();
+            services.AddSingleton<IScriptsConfigManager, ScriptsConfigManager>();
             services.AddSingleton<IProvidersConfigManager>(sp => new ProvidersConfigManager(
                 sp.GetRequiredService<IFileSystem>(),
                 sp.GetRequiredService<ISettingsManager>(),
@@ -103,13 +112,23 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IModelsConfigManager, ModelsConfigManager>();
             services.AddSingleton<IToolsConfigManager, ToolsConfigManager>();
             services.AddSingleton<IMcpToolManager, McpToolManager>();
-            services.AddSingleton<IToolApprovalJournal>(sp => new McpApprovalJournal(
+            services.AddSingleton<IToolApprovalJournal>(sp => new ToolApprovalJournal(
                 sp.GetRequiredService<ISettingsManager>(),
                 sp.GetRequiredService<IFileSystem>(),
                 sp.GetRequiredService<IFileLockManager>(),
                 () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
                 sp.GetRequiredService<ITimeProvider>()));
-            services.AddSingleton<IToolApprovalRules, McpToolApprovalRules>();
+            services.AddSingleton<McpToolApprovalRules>();
+            services.AddSingleton<ScriptToolApprovalRules>();
+            services.AddSingleton<IToolApprovalRules>(sp => new CompositeToolApprovalRules(
+                sp.GetRequiredService<McpToolApprovalRules>(),
+                sp.GetRequiredService<ScriptToolApprovalRules>()));
+            services.AddSingleton<ISandboxHost, SandboxHost>();
+            services.AddSingleton<IScriptSandbox>(sp => new ScriptSandbox(
+                sp.GetRequiredService<ISandboxHost>(),
+                () => sp.GetRequiredService<IScriptsConfigManager>().ChatFolder));
+            services.AddSingleton<ScriptPreparer>(sp => new ScriptPreparer());
+            services.AddSingleton<IToolPreflight, ScriptToolPreflight>();
             services.AddSingleton<IToolApprovalService, ToolApprovalService>();
             services.AddSingleton<ISettingsManager, SettingsManager>();
             services.AddSingleton<ApiKeyFileLock>(sp => ApiKeyFileLock.ForSettings(sp.GetRequiredService<ISettingsManager>()));
@@ -121,6 +140,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IRecentModelsManager, RecentModelsManager>();
             services.AddSingleton<IPathResolver, PathResolver>();
             services.AddSingleton<IMissingFileHint, MissingFileHint>();
+            services.AddSingleton<IToolPathResolver, ToolPathResolver>();
             services.AddSingleton<IVsDependencies, VsDependencies>();
             services.AddSingleton<IUiThreadGuard, VsUiThreadGuard>();
             services.AddSingleton<ISearchResultCache, SearchResultCache>();
@@ -128,6 +148,13 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<ICloseWhileGeneratingGuard, CloseWhileGeneratingGuard>();
             services.AddSingleton<ITaskbarAttentionNotifier, TaskbarAttentionNotifier>();
             services.AddSingleton<IAttentionNotifier>(sp => sp.GetRequiredService<ITaskbarAttentionNotifier>());
+            services.AddSingleton<DebuggerThreading>();
+            services.AddSingleton<DebuggerBudgetFactory>();
+            services.AddSingleton<DebugStopCorrelation>();
+            services.AddSingleton<DebuggerStopCollector>();
+            services.AddSingleton<IDebuggerSessionReader, DteDebuggerSessionReader>();
+            services.AddSingleton<IManagedExceptionReader, ManagedDebugExceptionReader>();
+            services.AddSingleton<IDebuggerExceptionEventSource, VsDebuggerExceptionEventSource>();
             services.AddSingleton<IDebuggerContextTracker, DebuggerContextService>();
             services.AddSingleton<IDebuggerContextService>(sp => sp.GetRequiredService<IDebuggerContextTracker>());
             services.AddSingleton<IAutocompletionsConfigManager, AutocompletionsConfigManager>();
@@ -141,6 +168,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<ISnapshotPathsFactory, SnapshotPathsFactory>();
             services.AddSingleton<ISnapshotSolutionEvents, SnapshotSolutionEvents>();
             services.AddSingleton<ISnapshotManager, SnapshotManager>();
+            services.AddSingleton<IProjectReloader, ProjectReloader>();
             services.AddSingleton<IToolRoundSnapshots, ToolRoundSnapshots>();
             services.AddTransient<IChangesReader, ChangesService>();
 
@@ -162,6 +190,8 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddTransient<IBuiltInTool, ReplaceFileLines>();
             services.AddTransient<IBuiltInTool, ReplaceFileContent>();
             services.AddTransient<IBuiltInTool, RunTests>();
+            services.AddTransient<IBuiltInTool, RunCSharpScript>();
+            services.AddTransient<IBuiltInTool, ScriptFiles>();
             services.AddTransient<IBuiltInTool, SearchFileContent>();
             services.AddTransient<IBuiltInTool, SetFileProjectStatus>();
             services.AddTransient<IBuiltInTool, SearchKnowledge>();
@@ -174,7 +204,14 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddTransient<IGetActiveDocument, GetActiveDocument>();
 
             services.AddSingleton<IFileSystem, DefaultFileSystem>();
-            services.AddSingleton<ISyntaxCheckerFactory, SyntaxCheckerFactory>();
+            services.AddSingleton<IPythonProcessRunner, PythonProcessRunner>();
+            services.AddSingleton<IPythonExecutableLocator>(sp => new PythonExecutableLocator(
+                sp.GetRequiredService<IPythonProcessRunner>()));
+            services.AddSingleton<IPythonTestRunnerDetector>(sp => new PythonTestRunnerDetector(
+                sp.GetRequiredService<IPythonProcessRunner>()));
+            services.AddSingleton<ISyntaxCheckerFactory>(sp => new SyntaxCheckerFactory(
+                sp.GetRequiredService<IPythonExecutableLocator>(),
+                sp.GetRequiredService<IPythonProcessRunner>()));
             services.AddSingleton<IX509CertificateLoader, X509CertificateLoader>();
             services.AddSingleton<IServerCertificateValidator, ServerCertificateValidator>();
             services.AddSingleton<ICertificatePathValidator, CertificatePathValidator>();
@@ -211,6 +248,11 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
                 sp.GetRequiredService<ISettingsManager>(),
                 sp.GetRequiredService<IFileSystem>()));
+            services.AddSingleton<ISkillCatalog>(sp => new SkillCatalog(
+                () => sp.GetRequiredService<IVsDependencies>().GetSolutionDirectory(),
+                sp.GetRequiredService<ISettingsManager>(),
+                sp.GetRequiredService<IFileSystem>()));
+            services.AddSingleton<ISkillPromptExpander, SkillPromptExpander>();
             services.AddSingleton<IToolCallArgumentsGuardFactory, ToolCallArgumentsGuardFactory>();
             services.AddTransient<IStreamProcessorFactory, StreamProcessorFactory>();
 
@@ -285,6 +327,12 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 sp.GetRequiredService<ICertificatePathValidator>(),
                 sp.GetRequiredService<IApiKeyProtectionService>()));
             services.AddSingleton<IMcpController>(sp => new McpController(sp.GetRequiredService<IMcpConfigManager>(), sp.GetRequiredService<IMcpToolManager>(), sp.GetRequiredService<ISettingsManager>()));
+            services.AddSingleton<IFolderPicker, NativeFolderPicker>();
+            services.AddSingleton<IScriptsController>(sp => new ScriptsController(
+                sp.GetRequiredService<IScriptsConfigManager>(),
+                sp.GetRequiredService<IScriptSandbox>(),
+                sp.GetRequiredService<IVsDependencies>(),
+                sp.GetRequiredService<IFolderPicker>()));
 
             services.AddSingleton<IModelsController>(sp => new ModelsController(sp.GetRequiredService<ISettingsManager>(), sp.GetRequiredService<IModelsListService>(), sp.GetRequiredService<IActiveModelContext>()));
             services.AddSingleton<IRecentModelsController>(sp => new RecentModelsController(sp.GetRequiredService<IRecentModelsManager>()));
@@ -302,7 +350,8 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 sp.GetRequiredService<IPathResolver>(),
                 () => ChatInjectionService.Instance,
                 sp.GetRequiredService<IChatHistoryManager>(),
-                sp.GetRequiredService<IProjectInstructionsProvider>()));
+                sp.GetRequiredService<IProjectInstructionsProvider>(),
+                sp.GetRequiredService<ISkillCatalog>()));
         }
 
         /// <summary>

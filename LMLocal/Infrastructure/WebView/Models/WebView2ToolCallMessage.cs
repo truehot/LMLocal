@@ -42,6 +42,12 @@ namespace LMLocal.Infrastructure.WebView
         /// </summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public object UiData { get; set; }
+
+        /// <summary>
+        /// Code the call runs, set on StreamToolCode.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Code { get; set; }
     }
 }
 

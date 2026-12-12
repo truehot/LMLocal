@@ -9,6 +9,7 @@ using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.Syntax;
 using Newtonsoft.Json;
@@ -35,16 +36,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IFileSystem _fileSystem;
         private readonly ISnapshotManager _snapshotManager;
         private readonly ISyntaxCheckerFactory _syntaxFactory;
+        private readonly IToolPathResolver _toolPathResolver;
         public string ToolName => "create_file";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public CreateFile(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, ISnapshotManager snapshotManager, ISyntaxCheckerFactory syntaxFactory)
+        public CreateFile(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, ISnapshotManager snapshotManager, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _syntaxFactory = syntaxFactory ?? throw new ArgumentNullException(nameof(syntaxFactory));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
         }
 
         public ToolDefinition GetToolInfo()
@@ -52,7 +55,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. New files are UTF-8 without BOM unless encoding is 'utf-8-bom'; line endings are always CRLF; encoding is ignored with copy_from. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to solution root. If the new file needs to be part of the project, use set_file_project_status to include it and configure its build action.",
+                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. New files are UTF-8 without BOM unless encoding is 'utf-8-bom'; line endings are always CRLF; encoding is ignored with copy_from. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to solution root. If the new file needs to be part of the project, use set_file_project_status to include it and configure its build action; there is no need to read the project file first.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -87,47 +90,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return ErrorReponse($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.Target, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return ErrorReponse(resolved.Error);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return ErrorReponse($"File '{filePath}' is outside the solution directory '{solutionDir}'.");
-
-                try
-                {
-                    _fileSystem.ValidateFilePath(absolutePath);
-                }
-                catch (ArgumentException ex)
-                {
-                    return ErrorReponse($"Invalid file path: {ex.Message}");
-                }
+                string absolutePath = resolved.AbsolutePath;
 
                 string absoluteSourcePath = null;
                 if (copyFrom != null)
                 {
-                    if (!_pathResolver.TryResolveFilePath(copyFrom, solutionDir, out absoluteSourcePath))
-                        return ErrorReponse($"Failed to resolve source path: {copyFrom}");
-
-                    if (!_pathResolver.IsPathInsideDirectory(absoluteSourcePath, solutionDir))
-                        return ErrorReponse($"Source file '{copyFrom}' is outside the solution directory '{solutionDir}'.");
-
-                    try
-                    {
-                        _fileSystem.ValidateFilePath(absoluteSourcePath);
-                    }
-                    catch (ArgumentException ex)
-                    {
-                        return ErrorReponse($"Invalid source file path: {ex.Message}");
-                    }
-
-                    if (string.Equals(absoluteSourcePath, absolutePath, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(ToolPathResolver.Key(copyFrom, solutionDir), ToolPathResolver.Key(filePath, solutionDir), StringComparison.Ordinal))
                         return ErrorReponse($"Cannot copy file onto itself: {filePath}");
 
-                    if (_fileSystem.DirectoryExists(absoluteSourcePath))
-                        return ErrorReponse($"Source '{copyFrom}' is a directory. Only files can be copied.");
+                    ToolPathResult resolvedSource = await _toolPathResolver.ResolveAsync(
+                        copyFrom, "copy_from", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                    if (!resolvedSource.Success)
+                        return ErrorReponse(resolvedSource.Error);
 
-                    if (!_fileSystem.FileExists(absoluteSourcePath))
-                        return ErrorReponse($"Source file not found: {copyFrom}");
+                    absoluteSourcePath = resolvedSource.AbsolutePath;
                 }
 
                 if (_fileSystem.FileExists(absolutePath))
@@ -160,6 +141,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Success = true,
                     FilePath = relativePath ?? absolutePath,
                     CreatedSuccessfully = true,
+                    Note = ProjectWriteGuard.DescribeNewFile(absolutePath),
                     SyntaxErrors = syntaxErrors
                 };
             }
@@ -318,7 +300,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 FilePath = relativePath ?? absolutePath,
                 CreatedSuccessfully = true,
                 CopiedFrom = relativeSourcePath ?? absoluteSourcePath,
-                Note = note
+                Note = ProjectWriteGuard.Append(note, ProjectWriteGuard.DescribeNewFile(absolutePath))
             };
         }
 

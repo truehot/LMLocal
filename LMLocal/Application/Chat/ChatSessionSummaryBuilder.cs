@@ -58,7 +58,9 @@ namespace LMLocal.Application.Chat
 
                 if (string.Equals(role, UserRole, StringComparison.OrdinalIgnoreCase))
                 {
-                    string text = ContentTextExtractor.ExtractTextContent(entry.Message.Content).Trim();
+                    string text = (!string.IsNullOrWhiteSpace(entry.Message.DisplayText)
+                        ? entry.Message.DisplayText
+                        : ContentTextExtractor.ExtractTextContent(entry.Message.Content)).Trim();
 
                     if (text.Length == 0)
                         continue;

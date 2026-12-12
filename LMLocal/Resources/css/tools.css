@@ -46,6 +46,46 @@
     }
 }
 
+/* ====== Code a tool call runs (C# script) ====== */
+.tool-code {
+    margin: -6px 0 10px 0;
+    padding: 0 13px;
+    border-left: 2px solid var(--border-color);
+    font-size: 12px;
+}
+
+.tool-code-toggle {
+    margin: 0 0 0 -6px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+    .tool-code-toggle:hover, .tool-code-toggle:focus-visible {
+        opacity: 1;
+    }
+
+    .tool-code > pre {
+        max-height: 360px;
+        overflow: auto;
+        margin: 0;
+        padding: 6px 8px;
+        background: rgba(136, 136, 136, 0.1);
+        border-radius: 3px;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 11px;
+        white-space: pre;
+    }
+
+    .collapsible-block .tool-code {
+        border-left: none;
+    }
+
 /* ====== Collapsible block (Compact Mode) ====== */
 .collapsible-block {
     display: block;
@@ -271,6 +311,20 @@
     font-size: 11px;
     white-space: pre-wrap;
     word-break: break-word;
+}
+
+/* A script keeps its indentation and gets more room than a JSON argument list. */
+.tool-approval-code {
+    max-height: 320px;
+    white-space: pre;
+    word-break: normal;
+    font-family: Consolas, "Courier New", monospace;
+}
+
+.tool-approval-code-details {
+    margin: -4px 0 8px 0;
+    font-size: 11px;
+    opacity: 0.8;
 }
 
 .tool-approval-actions {

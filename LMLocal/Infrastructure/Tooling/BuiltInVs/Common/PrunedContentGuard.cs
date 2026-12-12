@@ -23,7 +23,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
         private const string RejectionMessage =
             "This argument is a marker of compacted history, not real content. " +
-            "Call read_file_lines for the file, then send the actual text.";
+            "Read the file again, then send the actual text.";
 
         /// <summary>
         /// Returns the rejection message when the call carries a pruning marker, or null when it is a normal call.

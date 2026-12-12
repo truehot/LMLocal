@@ -160,15 +160,26 @@ public class ToolingTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
+        await Page.EvaluateAsync(@"() => {
+            window.__stepTexts = [];
+            new MutationObserver(() => {
+                const step = document.querySelector(""[data-tool-call-id='call_search_001'] .tool-status-step"");
+                const text = step?.textContent;
+                if (text && window.__stepTexts[window.__stepTexts.length - 1] !== text) window.__stepTexts.push(text);
+            }).observe(document.body, { subtree: true, childList: true, characterData: true });
+        }");
+
         await Page.Locator("#userInput").FillAsync("Search and find");
         await Page.Locator("#mainBtn").ClickAsync();
 
-        // Only ONE step line is shown (the last step). Repeated "thinking" events must be
-        // appended to the current activity text instead of replacing it:
-        // 'searching files...' -> 'searching files... + thinking'
-        var stepLine = Page.Locator("[data-tool-call-id='call_search_001'] .tool-status-step");
-        await Expect(stepLine).ToHaveCountAsync(1, new() { Timeout = 3000 });
-        await Expect(stepLine).ToContainTextAsync("searching files...", new() { Timeout = 3000 });
+        var tool = Page.Locator("[data-tool-call-id='call_search_001']");
+        await Expect(tool).ToHaveClassAsync("tool-status-completed", new() { Timeout = 5000 });
+        await Expect(tool.Locator(".tool-status-step")).ToHaveCountAsync(1);
+        await Expect(tool.Locator(".tool-status-message")).ToContainTextAsync("Searching for \"test\"...");
+
+        var stepTexts = await Page.EvaluateAsync<string[]>("() => window.__stepTexts");
+        Assert.That(stepTexts, Has.Some.Contains("Step 1: searching files..."));
+        Assert.That(stepTexts, Has.Some.Contains("Step 3: thinking"));
     }
 
     [Test]

@@ -37,6 +37,9 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         private static readonly Regex BulletPrefix = new Regex(@"^\s*(?:[-*+]\s+)?$", RegexOptions.CultureInvariant);
         private static readonly Regex NumberedPrefix = new Regex(@"^\s*\d+[.)]\s+$", RegexOptions.CultureInvariant);
 
+        // A whole line that holds nothing but a list bullet or a list number - the punctuation a marker-only answer may keep.
+        private static readonly Regex ListPrefixOnly = new Regex(@"^(?:[-*+]|\d+[.)])$", RegexOptions.CultureInvariant);
+
         // A whole line that is only "[list prefix] path:line[,line...]" - a search marker without its leading '@'.
         private static readonly Regex BareSearchLocation = new Regex(
             @"^(?<prefix>[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?)(?<path>[^\s""@:`*]+\.[A-Za-z0-9]+):(?<lines>\d+(?:,\d+)*)(?=[ \t]*\r?$)",
@@ -69,6 +72,8 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             if (markers.Count == 0)
                 return result;
 
+            int maxUnreadLines = IsOnlyMarkers(content, markers) ? int.MaxValue : ReadLedger.MaxUnreadLines;
+
             var sb = new StringBuilder(content.Length + 256);
             int cursor = 0;
 
@@ -79,7 +84,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                 string rendered = null;
                 try
                 {
-                    rendered = await TryRenderAsync(marker, cancellationToken).ConfigureAwait(false)
+                    rendered = await TryRenderAsync(marker, cancellationToken, maxUnreadLines).ConfigureAwait(false)
                         ?? TryRenderSearch(marker, content);
                 }
                 catch (Exception ex)
@@ -110,14 +115,14 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             return result;
         }
 
-        private async Task<string> TryRenderAsync(FileRefMarker marker, CancellationToken cancellationToken)
+        private async Task<string> TryRenderAsync(FileRefMarker marker, CancellationToken cancellationToken, int maxUnreadLines)
         {
             string absolutePath = null;
             string headerPath = null;
             var ranges = new List<LineRange>(marker.Ranges.Count);
             for (int i = 0; i < marker.Ranges.Count; i++)
             {
-                if (!_ledger.TryResolve(marker.Path, marker.Ranges[i], out var record, out var resolved, out var rule) || string.IsNullOrEmpty(record.AbsolutePath))
+                if (!_ledger.TryResolve(marker.Path, marker.Ranges[i], out var record, out var resolved, out var rule, maxUnreadLines) || string.IsNullOrEmpty(record.AbsolutePath))
                     return null;
 
                 if (rule != ReadResolveRule.Covered)
@@ -207,6 +212,41 @@ namespace LMLocal.Application.SubAgents.ReadRefs
 
                 return m.Groups["prefix"].Value + "@" + path + ":" + m.Groups["lines"].Value;
             });
+        }
+
+        /// <summary>True when the answer holds nothing but ref markers and list punctuation, so no prose describes lines that were never read.</summary>
+        private static bool IsOnlyMarkers(string content, IReadOnlyList<FileRefMarker> markers)
+        {
+            int cursor = 0;
+            for (int i = 0; i < markers.Count; i++)
+            {
+                var marker = markers[i];
+                if (!IsListPunctuation(content, cursor, marker.StartIndex))
+                    return false;
+
+                cursor = marker.StartIndex + marker.Length;
+            }
+
+            return IsListPunctuation(content, cursor, content.Length);
+        }
+
+        /// <summary>Checks that content[start..end) holds only whitespace, commas and list bullets or numbers, one item per line.</summary>
+        private static bool IsListPunctuation(string content, int start, int end)
+        {
+            int lineStart = start;
+            for (int i = start; i <= end; i++)
+            {
+                if (i < end && content[i] != '\n')
+                    continue;
+
+                string line = content.Substring(lineStart, i - lineStart).Trim().Trim(',').Trim();
+                if (line.Length > 0 && !ListPrefixOnly.IsMatch(line))
+                    return false;
+
+                lineStart = i + 1;
+            }
+
+            return true;
         }
 
         private static string BuildSeparator(string content, int markerStart)

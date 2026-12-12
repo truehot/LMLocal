@@ -13,8 +13,10 @@ using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -30,6 +32,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IVsDependencies _vsDependencies;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
+        private readonly IToolPathResolver _toolPathResolver;
+        private readonly IPythonExecutableLocator _pythonLocator;
+        private readonly PythonTestRunner _pythonTestRunner;
 
         private static readonly TimeSpan TestRunTimeout = TimeSpan.FromMinutes(10);
 
@@ -38,8 +43,30 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         private static readonly string[] SupportedProjectExtensions = { ".csproj", ".vbproj", ".fsproj" };
 
-        private const int MaxSummaryOutputChars = 6000;
+        private const int MaxSummaryOutputChars = TestOutputBudgets.SummaryMaxChars;
         private const int CompletionErrorMaxChars = 200;
+
+        /// <summary>
+        /// Detailed output is given for a run of at most this many tests; a larger run returns the summary with a note, so a
+        /// filter matching thousands of tests cannot flood the conversation.
+        /// </summary>
+        private const int FullOutputMaxTests = TestOutputBudgets.FullOutputMaxTests;
+
+        /// <summary>
+        /// Hard limit of the whole detailed <c>test_run_output</c>: statistics, headers, notes and exit code included.
+        /// </summary>
+        private const int FullOutputMaxChars = TestOutputBudgets.FullOutputMaxChars;
+
+        /// <summary>
+        /// Part of <see cref="FullOutputMaxChars"/> kept for statistics, headers, the note and the exit code, so sampled
+        /// results can never push the response over the limit.
+        /// </summary>
+        private const int FullOutputReservedChars = TestOutputBudgets.FullOutputReservedChars;
+
+        /// <summary>
+        /// Most of stderr a limited detailed output keeps, taken from its end; the rest of the budget goes to the results.
+        /// </summary>
+        private const int FullOutputStderrMaxChars = TestOutputBudgets.FullOutputStderrMaxChars;
 
         public string ToolName => "run_tests";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
@@ -49,11 +76,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         public ToolExecutionLimits TimeoutLimits { get; } = new ToolExecutionLimits(TestRunTimeout);
 
-        public RunTests(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem)
+        public RunTests(
+            IVsDependencies vsDependencies,
+            IPathResolver pathResolver,
+            IFileSystem fileSystem,
+            IToolPathResolver toolPathResolver = null,
+            IPythonExecutableLocator pythonLocator = null,
+            IPythonProcessRunner pythonRunner = null,
+            IPythonTestRunnerDetector pythonTestRunnerDetector = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
+
+            IPythonProcessRunner runner = pythonRunner ?? new PythonProcessRunner();
+            _pythonLocator = pythonLocator ?? (pythonRunner == null ? PythonExecutableLocator.Shared : new PythonExecutableLocator(runner));
+            IPythonTestRunnerDetector detector = pythonTestRunnerDetector ?? new PythonTestRunnerDetector(runner);
+            _pythonTestRunner = new PythonTestRunner(_pythonLocator, runner, detector);
         }
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -75,32 +115,48 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse("DTE service not available.");
 
             if (parameters?.TryGetValue("project_path", out var pp) != true || !(pp is string projectPathParam) || string.IsNullOrEmpty(projectPathParam))
-                return ErrorResponse("Parameter 'project_path' is required (relative or absolute path to .csproj, .vbproj or .fsproj).");
+                return ErrorResponse("Parameter 'project_path' is required (path to a .csproj, .vbproj, .fsproj, .pyproj, pyproject.toml, pytest.ini, Python test folder or .py test file).");
 
-            bool includeFullOutput = false;
+            bool requestedFullOutput = false;
             if (parameters?.TryGetValue("include_full_output", out var fullOutObj) == true && fullOutObj is bool fullOut)
-                includeFullOutput = fullOut;
+                requestedFullOutput = fullOut;
 
-            string filter = null;
+            string rawFilter = null;
             if (parameters?.TryGetValue("filter", out var filterObj) == true && filterObj is string filterStr && !string.IsNullOrWhiteSpace(filterStr))
-                filter = TestArgumentsBuilder.NormalizeFilter(filterStr.Trim());
-
-            bool fullOutputIgnored = includeFullOutput && string.IsNullOrEmpty(filter);
-            if (fullOutputIgnored)
-                includeFullOutput = false;
+                rawFilter = filterStr.Trim();
 
             string solutionDir = _vsDependencies.GetSolutionDirectory();
-            if (!_pathResolver.TryResolveFilePath(projectPathParam, solutionDir, out string absoluteProjectPath))
-                return ErrorResponse($"Cannot resolve project path: {projectPathParam}");
 
-            if (!_pathResolver.IsPathInsideDirectory(absoluteProjectPath, solutionDir))
-                return ErrorResponse($"File '{absoluteProjectPath}' is outside the solution directory.");
+            if (!IsSupportedProjectFile(projectPathParam.Trim().Trim('"')))
+            {
+                await TaskScheduler.Default;
 
-            if (!_fileSystem.FileExists(absoluteProjectPath))
-                return ErrorResponse($"Project file not found: {absoluteProjectPath}");
+                PythonTestTarget pythonTarget = ResolvePythonTarget(projectPathParam, solutionDir, out string pythonTargetError);
+                if (pythonTarget != null)
+                {
+                    return await RunPythonTestsAsync(
+                        pythonTarget, rawFilter, requestedFullOutput, appliedTimeoutSeconds, customTimeout, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (pythonTargetError != null)
+                    return ErrorResponse(pythonTargetError);
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            }
+
+            string filter = rawFilter != null ? TestArgumentsBuilder.NormalizeFilter(rawFilter) : null;
+            bool fullOutputIgnored = requestedFullOutput && string.IsNullOrEmpty(filter);
+            bool includeFullOutput = requestedFullOutput && !fullOutputIgnored;
+
+            ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                projectPathParam, "project_path", ToolPathKind.Project, false, solutionDir, cancellationToken).ConfigureAwait(false);
+            if (!resolved.Success)
+                return ErrorResponse(resolved.Error);
+
+            string absoluteProjectPath = resolved.AbsolutePath;
 
             if (!IsSupportedProjectFile(absoluteProjectPath))
-                return ErrorResponse($"Specified file is not a .NET project file (.csproj, .vbproj, .fsproj): {absoluteProjectPath}");
+                return ErrorResponse($"Specified file is not a .NET project file (.csproj, .vbproj, .fsproj) nor a Python test target: {absoluteProjectPath}");
 
             Project buildProject = null;
             try
@@ -118,6 +174,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 ? $"project '{absoluteProjectPath}' is not loaded in the open solution, so its configuration cannot be read"
                 : buildConfiguration.ResolutionError;
 
+            string configurationNote = buildConfiguration.IsProjectConfigurationResolved
+                ? null
+                : "[NOTE] The project configuration could not be determined (" + (configurationProblem ?? "reason unknown") +
+                  "); the project's default configuration was used. Build and test the same solution configuration to test the binaries that were just built.\n";
+
+            // The note is prepended after the run, so the detailed output leaves room for it within the overall limit.
+            int fullOutputMaxChars = FullOutputMaxChars - (configurationNote?.Length ?? 0);
+
             bool isSdk = await SdkProjectDetector.IsSdkStyleAsync(_fileSystem, absoluteProjectPath, cancellationToken).ConfigureAwait(false);
 
             string testAssembly;
@@ -127,7 +191,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (isSdk)
             {
                 testAssembly = absoluteProjectPath;
-                summary = await RunSdkTestsAsync(absoluteProjectPath, solutionDir, filter, buildConfiguration.ProjectConfigurationName, buildConfiguration.ProjectPlatformName, includeFullOutput, customTimeout, cancellationToken).ConfigureAwait(false);
+                summary = await RunSdkTestsAsync(absoluteProjectPath, solutionDir, filter, buildConfiguration.ProjectConfigurationName, buildConfiguration.ProjectPlatformName, includeFullOutput, fullOutputMaxChars, customTimeout, cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -151,15 +215,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     return ErrorResponse(MissingAssemblyMessage(buildConfiguration, configurationProblem, assemblyCandidates), buildConfiguration);
 
                 testAssemblyModified = GetAssemblyWriteTime(testAssembly);
-                summary = await RunLegacyTestsAsync(testAssembly, solutionDir, filter, includeFullOutput, customTimeout, cancellationToken).ConfigureAwait(false);
+                summary = await RunLegacyTestsAsync(testAssembly, solutionDir, filter, includeFullOutput, fullOutputMaxChars, customTimeout, cancellationToken).ConfigureAwait(false);
             }
 
             string output = summary.Output;
-            if (!buildConfiguration.IsProjectConfigurationResolved)
-            {
-                output = "[NOTE] The project configuration could not be determined (" + (configurationProblem ?? "reason unknown") +
-                    "); the project's default configuration was used. Build and test the same solution configuration to test the binaries that were just built.\n" + output;
-            }
+            if (configurationNote != null)
+                output = configurationNote + output;
 
             if (fullOutputIgnored)
                 output = "[NOTE] include_full_output was ignored because 'filter' is not set; summary returned. To get the full log, rerun with 'filter' matching the tests to diagnose.\n" + output;
@@ -191,6 +252,321 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
+        /// <summary>Python target of the requested path, or null when the path is a .NET project and the existing branch applies.</summary>
+        internal static PythonTestTarget ResolvePythonTarget(string requestedPath, string solutionDir, out string error)
+        {
+            error = null;
+
+            string path = requestedPath.Trim().Trim('"');
+            string absolute = TryGetAbsolutePath(path, solutionDir);
+            if (absolute == null)
+                return null;
+
+            if (File.Exists(absolute))
+            {
+                if (!IsInsideDirectory(absolute, solutionDir))
+                {
+                    if (IsPythonLookingPath(path))
+                        error = $"Path is outside the solution folder: {requestedPath}";
+
+                    return null;
+                }
+
+                return CreatePythonFileTarget(absolute, solutionDir);
+            }
+
+            if (Directory.Exists(absolute))
+            {
+                if (!IsInsideDirectory(absolute, solutionDir))
+                    return null;
+
+                string root = PythonTestRunner.FindProjectRoot(absolute, solutionDir);
+                if (!IsPythonTestDirectory(absolute, root))
+                    return null;
+
+                bool isSubdirectory = !string.Equals(
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    absolute.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase);
+                string relativeTarget = isSubdirectory ? ToDisplayPath(absolute, root) : null;
+
+                return new PythonTestTarget(
+                    solutionDir,
+                    root,
+                    ToDisplayPath(absolute, solutionDir),
+                    targetArgument: relativeTarget,
+                    startDirectory: relativeTarget ?? ".");
+            }
+
+            // A missing Python path gets its own message instead of "not a .NET project file".
+            if (IsPythonLookingPath(path))
+                error = $"File or folder not found: '{requestedPath}'.";
+
+            return null;
+        }
+
+        private static PythonTestTarget CreatePythonFileTarget(string absolutePath, string solutionDir)
+        {
+            if (!IsInsideDirectory(absolutePath, solutionDir))
+                return null;
+
+            string directory = Path.GetDirectoryName(absolutePath) ?? solutionDir;
+            string fileName = Path.GetFileName(absolutePath);
+            string displayPath = ToDisplayPath(absolutePath, solutionDir);
+
+            if (string.Equals(Path.GetExtension(absolutePath), ".pyproj", StringComparison.OrdinalIgnoreCase))
+            {
+                string unitTestRoot;
+                string unitTestPattern;
+                PythonTestRunnerDetector.ReadProjectUnittestSettings(absolutePath, out unitTestRoot, out unitTestPattern);
+                return new PythonTestTarget(
+                    solutionDir,
+                    directory,
+                    displayPath,
+                    discoveryPattern: unitTestPattern,
+                    pyProjectPath: absolutePath,
+                    startDirectory: unitTestRoot);
+            }
+
+            if (string.Equals(Path.GetExtension(absolutePath), ".py", StringComparison.OrdinalIgnoreCase))
+            {
+                string root = PythonTestRunner.FindProjectRoot(directory, solutionDir);
+                bool inRoot = string.Equals(
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase);
+                string targetArgument = inRoot ? fileName : ToDisplayPath(absolutePath, root);
+
+                return new PythonTestTarget(
+                    solutionDir,
+                    root,
+                    displayPath,
+                    targetArgument: targetArgument,
+                    unittestTargetFile: targetArgument);
+            }
+
+            if (IsPythonConfigurationFile(fileName))
+            {
+                return new PythonTestTarget(
+                    solutionDir,
+                    directory,
+                    displayPath,
+                    configurationFile: IsPytestConfigurationFile(fileName) ? absolutePath : null);
+            }
+
+            return null;
+        }
+
+        /// <summary>True when a directory contains Python files or belongs to a Python project (not a bare .NET project folder).</summary>
+        private static bool IsPythonTestDirectory(string directory, string projectRoot)
+        {
+            if (HasDotNetProjectFile(directory) && !HasDirectPythonMarker(directory) && !ContainsAnyPythonFile(directory))
+                return false;
+
+            if (HasDirectPythonMarker(directory) || ContainsAnyPythonFile(directory))
+                return true;
+
+            return !string.IsNullOrEmpty(projectRoot)
+                && !string.Equals(directory, projectRoot, StringComparison.OrdinalIgnoreCase)
+                && HasDirectPythonMarker(projectRoot);
+        }
+
+        private static bool HasDotNetProjectFile(string directory)
+        {
+            try
+            {
+                foreach (string extension in SupportedProjectExtensions)
+                {
+                    if (Directory.GetFiles(directory, "*" + extension, SearchOption.TopDirectoryOnly).Length > 0)
+                        return true;
+                }
+            }
+            catch (Exception) { }
+
+            return false;
+        }
+
+        private static bool HasDirectPythonMarker(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return false;
+
+            foreach (string marker in PythonTestRunner.ProjectRootMarkerFileNames)
+            {
+                if (File.Exists(Path.Combine(directory, marker)))
+                    return true;
+            }
+
+            try
+            {
+                return Directory.GetFiles(directory, "*.pyproj", SearchOption.TopDirectoryOnly).Length > 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static bool ContainsAnyPythonFile(string directory)
+        {
+            var pending = new Stack<string>();
+            pending.Push(directory);
+            int visitedDirs = 0;
+
+            while (pending.Count > 0 && visitedDirs < 200)
+            {
+                string current = pending.Pop();
+                visitedDirs++;
+
+                try
+                {
+                    if (Directory.GetFiles(current, "*.py", SearchOption.TopDirectoryOnly).Length > 0)
+                        return true;
+
+                    foreach (string child in Directory.GetDirectories(current))
+                    {
+                        string relative = ToDisplayPath(child, directory);
+                        if (!SourceFileFilter.ShouldExcludePath(relative) && !PythonBuildChecker.IsVirtualEnvironmentDirectory(child))
+                            pending.Push(child);
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Runs the tests of a Python target and maps the result onto the response the .NET branch returns.
+        /// </summary>
+        private async Task<object> RunPythonTestsAsync(
+            PythonTestTarget target,
+            string rawFilter,
+            bool requestedFullOutput,
+            int appliedTimeoutSeconds,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            string pythonFilter = rawFilter != null ? PythonTestArgumentsBuilder.NormalizeFilter(rawFilter) : null;
+            bool fullOutputIgnored = requestedFullOutput && string.IsNullOrEmpty(pythonFilter);
+            bool includeFullOutput = requestedFullOutput && !fullOutputIgnored;
+
+            PythonTestRunSummary summary = await _pythonTestRunner
+                .RunAsync(target, pythonFilter, includeFullOutput, timeout, cancellationToken)
+                .ConfigureAwait(false);
+
+            string output = summary.Output;
+            if (fullOutputIgnored)
+                output = "[NOTE] include_full_output was ignored because 'filter' is not set; summary returned. To get the full log, rerun with 'filter' matching the tests to diagnose.\n" + output;
+
+            return new RunProjectTestsResponse
+            {
+                Success = summary.Success,
+                TestRunOutput = output,
+                ErrorMessage = summary.ErrorText,
+                TimeoutSecondsApplied = appliedTimeoutSeconds,
+                Filter = PythonTestArgumentsBuilder.DescribeFilter(pythonFilter),
+                TestAssembly = target.DisplayPath,
+                TotalTests = summary.Total,
+                PassedTests = summary.Passed,
+                FailedTests = summary.Failed,
+                SkippedTests = summary.Skipped
+            };
+        }
+
+        private static bool IsPythonConfigurationFile(string fileName)
+        {
+            foreach (string name in PythonTestRunner.ProjectConfigurationFileNames)
+            {
+                if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsPytestConfigurationFile(string fileName)
+        {
+            foreach (string name in PythonTestRunner.PytestConfigurationFileNames)
+            {
+                if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsPythonLookingPath(string path)
+        {
+            string extension = Path.GetExtension(path);
+            if (string.Equals(extension, ".pyproj", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".py", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".pyw", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".pyi", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return IsPythonConfigurationFile(Path.GetFileName(path));
+        }
+
+        private static string TryGetAbsolutePath(string path, string solutionDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            try
+            {
+                if (Path.IsPathRooted(path))
+                    return Path.GetFullPath(path);
+
+                return string.IsNullOrEmpty(solutionDirectory) ? null : Path.GetFullPath(Path.Combine(solutionDirectory, path));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static bool IsInsideDirectory(string path, string directory)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(directory))
+                return false;
+
+            try
+            {
+                string root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string candidate = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                return string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase)
+                    || candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static string ToDisplayPath(string path, string baseDirectory)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(baseDirectory))
+                return path;
+
+            string root = baseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string candidate = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase))
+                return ".";
+
+            if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return path;
+
+            char next = candidate[root.Length];
+            if (next != Path.DirectorySeparatorChar && next != Path.AltDirectorySeparatorChar)
+                return path;
+
+            return candidate.Substring(root.Length + 1).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
         private async Task<TestRunSummary> RunSdkTestsAsync(
             string projectPath,
             string workingDirectory,
@@ -198,11 +574,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             string configuration,
             string platform,
             bool includeFullOutput,
+            int fullOutputMaxChars,
             TimeSpan? timeout,
             CancellationToken cancellationToken)
         {
             string arguments = TestArgumentsBuilder.BuildSdkTestArguments(projectPath, filter, configuration, platform);
-            return await RunAndSummarizeAsync(arguments, workingDirectory, includeFullOutput, timeout, cancellationToken).ConfigureAwait(false);
+            return await RunAndSummarizeAsync(arguments, workingDirectory, includeFullOutput, fullOutputMaxChars, timeout, cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<TestRunSummary> RunLegacyTestsAsync(
@@ -210,17 +587,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             string workingDirectory,
             string filter,
             bool includeFullOutput,
+            int fullOutputMaxChars,
             TimeSpan? timeout,
             CancellationToken cancellationToken)
         {
             string arguments = TestArgumentsBuilder.BuildLegacyVstestArguments(assemblyPath, filter);
-            return await RunAndSummarizeAsync(arguments, workingDirectory, includeFullOutput, timeout, cancellationToken).ConfigureAwait(false);
+            return await RunAndSummarizeAsync(arguments, workingDirectory, includeFullOutput, fullOutputMaxChars, timeout, cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<TestRunSummary> RunAndSummarizeAsync(
             string arguments,
             string workingDirectory,
             bool includeFullOutput,
+            int fullOutputMaxChars,
             TimeSpan? timeout,
             CancellationToken cancellationToken)
         {
@@ -232,10 +611,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 throw new OperationCanceledException("Test execution was cancelled before completion.", cancellationToken);
             }
 
-            return Summarize(runResult, includeFullOutput, effectiveTimeout);
+            return Summarize(runResult, includeFullOutput, effectiveTimeout, fullOutputMaxChars);
         }
 
-        internal static TestRunSummary Summarize(DotnetProcessResult runResult, bool includeFullOutput, TimeSpan effectiveTimeout)
+        /// <param name="fullOutputMaxChars">Room for the detailed output: <see cref="FullOutputMaxChars"/> less the notes the
+        /// caller prepends afterwards.</param>
+        internal static TestRunSummary Summarize(DotnetProcessResult runResult, bool includeFullOutput, TimeSpan effectiveTimeout, int fullOutputMaxChars = FullOutputMaxChars)
         {
             if (runResult.TimedOut)
             {
@@ -248,21 +629,42 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             var (total, passed, failed, skipped) = TestOutputParser.ParseStatisticsUniversal(fullOutput);
             bool success = (runResult.ExitCode == 0) && total > 0 && failed == 0;
 
-            string resultOutput;
+            // Without this the generic "No tests were executed" would hide that the statistics were lost with the dropped output.
+            bool statisticsLost = total == 0 && runResult.OutputTruncated;
+            string errorText = statisticsLost
+                ? "The test output exceeded the capture limit and was shortened; the run statistics were not found in what was kept. Narrow 'filter' to rerun fewer tests."
+                : null;
+
             if (includeFullOutput)
             {
-                var sb = new StringBuilder();
-                sb.AppendLine("===== STDOUT =====");
-                sb.AppendLine(runResult.StdOut);
-                if (!string.IsNullOrEmpty(runResult.StdErr))
+                string stderrText = StderrForLimitedLog(runResult.StdErr);
+                int resultsBudget = fullOutputMaxChars - FullOutputReservedChars - (stderrText?.Length ?? 0);
+                var sample = TestOutputParser.ExtractTestResults(fullOutput, FullOutputMaxTests, resultsBudget);
+
+                // The run statistics are the count of record; result lines are counted only when the log has no statistics.
+                int runCount = total > 0 ? total : sample.RecognizedResults;
+                if (runCount <= FullOutputMaxTests)
                 {
-                    sb.AppendLine("===== STDERR =====");
-                    sb.AppendLine(runResult.StdErr);
+                    string detailed = BuildFullOutput(runResult, sample, stderrText, total, passed, failed, skipped, runCount, fullOutputMaxChars);
+                    return new TestRunSummary(success, detailed, total, passed, failed, skipped, errorText);
                 }
-                sb.AppendLine($"===== Exit code: {runResult.ExitCode} =====");
-                resultOutput = sb.ToString();
+
+                string note = $"[NOTE] include_full_output was ignored because {runCount} tests ran (limit: {FullOutputMaxTests}); summary returned. To get the full log, narrow 'filter' to the tests you are diagnosing.\n";
+                string summaryOutput = BuildSummaryOutput(runResult, fullOutput, success, total, passed, skipped, warnNoTests: false);
+                return new TestRunSummary(success, note + summaryOutput, total, passed, failed, skipped, errorText);
             }
-            else if (success)
+
+            string resultOutput = BuildSummaryOutput(runResult, fullOutput, success, total, passed, skipped, warnNoTests: total == 0 && !statisticsLost);
+            return new TestRunSummary(success, resultOutput, total, passed, failed, skipped, errorText);
+        }
+
+        /// <summary>
+        /// Short response: the pass count of a successful run, otherwise the failed-test blocks or the run's diagnostics.
+        /// </summary>
+        private static string BuildSummaryOutput(DotnetProcessResult runResult, string fullOutput, bool success, int total, int passed, int skipped, bool warnNoTests)
+        {
+            string resultOutput;
+            if (success)
             {
                 resultOutput = $"All {total} tests passed. Passed: {passed}, Skipped: {skipped}.";
             }
@@ -288,10 +690,123 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 resultOutput = LimitOutput(resultOutput, MaxSummaryOutputChars);
             }
 
-            if (total == 0 && !includeFullOutput)
+            if (warnNoTests)
                 resultOutput += "\n[WARNING] No tests were executed. Check test adapter and project references.";
 
-            return new TestRunSummary(success, resultOutput, total, passed, failed, skipped, null);
+            return resultOutput;
+        }
+
+        /// <summary>
+        /// Detailed branch of the response for a run of at most <see cref="FullOutputMaxTests"/> tests: the whole log when it
+        /// fits, otherwise the statistics of the whole run, the sampled results (failed tests first) and a note.
+        /// </summary>
+        private static string BuildFullOutput(DotnetProcessResult runResult, TestResultSample sample, string stderrText, int total, int passed, int failed, int skipped, int runCount, int maxChars)
+        {
+            string log = ComposeLog(runResult);
+            if (log.Length <= maxChars)
+                return log;
+
+            return ComposeLimitedLog(runResult, sample, stderrText, total, passed, failed, skipped, runCount, maxChars);
+        }
+
+        /// <summary>
+        /// Stderr as a limited log shows it: whole when short, otherwise its end, where dotnet reports an aborted run or a
+        /// crashed test host; null when stderr is empty.
+        /// </summary>
+        private static string StderrForLimitedLog(string stderr)
+        {
+            if (string.IsNullOrWhiteSpace(stderr))
+                return null;
+
+            string text = stderr.Trim();
+            if (text.Length <= FullOutputStderrMaxChars)
+                return text;
+
+            string end = text.Substring(text.Length - FullOutputStderrMaxChars);
+            int lineStart = end.IndexOf('\n');
+            if (lineStart >= 0 && lineStart < end.Length - 1)
+                end = end.Substring(lineStart + 1);
+            return $"[stderr shortened to its last {end.Length} chars]" + Environment.NewLine + end;
+        }
+
+        /// <summary>
+        /// Whole console log with the headers and the exit code, as returned for a run of at most
+        /// <see cref="FullOutputMaxTests"/> tests.
+        /// </summary>
+        private static string ComposeLog(DotnetProcessResult runResult)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("===== STDOUT =====");
+            sb.AppendLine(runResult.StdOut);
+            if (!string.IsNullOrEmpty(runResult.StdErr))
+            {
+                sb.AppendLine("===== STDERR =====");
+                sb.AppendLine(runResult.StdErr);
+            }
+            sb.AppendLine($"===== Exit code: {runResult.ExitCode} =====");
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Response for a run whose log is too large to return: statistics of the whole run, sampled results or the stdout
+        /// diagnostics, stderr, the exit code and a note; the statistics always describe every executed test.
+        /// </summary>
+        private static string ComposeLimitedLog(DotnetProcessResult runResult, TestResultSample sample, string stderrText, int total, int passed, int failed, int skipped, int runCount, int maxChars)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("===== TEST RUN SUMMARY =====");
+            sb.AppendLine(total > 0
+                ? $"Total: {total}, Passed: {passed}, Failed: {failed}, Skipped: {skipped}"
+                : "Test statistics were not recognized in the output.");
+
+            if (sample.Text.Length > 0)
+            {
+                sb.AppendLine("===== TEST RESULTS =====");
+                sb.AppendLine(sample.Text);
+            }
+            else
+            {
+                int diagnosticsBudget = maxChars - FullOutputReservedChars - sb.Length - (stderrText?.Length ?? 0);
+                string diagnostics = diagnosticsBudget > 0
+                    ? TestOutputParser.ExtractDiagnosticSummary(runResult.StdOut, diagnosticsBudget)
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(diagnostics))
+                {
+                    sb.AppendLine("===== DIAGNOSTICS =====");
+                    sb.AppendLine(diagnostics);
+                }
+            }
+
+            // Stderr is kept even next to the results: a crashed test host or an aborted run is reported only there.
+            if (stderrText != null)
+            {
+                sb.AppendLine("===== STDERR =====");
+                sb.AppendLine(stderrText);
+            }
+
+            sb.AppendLine($"===== Exit code: {runResult.ExitCode} =====");
+            sb.AppendLine(BuildLimitNote(runCount, sample));
+
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// One line that says what the response limited to <see cref="FullOutputMaxChars"/> characters left out.
+        /// </summary>
+        private static string BuildLimitNote(int runCount, TestResultSample sample)
+        {
+            if (sample.ShownResults == 0)
+            {
+                return runCount > 0
+                    ? $"[NOTE] Full output was limited to {FullOutputMaxChars} characters: {runCount} tests ran, but the log has no readable per-test result line. Narrow the filter to see the output of the tests you are diagnosing."
+                    : $"[NOTE] Full output was limited to {FullOutputMaxChars} characters: the log has no test statistics and no per-test result line, so only the run diagnostics are shown.";
+            }
+
+            int hidden = Math.Max(0, runCount - sample.ShownResults);
+            return hidden > 0
+                ? $"[NOTE] Full output was limited to {FullOutputMaxChars} characters: {runCount} tests ran, {sample.ShownResults} test results shown, {hidden} more not shown. Narrow the filter to isolate the test producing excessive output."
+                : $"[NOTE] Full output was limited to {FullOutputMaxChars} characters. Narrow the filter to isolate the test producing excessive output.";
         }
 
         private static string LimitOutput(string value, int maxChars)
@@ -435,7 +950,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Runs the project's pre-built test assembly in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the complete console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
+                Description = "Runs the pre-built test assembly of a .NET project in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. A Python target (.pyproj, pyproject.toml, pytest.ini or a folder/file with Python tests) runs pytest, or unittest when pytest is not installed, and needs no build_solution. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -444,7 +959,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["project_path"] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Relative or absolute path to the test project file (.csproj, .vbproj or .fsproj)."
+                            Description = "Relative or absolute path to the test target: a .NET project file (.csproj, .vbproj, .fsproj), a Python project file (.pyproj), pyproject.toml, pytest.ini, or a folder or .py file with Python tests."
                         },
                         ["filter"] = new ToolDetails
                         {
@@ -454,7 +969,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["include_full_output"] = new ToolDetails
                         {
                             Type = "boolean",
-                            Description = "Defaults to false. Works only together with 'filter': if true, returns the full stdout/stderr log of the filtered run instead of just summary/failures. Without 'filter' it is ignored and the summary is returned."
+                            Description = "Defaults to false. Works only together with 'filter': if true, returns the console log of the filtered run instead of just summary/failures. Without 'filter' it is ignored and the summary is returned. The log is returned only when the filter selects at most 100 tests; otherwise the summary is returned with a note."
                         }
                     },
                     Required = new List<string> { "project_path" }

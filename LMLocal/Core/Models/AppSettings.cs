@@ -123,6 +123,9 @@ namespace LMLocal.Core.Models
         /// <summary>Project instruction file added to the system prompt: off, auto, lmlocal, agents, claude or copilot.</summary>
         public string ProjectInstructions { get; set; } = "auto";
 
+        /// <summary>Folders searched for skills called with /name: off, auto, lmlocal, claude, copilot or agents.</summary>
+        public string Skills { get; set; } = "auto";
+
         /// <summary>How Review All and single-file review show the changes: "separate" (a compare tab per file), "combined" (one window with the full files) or "combined-changes" (one window with the changed lines and their context).</summary>
         public string ReviewMode { get; set; } = "separate";
 
@@ -169,6 +172,7 @@ namespace LMLocal.Core.Models
                 && CollapseToolCalls == other.CollapseToolCalls
                 && string.Equals(ToolCallsDisplay, other.ToolCallsDisplay, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(ProjectInstructions, other.ProjectInstructions, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Skills, other.Skills, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(ReviewMode, other.ReviewMode, StringComparison.OrdinalIgnoreCase)
                 && ShowTokenStats == other.ShowTokenStats
                 && EnableRateLimitHandling == other.EnableRateLimitHandling
@@ -204,6 +208,7 @@ namespace LMLocal.Core.Models
                 hash = hash * 23 + CollapseToolCalls.GetHashCode();
                 hash = hash * 23 + (ToolCallsDisplay != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ToolCallsDisplay) : 0);
                 hash = hash * 23 + (ProjectInstructions != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ProjectInstructions) : 0);
+                hash = hash * 23 + (Skills != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(Skills) : 0);
                 hash = hash * 23 + (ReviewMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ReviewMode) : 0);
                 hash = hash * 23 + ShowTokenStats.GetHashCode();
                 hash = hash * 23 + EnableRateLimitHandling.GetHashCode();

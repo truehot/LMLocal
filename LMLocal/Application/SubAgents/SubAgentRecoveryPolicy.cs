@@ -112,7 +112,8 @@ Output only the corrected tool call. If unable, stop.";
 These markers in your answer point to lines that no tool returned in this run, so they cannot be expanded:
 {0}
 For each marker, call a tool that returns those lines (read_file_lines for a source range), or remove the @ and write the location as plain text.
-Then give the complete final answer again.";
+Revise your previous answer. Return the complete answer to the original task, covering every requested item.
+Keep the findings and references that are still valid. Update any finding that changes based on the new tool results.";
 
         /// <summary>
         /// User-turn instruction injected after a final answer with no text.
@@ -137,7 +138,7 @@ Write the final answer to the task now.";
         private const int EmptyAnswerMaxAttempts = 1;
 
         /// <summary>Consecutive identical rounds that count as a loop.</summary>
-        private const int MaxDuplicateToolRounds = 2;
+        private const int MaxDuplicateToolRounds = 1;
 
         /// <summary>How many times a single run may recover from a repeated tool call before it fails.</summary>
         private const int LoopRecoveryMaxAttempts = 2;

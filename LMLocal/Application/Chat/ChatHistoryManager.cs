@@ -16,10 +16,8 @@ namespace LMLocal.Application.Chat
     /// </summary>
     internal interface IChatHistoryManager
     {
-        /// <summary>
-        /// Adds a user message to history and persists it.
-        /// </summary>
-        void AddUserMessage(string content, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null);
+        /// <summary>Adds a user message to history and persists it; <paramref name="displayText"/> and <paramref name="skillName"/> are UI-only and never sent to the model.</summary>
+        void AddUserMessage(string content, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null);
 
         /// <summary>
         /// Adds an assistant message (optionally with tool calls) to history and persists it.
@@ -284,7 +282,7 @@ namespace LMLocal.Application.Chat
         /// <summary>
         /// Adds a user message to history and persists it.
         /// </summary>
-        public void AddUserMessage(string userPrompt, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null)
+        public void AddUserMessage(string userPrompt, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null)
         {
             bool hasImages = imageDataUrls?.Count > 0;
             if (string.IsNullOrEmpty(userPrompt) && string.IsNullOrEmpty(activeDocumentContent) && !hasImages)
@@ -319,7 +317,12 @@ namespace LMLocal.Application.Chat
                 content = parts;
             }
 
-            ChatMessage userMessage = new ChatMessage("user", content) { Timestamp = DateTime.UtcNow };
+            ChatMessage userMessage = new ChatMessage("user", content)
+            {
+                Timestamp = DateTime.UtcNow,
+                DisplayText = displayText,
+                SkillName = skillName
+            };
 
             lock (_lock)
             {
@@ -491,6 +494,10 @@ namespace LMLocal.Application.Chat
                 return true;
 
             var expected = expectedPrompt.Trim();
+
+            if (!string.IsNullOrEmpty(message.DisplayText))
+                return string.Equals(message.DisplayText.Trim(), expected, StringComparison.Ordinal);
+
             var text = ContentTextExtractor.ExtractTextContent(message.Content)?.Trim() ?? string.Empty;
 
             if (expected.Length == 0)

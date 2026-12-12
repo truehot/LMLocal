@@ -10,9 +10,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
-using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
-using Microsoft.VisualStudio.Shell.Interop;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -28,16 +26,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
+        private readonly IToolPathResolver _toolPathResolver;
+        private readonly IProjectReloader _projectReloader;
 
         public string ToolName => "set_file_project_status";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public SetFileProjectStatus(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem)
+        public SetFileProjectStatus(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
+            _projectReloader = projectReloader ?? new ProjectReloader(vsDependencies);
         }
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -72,20 +74,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (string.IsNullOrEmpty(solutionDir))
                 return ErrorResponse("Solution directory not available.");
 
-            if (!_pathResolver.TryResolveFilePath(projectPathParam, solutionDir, out string absoluteProjectPath))
-                return ErrorResponse($"Cannot resolve project path: {projectPathParam}");
+            ToolPathResult resolvedProject = await _toolPathResolver.ResolveAsync(
+                projectPathParam, "project_path", ToolPathKind.Project, false, solutionDir, cancellationToken).ConfigureAwait(false);
+            if (!resolvedProject.Success)
+                return ErrorResponse(resolvedProject.Error);
 
-            if (!_pathResolver.IsPathInsideDirectory(absoluteProjectPath, solutionDir))
-                return ErrorResponse($"Project '{projectPathParam}' is outside the solution directory '{solutionDir}'.");
-
-            if (!_fileSystem.FileExists(absoluteProjectPath))
-                return ErrorResponse($"Project file not found: {absoluteProjectPath}");
+            string absoluteProjectPath = resolvedProject.AbsolutePath;
 
             var dte = _vsDependencies.GetDTE();
             if (dte == null)
                 return ErrorResponse("DTE service not available.");
 
-            Project targetProject = TryFindProject(dte, absoluteProjectPath);
+            Project targetProject = ProjectFinder.FindByPathSafe(dte.Solution, absoluteProjectPath);
             if (targetProject == null)
                 return ErrorResponse($"Project not found in solution: {absoluteProjectPath}");
 
@@ -94,14 +94,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             for (int i = 0; i < filePaths.Count; i++)
             {
                 string filePath = filePaths[i];
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    results[i] = ErrorResponse($"Cannot resolve file path: {filePath}", filePath);
-                else if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    results[i] = ErrorResponse($"File '{filePath}' is outside the solution directory '{solutionDir}'.", filePath);
-                else if (include && !_fileSystem.FileExists(absolutePath))
-                    results[i] = ErrorResponse($"File not found: {absolutePath}", filePath);
+                ToolPathResult resolvedFile = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.Target, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolvedFile.Success)
+                    results[i] = ErrorResponse(resolvedFile.Error, filePath);
+                else if (include && !_fileSystem.FileExists(resolvedFile.AbsolutePath))
+                    results[i] = ErrorResponse($"File not found: '{filePath}'.", filePath);
                 else
-                    absolutePaths[i] = absolutePath;
+                    absolutePaths[i] = resolvedFile.AbsolutePath;
             }
 
             if (Array.TrueForAll(absolutePaths, p => p == null))
@@ -123,13 +123,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse($"Operation failed: {ex.Message}");
             }
 
-            bool hadUnsavedChanges = IsProjectDirty(targetProject);
-            if (!TryReloadProject(targetProject))
+            bool hadUnsavedChanges = await _projectReloader.HasUnsavedChangesAsync(absoluteProjectPath, cancellationToken).ConfigureAwait(false);
+            if (!await _projectReloader.ReloadAsync(absoluteProjectPath, cancellationToken).ConfigureAwait(false))
                 return ErrorResponse($"The project could not be reloaded from disk, so nothing was changed: {absoluteProjectPath}");
 
             string reloadWarning = hadUnsavedChanges ? DiscardedChangesWarning : null;
 
-            targetProject = TryFindProject(dte, absoluteProjectPath);
+            targetProject = ProjectFinder.FindByPathSafe(dte.Solution, absoluteProjectPath);
             if (targetProject == null)
             {
                 var notFound = ErrorResponse($"Project not found in solution after reload: {absoluteProjectPath}");
@@ -163,11 +163,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             if (changed.Count > 0)
             {
+                bool saved = false;
                 try
                 {
                     targetProject.Save();
-
-                    TryReloadProject(targetProject);
+                    saved = true;
                 }
                 catch (Exception ex)
                 {
@@ -175,9 +175,28 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     foreach (int i in changed)
                         results[i] = ErrorResponse($"The change was applied in Visual Studio but the project could not be saved to disk: {ex.Message}", absolutePaths[i]);
                 }
+
+                if (saved)
+                    await ReloadAfterSaveAsync(absoluteProjectPath).ConfigureAwait(false);
             }
 
             return Combine(results, reloadWarning);
+        }
+
+        /// <summary>
+        /// Reloads the saved project so Visual Studio matches the disk; the change is already saved, so a failure here is
+        /// only logged and a cancel of the request does not skip it.
+        /// </summary>
+        private async Task ReloadAfterSaveAsync(string absoluteProjectPath)
+        {
+            try
+            {
+                await _projectReloader.ReloadAsync(absoluteProjectPath, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn($"SetFileProjectStatus: the project '{absoluteProjectPath}' was saved but could not be reloaded from disk", ex);
+            }
         }
 
         /// <summary>
@@ -334,87 +353,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return null;
         }
 
-        /// <summary>
-        /// Reloads the project from disk, so that a later <see cref="Project.Save"/> writes the disk version plus this change
-        /// instead of a stale in-memory copy that would revert edits made outside Visual Studio.
-        /// </summary>
-        private bool TryReloadProject(Project project)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            if (project == null)
-                return false;
-
-            string projectPath = ProjectFinder.SafeName(project, ProjectField.FullName) ?? "?";
-            try
-            {
-                var solution = _vsDependencies.GetSolution();
-                if (!(solution is IVsSolution4 solution4))
-                {
-                    InternalLogger.Warn("SetFileProjectStatus: IVsSolution4 is not available, the project was not reloaded from disk.");
-                    return false;
-                }
-
-                if (solution.GetProjectOfUniqueName(project.UniqueName, out IVsHierarchy hierarchy) != VSConstants.S_OK || hierarchy == null)
-                {
-                    InternalLogger.Warn($"SetFileProjectStatus: project '{projectPath}' is not part of the open solution, it was not reloaded from disk.");
-                    return false;
-                }
-
-                if (solution.GetGuidOfProject(hierarchy, out Guid projectGuid) != VSConstants.S_OK)
-                {
-                    InternalLogger.Warn($"SetFileProjectStatus: the project GUID of '{projectPath}' is not available, the project was not reloaded from disk.");
-                    return false;
-                }
-
-                int hr = solution4.ReloadProject(projectGuid);
-                if (ErrorHandler.Failed(hr))
-                {
-                    InternalLogger.Warn($"SetFileProjectStatus: reloading '{projectPath}' from disk failed with HRESULT 0x{hr:X8}.");
-                    return false;
-                }
-
-                return true;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"SetFileProjectStatus: failed to reload project '{projectPath}' from disk", ex);
-                return false;
-            }
-        }
-
-        /// <summary>Unsaved project changes in Visual Studio; a project system that does not report it counts as saved.</summary>
-        private static bool IsProjectDirty(Project project)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            try
-            {
-                return project.IsDirty;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"SetFileProjectStatus: IsDirty is not available for '{ProjectFinder.SafeName(project, ProjectField.FullName)}'", ex);
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// <see cref="ProjectFinder.FindByPath"/> with a last line of defence: a project whose name is not a usable file
-        /// path must not take the whole call down.
-        /// </summary>
-        private static Project TryFindProject(EnvDTE80.DTE2 dte, string absoluteProjectPath)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            try
-            {
-                return ProjectFinder.FindByPath(dte.Solution, absoluteProjectPath);
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"SetFileProjectStatus: could not search the solution for project '{absoluteProjectPath}'", ex);
-                return null;
-            }
-        }
-
         private static IncludeExcludeResponse ErrorResponse(string message, string filePath = null)
         {
             return new IncludeExcludeResponse
@@ -461,7 +399,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Adds an existing file to the specified .csproj or .vcxproj project. REQUIRED when a file must be registered in a project. If the task requires adding a new .cs file to a project, first use create_file if the file does not exist, then MUST use this tool to add it to the project. Do NOT manually edit the .csproj or .vcxproj XML, ItemGroup, Compile Include, or project file entries to accomplish this. This rule applies especially for legacy .csproj projects that use explicit <Compile Include=\"...\" /> entries. Use include=false only when removing the file from the project and deleting it from disk. Both file_path and project_path are required; the project file must exist. Several files for the same project: one call with comma-separated paths in file_path. A file that the extension package must carry (a js, css, html or json resource) needs the three optional settings in this same call: build_action, copy_to_output and include_in_vsix; they also update a file that is already in the project.",
+                Description = "Adds an existing file to the specified .csproj or .vcxproj project. REQUIRED when a file must be registered in a project. If the task requires adding a new .cs file to a project, first use create_file if the file does not exist, then MUST use this tool to add it to the project. Do NOT manually edit the .csproj or .vcxproj XML, ItemGroup, Compile Include, or project file entries to accomplish this. Do not read the project file first either: this tool works the same for SDK-style and legacy projects, and a file that is already in the project is reported as \"File already included in the project.\" This rule applies especially for legacy .csproj projects that use explicit <Compile Include=\"...\" /> entries. Use include=false only when removing the file from the project and deleting it from disk. Both file_path and project_path are required; the project file must exist. Several files for the same project: one call with comma-separated paths in file_path. A file that the extension package must carry (a js, css, html or json resource) needs the three optional settings in this same call: build_action, copy_to_output and include_in_vsix; they also update a file that is already in the project.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",

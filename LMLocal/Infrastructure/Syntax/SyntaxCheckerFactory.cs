@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 
 namespace LMLocal.Infrastructure.Syntax
 {
@@ -19,10 +20,13 @@ namespace LMLocal.Infrastructure.Syntax
     {
         private readonly Dictionary<string, ISyntaxChecker> _map;
 
-        public SyntaxCheckerFactory()
+        public SyntaxCheckerFactory(IPythonExecutableLocator pythonLocator = null, IPythonProcessRunner pythonRunner = null)
         {
             var htmlChecker = new HtmlSyntaxChecker();
             var xmlChecker = new XmlSyntaxChecker();
+            var yamlChecker = new YamlSyntaxChecker();
+            var pythonChecker = new PythonSyntaxChecker(pythonLocator, pythonRunner);
+            var cppChecker = new CppSyntaxChecker();
 
             _map = new Dictionary<string, ISyntaxChecker>(StringComparer.OrdinalIgnoreCase)
             {
@@ -37,10 +41,33 @@ namespace LMLocal.Infrastructure.Syntax
                 [".props"] = xmlChecker,
                 [".targets"] = xmlChecker,
                 [".config"] = xmlChecker,
+                [".vcxproj"] = xmlChecker,
+                [".filters"] = xmlChecker,
                 [".json"] = new JsonSyntaxChecker(),
+                [".yaml"] = yamlChecker,
+                [".yml"] = yamlChecker,
                 [".js"] = new JsSyntaxChecker(JsParseMode.Auto),
                 [".mjs"] = new JsSyntaxChecker(JsParseMode.ModuleOnly),
-                [".cjs"] = new JsSyntaxChecker(JsParseMode.ScriptOnly)
+                [".cjs"] = new JsSyntaxChecker(JsParseMode.ScriptOnly),
+                [".py"] = pythonChecker,
+                [".pyw"] = pythonChecker,
+                [".pyi"] = pythonChecker,
+                [".c"] = cppChecker,
+                [".cpp"] = cppChecker,
+                [".cc"] = cppChecker,
+                [".cxx"] = cppChecker,
+                [".c++"] = cppChecker,
+                [".ixx"] = cppChecker,
+                [".cppm"] = cppChecker,
+                [".h"] = cppChecker,
+                [".hh"] = cppChecker,
+                [".hpp"] = cppChecker,
+                [".hxx"] = cppChecker,
+                [".h++"] = cppChecker,
+                [".inl"] = cppChecker,
+                [".ipp"] = cppChecker,
+                [".tpp"] = cppChecker,
+                [".txx"] = cppChecker
             };
         }
 

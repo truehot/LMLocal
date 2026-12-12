@@ -71,7 +71,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         {
             var factory = CreateFactory();
 
-            Assert.That(factory.GetChecker("a.py"), Is.Null);
+            Assert.That(factory.GetChecker("a.txt"), Is.Null);
             Assert.That(factory.GetChecker("a.jsx"), Is.Null);
             Assert.That(factory.GetChecker(null), Is.Null);
             Assert.That(factory.GetChecker(""), Is.Null);

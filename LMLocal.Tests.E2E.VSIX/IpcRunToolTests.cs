@@ -495,7 +495,7 @@ namespace LMLocal.Tests.E2E.VSIX
         }
 
         [TestMethod]
-        public async Task RunTool_GetSymbolInfoJs_ReturnsJsonAsync()
+        public async Task RunTool_GetSymbolInfoJs_ReturnsGlobalFunctionDefinitionAsync()
         {
             using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3)))
             {
@@ -513,9 +513,19 @@ namespace LMLocal.Tests.E2E.VSIX
                         Assert.StartsWith("{", resp, $"Response should be JSON, but got: {resp}");
 
                         var obj = JObject.Parse(resp);
-                        Assert.IsTrue(obj.ContainsKey("success"), "Response should contain 'success' key");
-                        Assert.IsTrue(obj.ContainsKey("symbol_name"), "Response should contain 'symbol_name' key");
-                        Assert.IsTrue(obj.ContainsKey("files"), "Response should contain 'files' key");
+                        Assert.AreEqual(true, (bool?)obj["success"], resp);
+                        Assert.AreEqual("lmInit", (string)obj["symbol_name"]);
+                        var files = obj["files"] as JArray;
+                        Assert.IsNotNull(files, resp);
+                        var appFile = files.FirstOrDefault(file =>
+                            ((string)file["file_path"])?.Replace('\\', '/') == "LMLocal/Resources/js/app.js");
+                        Assert.IsNotNull(appFile, resp);
+                        var definitions = appFile["definitions"] as JArray;
+                        Assert.IsNotNull(definitions, resp);
+                        Assert.Contains(definition =>
+                            (int?)definition["line"] == 7 &&
+                            (string)definition["declaration_type"] == "assignment",
+                            definitions, resp);
                     }
                 }
                 finally

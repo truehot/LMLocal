@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Newtonsoft.Json;
 
@@ -25,17 +26,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
         private readonly ISyntaxCheckerFactory _syntaxFactory;
+        private readonly IToolPathResolver _toolPathResolver;
+        private readonly IProjectReloader _projectReloader;
 
         public string ToolName => "replace_file_content";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public ReplaceFileContent(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, ISyntaxCheckerFactory syntaxFactory)
+        public ReplaceFileContent(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _syntaxFactory = syntaxFactory ?? throw new ArgumentNullException(nameof(syntaxFactory));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
+            _projectReloader = projectReloader;
         }
 
         public ToolDefinition GetToolInfo()
@@ -74,23 +79,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return Error($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return Error(resolved.Error);
 
-                try
-                {
-                    _fileSystem.ValidateFilePath(absolutePath);
-                }
-                catch (ArgumentException ex)
-                {
-                    return Error($"Invalid file path: {ex.Message}");
-                }
-
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"File '{absolutePath}' is outside the solution directory.");
-
-                if (!_fileSystem.FileExists(absolutePath))
-                    return Error($"File not found: {filePath}");
+                string absolutePath = resolved.AbsolutePath;
 
                 _pathResolver.TryGetRelativePath(absolutePath, solutionDir, out string relativePath);
 
@@ -128,7 +122,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 {
                     Success = true,
                     FilePath = relativePath ?? absolutePath,
-                    SyntaxErrors = syntaxErrors
+                    SyntaxErrors = syntaxErrors,
+                    Note = await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false)
                 };
             }
             catch (Exception ex)
@@ -231,6 +226,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         [JsonProperty("syntax_errors", NullValueHandling = NullValueHandling.Ignore)]
         public string[] SyntaxErrors { get; set; }
+
+        /// <summary>What Visual Studio sees after the write, when the file belongs to the open solution.</summary>
+        [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+        public string Note { get; set; }
 
         /// <summary>
         /// Set when the call would have written exactly the text the file already holds (docs plan, P2-6).

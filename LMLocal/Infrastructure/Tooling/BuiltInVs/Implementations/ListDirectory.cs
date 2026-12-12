@@ -5,6 +5,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,6 +22,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private readonly IVsDependencies _vsDependencies;
         private readonly IPathResolver _pathResolver;
+        private readonly IToolPathResolver _toolPathResolver;
         private readonly IFileSystem _fileSystem;
         private const int MaxEntries = 200;
 
@@ -28,11 +30,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "list_directory";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public ListDirectory(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem)
+        public ListDirectory(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
         }
 
         public ToolDefinition GetToolInfo()
@@ -66,24 +69,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-                if (!_pathResolver.TryResolveFilePath(directoryPath, solutionDir, out string absolutePath) || string.IsNullOrEmpty(absolutePath))
-                    return Error($"Directory not found: {directoryPath}", directoryPath);
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    directoryPath, "directory_path", ToolPathKind.Folder, true, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return Error(resolved.Error, directoryPath);
 
-                if (!_fileSystem.DirectoryExists(absolutePath))
-                    return Error($"Directory not found: {absolutePath}", directoryPath);
+                var result = await EnumerateDirectoryContentsAsync(resolved.AbsolutePath, solutionDir, cancellationToken);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"Directory '{absolutePath}' is outside the solution directory '{solutionDir}'.", directoryPath);
-
-                if (!_pathResolver.TryGetRelativePath(absolutePath, solutionDir, out string relativePath))
-                    relativePath = absolutePath;
-
-                if (string.IsNullOrEmpty(relativePath))
-                    relativePath = ".";
-
-                var result = await EnumerateDirectoryContentsAsync(absolutePath, solutionDir, cancellationToken);
-
-                result.DirectoryPath = relativePath;
+                result.DirectoryPath = string.IsNullOrEmpty(resolved.RelativePath) ? "." : resolved.RelativePath;
+                result.Warning = resolved.Note;
                 return result;
             }
             catch (Exception ex)
@@ -172,8 +166,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters == null)
                 return (null, "Parameters are required.");
 
-            if (!parameters.TryGetValue("directory_path", out object pathObj) || !(pathObj is string))
+            if (!parameters.TryGetValue("directory_path", out object pathObj) || pathObj == null)
                 return (null, "directory_path parameter is required and must be a string.");
+
+            string typeError = ToolPathResolver.ValidateScalarValue(pathObj, "directory_path");
+            if (typeError != null)
+                return (null, typeError);
+
+            if (pathObj is JValue scalar)
+                pathObj = scalar.Value;
 
             var directoryPath = (string)pathObj;
 
@@ -220,6 +221,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             [JsonProperty("success")]
             public bool Success { get; set; }
+
+            /// <summary>Set when the path was replaced by the only matching folder of the solution.</summary>
+            [JsonProperty("warning", NullValueHandling = NullValueHandling.Ignore)]
+            public string Warning { get; set; }
 
             [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
             public string ErrorMessage { get; set; }

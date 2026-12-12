@@ -155,7 +155,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 if (requestedPaths?.Count > 0)
                 {
-                    filter = ResolveRequestedPaths(requestedPaths, _vsDependencies.GetSolutionDirectory());
+                    var (paths, requestError) = ResolveRequestedPaths(requestedPaths, _vsDependencies.GetSolutionDirectory());
+                    if (requestError != null)
+                        return Failure(requestError);
+
+                    filter = paths;
 
                     if (filter.Count == 0)
                     {
@@ -230,9 +234,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Normalizes the requested paths to solution-relative form and drops the ones that resolve outside the solution.
+        /// Normalizes the requested paths to solution-relative form; a path that resolves outside the solution is an error.
         /// </summary>
-        private List<string> ResolveRequestedPaths(IEnumerable<string> requestedPaths, string solutionDir)
+        private (List<string> Paths, string Error) ResolveRequestedPaths(IEnumerable<string> requestedPaths, string solutionDir)
         {
             var result = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -242,35 +246,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (string.IsNullOrWhiteSpace(raw))
                     continue;
 
-                string candidate = raw.Trim();
-                string relative;
+                string candidate = ToolPathResolver.Normalize(raw);
+                if (string.IsNullOrEmpty(candidate))
+                    continue;
 
-                if (Path.IsPathRooted(candidate))
-                {
-                    if (string.IsNullOrEmpty(solutionDir) || !_pathResolver.IsPathInsideDirectory(candidate, solutionDir))
-                    {
-                        InternalLogger.Debug($"get_changes_diff: ignoring '{candidate}', it is outside the solution.");
-                        continue;
-                    }
+                if (!_pathResolver.TryResolveFilePath(candidate, solutionDir, out string absolute) || string.IsNullOrEmpty(absolute))
+                    return (null, ToolPathResolver.BuildInvalidPathError("files", candidate, "it cannot be turned into an absolute path"));
 
-                    if (!_pathResolver.TryGetRelativePath(candidate, solutionDir, out relative))
-                    {
-                        InternalLogger.Debug($"get_changes_diff: ignoring '{candidate}', it cannot be made solution-relative.");
-                        continue;
-                    }
-                }
-                else
-                {
-                    if (!string.IsNullOrEmpty(solutionDir) &&
-                        _pathResolver.TryResolveFilePath(candidate, solutionDir, out string absolute) &&
-                        !_pathResolver.IsPathInsideDirectory(absolute, solutionDir))
-                    {
-                        InternalLogger.Debug($"get_changes_diff: ignoring '{candidate}', it resolves outside the solution.");
-                        continue;
-                    }
+                if (!_pathResolver.IsPathInsideDirectory(absolute, solutionDir))
+                    return (null, ToolPathResolver.BuildOutsideError(candidate, solutionDir, absolute));
 
-                    relative = candidate;
-                }
+                string relative = _pathResolver.TryGetRelativePath(absolute, solutionDir, out string madeRelative) && !string.IsNullOrEmpty(madeRelative)
+                    ? madeRelative
+                    : candidate;
 
                 string normalized = NormalizeRelative(relative);
                 if (normalized == null)
@@ -280,7 +268,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     result.Add(normalized);
             }
 
-            return result;
+            return (result, null);
         }
 
         /// <summary>

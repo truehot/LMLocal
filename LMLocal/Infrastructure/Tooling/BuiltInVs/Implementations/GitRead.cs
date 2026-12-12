@@ -154,9 +154,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "and optional diff (same diff parameters as above). A merge commit is diffed against its first parent.\n" +
                     "- blame: 'path' with required start_line/end_line (at most 200 lines), optional revision and " +
                     "ignore_whitespace = none|all. Returns consecutive ranges of one commit and uncommitted_lines; " +
-                    "use read_file_lines for the text of the lines.\n" +
+                    "read those lines of the file for their text.\n" +
                     "- file_at_revision: 'revision' + 'path' (the file may no longer exist in the working tree), optional " +
-                    "start_line/end_line/max_lines. Returns [line_number, text] pairs like read_file_lines. Binary files " +
+                    "start_line/end_line/max_lines. Returns [line_number, text] pairs. Binary files " +
                     "are rejected.\n\n" +
                     "If the relevant files are unknown, call status or diff without include_diff to list the changes. " +
                     "When the relevant paths are known, request diff/show directly with include_diff: true and paths. " +

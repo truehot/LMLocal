@@ -408,5 +408,152 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(result, Does.Contain("- json (string): \"{ \"\"a\"\": 1 }\""));
         }
+
+        // ────────────────────────────── exception code ──────────────────────────────
+
+        [Test]
+        public void Build_ExceptionCode_IsShownInHex()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(DebugStopReason.ExceptionThrown, DebugStopKind.Exception),
+                Exceptions = new List<DebugExceptionInfo>
+                {
+                    new DebugExceptionInfo { Type = "System.Exception", Message = "boom", Code = 0xE0434352 }
+                }
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("1. System.Exception [0xE0434352]: boom"));
+        }
+
+        [Test]
+        public void Build_NativeCodeWithoutTypeOrMessage_IsShownInHex()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(DebugStopReason.ExceptionThrown, DebugStopKind.Exception),
+                Exceptions = new List<DebugExceptionInfo> { new DebugExceptionInfo { Code = 0xC0000005 } }
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("1. (unknown type) [0xC0000005]"));
+        }
+
+        // ────────────────────────────── stack states ──────────────────────────────
+
+        [Test]
+        public void Build_UnavailableStack_IsReportedAsUnavailable()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(),
+                StackState = DebugStackAvailability.Unavailable,
+                StackNote = "the debugger has no current thread"
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("Stack: unavailable (the debugger has no current thread)"));
+        }
+
+        [Test]
+        public void Build_UnavailableStackWithoutNote_IsStillReported()
+        {
+            var context = new DebugStopContext { Info = Info(), StackState = DebugStackAvailability.Unavailable };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result, Does.Contain("Stack: unavailable"));
+                Assert.That(result, Does.Not.Contain("Stack: unavailable ("));
+            });
+        }
+
+        [Test]
+        public void Build_EmptyStack_IsNotAnAbsentStack()
+        {
+            var context = new DebugStopContext { Info = Info(), StackState = DebugStackAvailability.Empty };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("Stack: empty (the debugger returned no frames)"));
+        }
+
+        [Test]
+        public void Build_PartialStack_KeepsTheFramesAndTheReason()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(),
+                StackState = DebugStackAvailability.Partial,
+                StackNote = "the stack is limited to 5 frames",
+                Frames = new List<DebugStackFrameInfo> { new DebugStackFrameInfo { FunctionName = "OrderService.Process" } }
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result, Does.Contain("Stack (incomplete: the stack is limited to 5 frames):"));
+                Assert.That(result, Does.Contain("1. OrderService.Process"));
+            });
+        }
+
+        [Test]
+        public void Build_PartialStackWithoutNote_StillMarksItIncomplete()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(),
+                StackState = DebugStackAvailability.Partial,
+                Frames = new List<DebugStackFrameInfo> { new DebugStackFrameInfo { FunctionName = "OrderService.Process" } }
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("Stack (incomplete):"));
+        }
+
+        [Test]
+        public void Build_FrameWithoutSource_ShowsTheModule()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(),
+                StackState = DebugStackAvailability.Available,
+                Frames = new List<DebugStackFrameInfo>
+                {
+                    new DebugStackFrameInfo { FunctionName = "mainCRTStartup", Module = @"C:\Windows\System32\kernel32.dll" }
+                }
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.That(result, Does.Contain("1. mainCRTStartup (module: kernel32.dll)"));
+        }
+
+        [Test]
+        public void Build_ExceptionWithoutChain_KeepsTheGenericRootCauseInstruction()
+        {
+            var context = new DebugStopContext
+            {
+                Info = Info(DebugStopReason.ExceptionThrown, DebugStopKind.Exception),
+                StackState = DebugStackAvailability.Unavailable,
+                StackNote = "the debugger has no current thread"
+            };
+
+            string result = DebugStopPromptBuilder.Build(context, null);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result, Does.Contain("Find the root cause"));
+                Assert.That(result, Does.Contain("when no chain was read"));
+                Assert.That(result, Does.Not.Contain("Exception:"));
+            });
+        }
     }
 }

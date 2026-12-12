@@ -42,10 +42,13 @@ namespace LMLocal.Tests.Unit.Internal
             _approval = new Mock<IToolApprovalService>();
             _messages = new List<SessionMessage>();
             _rounds = new List<List<ToolResultMessage>>();
+            _preflight = null;
 
             _toolManager.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
             _compactor.Setup(c => c.NeedsCompaction()).Returns(false);
         }
+
+        private Mock<IToolPreflight> _preflight;
 
         private ChatSessionOrchestrator CreateOrchestrator()
         {
@@ -55,8 +58,101 @@ namespace LMLocal.Tests.Unit.Internal
                 ToolManager = _toolManager,
                 Compactor = _compactor,
                 Snapshots = _snapshots,
-                ApprovalService = _approval
+                ApprovalService = _approval,
+                Preflight = _preflight
             }.Build();
+        }
+
+        [Test]
+        public async Task Preflight_RejectedCall_GoesBackWithoutCardOrRun()
+        {
+            SetupOneToolRound("run_csharp_script");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { RejectedResult = "does not compile", RejectedMessage = "Script not run" });
+
+            await RunSessionAsync();
+
+            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+            _toolManager.Verify(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()), Times.Never);
+            Assert.That(_rounds[1].Single().Result, Is.EqualTo("does not compile"));
+        }
+
+        [Test]
+        public async Task Preflight_Code_IsShownOnTheCard()
+        {
+            SetupOneToolRound("run_csharp_script");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "Console.WriteLine(1);" });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), "run_csharp_script", It.IsAny<string>(), "Console.WriteLine(1);", It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), "run_csharp_script", It.IsAny<string>(), "Console.WriteLine(1);", It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
+            _toolManager.Verify(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()), Times.Once);
+        }
+
+        [Test]
+        public async Task Preflight_Code_GoesToTheChatUnderItsCall()
+        {
+            SetupOneToolRound("run_csharp_script");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "Console.WriteLine(1);" });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            var toolMessages = _messages.OfType<SessionToolCallMessage>().ToList();
+            var start = toolMessages.Single(m => m.Type == SessionMessageType.StreamToolCall);
+            var code = toolMessages.Single(m => m.Type == SessionMessageType.StreamToolCode);
+            var end = toolMessages.Single(m => m.Type == SessionMessageType.StreamToolEnd);
+            Assert.That(code.CallId, Is.EqualTo(start.CallId));
+            Assert.That(code.FunctionName, Is.EqualTo("run_csharp_script"));
+            Assert.That(code.Code, Is.EqualTo("Console.WriteLine(1);"));
+            Assert.That(toolMessages.IndexOf(code), Is.GreaterThan(toolMessages.IndexOf(start)).And.LessThan(toolMessages.IndexOf(end)));
+        }
+
+        [Test]
+        public async Task Preflight_RejectedCallWithCode_StillShowsTheCode()
+        {
+            SetupOneToolRound("run_csharp_script");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { RejectedResult = "does not compile", RejectedMessage = "Script not run", Code = "Console.WriteLine(" });
+
+            await RunSessionAsync();
+
+            var code = _messages.OfType<SessionToolCallMessage>().Single(m => m.Type == SessionMessageType.StreamToolCode);
+            Assert.That(code.Code, Is.EqualTo("Console.WriteLine("));
+        }
+
+        [Test]
+        public async Task ToolWithoutPreflightCode_SendsNoCode()
+        {
+            SetupOneToolRound("create_issue");
+            ToolRuns();
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            Assert.That(_messages.OfType<SessionToolCallMessage>().Any(m => m.Type == SessionMessageType.StreamToolCode), Is.False);
         }
 
         /// <summary>Two generations: the first asks for one tool call, the second answers without tools.</summary>

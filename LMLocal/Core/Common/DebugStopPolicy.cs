@@ -3,7 +3,7 @@ using LMLocal.Core.Models;
 namespace LMLocal.Core.Common
 {
     /// <summary>
-    /// Decides which debugger stops are offered to the user.
+    /// Decides which debugger stops are offered to the user and which runtime family a frame belongs to.
     /// </summary>
     internal static class DebugStopPolicy
     {
@@ -55,6 +55,29 @@ namespace LMLocal.Core.Common
 
                 default:
                     return DebugStopKind.None;
+            }
+        }
+
+        /// <summary>Maps the language of one frame onto the runtime family; 'C++' counts as native because the automation model does not separate C++/CLI.</summary>
+        public static DebugRuntimeFamily FromFrameLanguageName(string languageName)
+        {
+            switch ((languageName ?? string.Empty).Trim())
+            {
+                case "C#":
+                case "VB":
+                case "Visual Basic":
+                case "F#":
+                case "Managed":
+                    return DebugRuntimeFamily.Managed;
+
+                case "Python":
+                    return DebugRuntimeFamily.Python;
+
+                case "C++":
+                    return DebugRuntimeFamily.Native;
+
+                default:
+                    return DebugRuntimeFamily.Unknown;
             }
         }
     }

@@ -16,11 +16,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
         Unquoted,
 
         /// <summary>A single double quote at the start or the end of the text, with no pair, was removed.</summary>
-        StrayQuoteRemoved
+        StrayQuoteRemoved,
+
+        /// <summary>A text with \" or \\ had one level of JSON string escaping removed.</summary>
+        JsonUnescaped
     }
 
     /// <summary>
-    /// Fallback variants for a search_file_content query that the model wrote as if the search supported boolean operators or phrase quotes.
+    /// Fallback variants for a search_file_content query that the model wrote as if the search supported boolean operators or phrase quotes, or copied with one extra level of JSON escaping.
     /// </summary>
     internal sealed class SearchQueryFallback
     {
@@ -64,11 +67,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
             if (unquoted.Length > 0 && !string.Equals(unquoted, trimmed, StringComparison.Ordinal))
                 return new SearchQueryFallback(SearchFallbackKind.Unquoted, new[] { unquoted });
 
+            // Before the stray-quote removal, so that Foo(\" becomes Foo(" and not Foo(\.
+            if (HasJsonQuoteOrBackslashEscape(trimmed) && JsonEscapes.TryUnescape(trimmed, out string unescaped))
+            {
+                unescaped = unescaped.Trim();
+                if (unescaped.Length > 0)
+                    return new SearchQueryFallback(SearchFallbackKind.JsonUnescaped, new[] { unescaped });
+            }
+
             string withoutStrayQuote = RemoveStrayEdgeQuote(trimmed);
             if (withoutStrayQuote != null)
                 return new SearchQueryFallback(SearchFallbackKind.StrayQuoteRemoved, new[] { withoutStrayQuote });
 
             return None;
+        }
+
+        /// <summary>True when the text holds \" or \\; a lone \n, \r or \t is usually part of a path such as Docs\run_tests.md.</summary>
+        private static bool HasJsonQuoteOrBackslashEscape(string text)
+        {
+            return text.IndexOf("\\\"", StringComparison.Ordinal) >= 0 || text.IndexOf("\\\\", StringComparison.Ordinal) >= 0;
         }
 
         /// <summary>
@@ -143,6 +160,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
                 case SearchFallbackKind.StrayQuoteRemoved:
                     return "The literal text has no matches; its unpaired double quote at the start or end was removed and "
                         + quotedTerms + " was searched instead. " + outcome;
+                case SearchFallbackKind.JsonUnescaped:
+                    return "The literal text has no matches; it looks JSON-escaped (\\\" for \", \\\\ for \\), so one level of escaping was removed and "
+                        + quotedTerms + " was searched instead. " + outcome + " Pass the text as it appears in the file, without JSON escaping.";
                 default:
                     return null;
             }

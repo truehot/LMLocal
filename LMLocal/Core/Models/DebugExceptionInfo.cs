@@ -1,7 +1,7 @@
 namespace LMLocal.Core.Models
 {
     /// <summary>
-    /// One level of the exception chain of a debugger stop: type and message only, no stack trace.
+    /// One level of the exception chain of a debugger stop: type, message and the optional engine code.
     /// </summary>
     public sealed class DebugExceptionInfo
     {
@@ -10,5 +10,8 @@ namespace LMLocal.Core.Models
 
         /// <summary>Message of the exception. Null when the debugger did not expose one.</summary>
         public string Message { get; set; }
+
+        /// <summary>Exception code reported by the debug engine; for native code it is usually the Win32 or SEH code, not the C++ type.</summary>
+        public uint? Code { get; set; }
     }
 }

@@ -28,7 +28,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             _configManager
                 .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new McpConfigFile { EnableMcp = true, McpApprovalMode = McpApprovalModes.Ask });
+                .ReturnsAsync(new McpConfigFile { EnableMcp = true, McpApprovalMode = ToolApprovalModes.Ask });
 
             _rules = new McpToolApprovalRules(_toolManager.Object, _configManager.Object);
         }
@@ -41,7 +41,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
                 .Returns(new McpDynamicTool(serverName, new ToolDefinition { Name = canonicalName }, (parameters, token) => Task.FromResult<object>(null)));
         }
 
-        private void ConfigWithPermission(string permission, string mode = McpApprovalModes.Ask)
+        private void ConfigWithPermission(string permission, string mode = ToolApprovalModes.Ask)
         {
             _configManager
                 .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
@@ -74,7 +74,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             Assert.That(requirement.Required, Is.True);
             Assert.That(requirement.ServerName, Is.EqualTo("github"));
             Assert.That(requirement.ToolName, Is.EqualTo("create_issue"));
-            Assert.That(requirement.Mode, Is.EqualTo(McpApprovalModes.Ask));
+            Assert.That(requirement.Mode, Is.EqualTo(ToolApprovalModes.Ask));
             Assert.That(requirement.AllowedByConfig, Is.False);
         }
 
@@ -118,11 +118,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             HasTool("create_issue");
 
             await _rules.GetRequirementAsync("create_issue");
-            ConfigWithPermission("allow", McpApprovalModes.Allow);
+            ConfigWithPermission("allow", ToolApprovalModes.Allow);
             var second = await _rules.GetRequirementAsync("create_issue");
 
             Assert.That(second.AllowedByConfig, Is.True, "a permission written by a card applies to the next call");
-            Assert.That(second.Mode, Is.EqualTo(McpApprovalModes.Allow));
+            Assert.That(second.Mode, Is.EqualTo(ToolApprovalModes.Allow));
             _configManager.Verify(c => c.GetAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
@@ -132,7 +132,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             HasTool("create_issue");
             _configManager
                 .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new McpConfigFile { EnableMcp = true, McpApprovalMode = McpApprovalModes.Ask, McpServersJson = "{broken" });
+                .ReturnsAsync(new McpConfigFile { EnableMcp = true, McpApprovalMode = ToolApprovalModes.Ask, McpServersJson = "{broken" });
 
             var requirement = await _rules.GetRequirementAsync("create_issue");
 

@@ -81,6 +81,8 @@ namespace LMLocal.Application.ChatSessionStream
                     IsContextOverflowRetry = context.IsContextOverflowRetry,
                     ToolResults = toolResults,
                     Prompt = context.Prompt,
+                    DisplayText = context.DisplayText,
+                    SkillName = context.SkillName,
                     ActiveDocumentContent = context.ActiveDocumentContent,
                     Images = context.Images,
                     SystemPrompt = context.AdditionalPrompt,

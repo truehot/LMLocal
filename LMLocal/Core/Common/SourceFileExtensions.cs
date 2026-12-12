@@ -15,9 +15,14 @@ namespace LMLocal.Core.Common
 
         private static readonly HashSet<string> Cpp = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".cpp", ".cc", ".cxx", ".c++", ".c",
+            ".cpp", ".cc", ".cxx", ".c++", ".c", ".ixx", ".cppm",
             ".h", ".hh", ".hpp", ".hxx", ".h++",
-            ".inl", ".ipp", ".def", ".idl"
+            ".inl", ".ipp", ".tpp", ".txx", ".def", ".idl"
+        };
+
+        private static readonly HashSet<string> Python = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".py", ".pyw", ".pyi"
         };
 
         /// <summary>
@@ -30,6 +35,9 @@ namespace LMLocal.Core.Common
 
             if (language?.IndexOf("C++", StringComparison.OrdinalIgnoreCase) >= 0)
                 return Cpp.Contains(extension);
+
+            if (language?.IndexOf("Python", StringComparison.OrdinalIgnoreCase) >= 0)
+                return Python.Contains(extension);
 
             return DotNet.Contains(extension);
         }

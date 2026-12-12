@@ -16,5 +16,8 @@ namespace LMLocal.Infrastructure.WebView
 
         /// <summary>JSON-formatted arguments of the call, shown as plain text.</summary>
         public string ArgumentsJson { get; set; }
+
+        /// <summary>Code the card shows as a block instead of the arguments, such as a script; null for other tools.</summary>
+        public string Code { get; set; }
     }
 }

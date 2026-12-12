@@ -165,6 +165,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects
             return null;
         }
 
+        /// <summary>
+        /// <see cref="FindByPath"/> with a last line of defence: a path that cannot be turned into a full path must not take the whole call down.
+        /// </summary>
+        public static Project FindByPathSafe(Solution solution, string projectPath)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            {
+                return FindByPath(solution, projectPath);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn($"ProjectFinder: could not search the solution for project '{projectPath}'", ex);
+                return null;
+            }
+        }
+
         public static bool IsSolutionFolder(Project project)
         {
             ThreadHelper.ThrowIfNotOnUIThread();

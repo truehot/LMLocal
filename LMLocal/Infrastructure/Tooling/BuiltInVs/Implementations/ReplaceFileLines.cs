@@ -11,6 +11,7 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Newtonsoft.Json;
@@ -30,6 +31,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
         private readonly ISyntaxCheckerFactory _syntaxFactory;
+        private readonly IToolPathResolver _toolPathResolver;
+        private readonly IProjectReloader _projectReloader;
 
         public string ToolName => "replace_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
@@ -44,13 +47,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IPathResolver pathResolver,
             ISnapshotManager snapshotManager,
             IFileSystem fileSystem,
-            ISyntaxCheckerFactory syntaxFactory)
+            ISyntaxCheckerFactory syntaxFactory,
+            IToolPathResolver toolPathResolver = null,
+            IProjectReloader projectReloader = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _syntaxFactory = syntaxFactory ?? throw new ArgumentNullException(nameof(syntaxFactory));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
+            _projectReloader = projectReloader;
         }
 
         public ToolDefinition GetToolInfo()
@@ -58,7 +65,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Replaces a range of lines in a file by line numbers (1-indexed). Take start_line and old_lines from a read_file_lines result of the same file: old_lines is the raw text of those lines, the second element of each [line_number, text] pair (see old_lines). The tool verifies old_lines before changing the file. The replaced range ends at start_line + number_of_lines_in_old_lines - 1. " +
+                Description = "Replaces a range of lines in a file by line numbers (1-indexed). Take start_line and old_lines from a read of the same file: old_lines is the raw text of those lines without line numbers (of a [line_number, text] pair, only the text; see old_lines). The tool verifies old_lines before changing the file. The replaced range ends at start_line + number_of_lines_in_old_lines - 1. " +
                               "Set new_lines to an empty string to delete the range. " +
                               "SEVERAL EDITS IN ONE FILE: put them all in 'edits' in ONE call, every start_line and old_lines from the same read, in any order - the tool applies them bottom-up itself. If any edit does not match, nothing is written. Edits must not overlap. " +
                               "If start_line is beyond the current line count, the file is padded with empty lines up to start_line - 1 (at most 50; more is rejected with the real line count). If the old_lines range extends past the end of the file, missing trailing lines are treated as empty strings for comparison only. " +
@@ -84,7 +91,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         { "old_lines", new ToolDetails
                             {
                                 Type = "string",
-                                Description = "Raw source text currently occupying the lines from start_line through the end of the block, copied from read_file_lines (not from search results). Edits lower in the file do not change it. No line-number prefix and no trailing newline. Leading whitespace and character casing must match exactly; trailing whitespace and line-ending style (\\r\\n vs \\n) are ignored during comparison. If the requested range extends past the current line count, missing trailing lines are treated as empty strings for comparison. Can contain multiple lines separated by \\n or \\r\\n. Must not be empty. Required unless 'edits' is passed."
+                                Description = "Raw source text currently occupying the lines from start_line through the end of the block, copied from a read of the file (not from search results). Edits lower in the file do not change it. No line-number prefix and no trailing newline. Leading whitespace and character casing must match exactly; trailing whitespace and line-ending style (\\r\\n vs \\n) are ignored during comparison. If the requested range extends past the current line count, missing trailing lines are treated as empty strings for comparison. Can contain multiple lines separated by \\n or \\r\\n. Must not be empty. Required unless 'edits' is passed."
                             }
                         },
                         { "new_lines", new ToolDetails
@@ -105,7 +112,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                     Properties = new Dictionary<string, ToolDetails>
                                     {
                                         { "start_line", new ToolDetails { Type = "integer", Description = "Starting line number (1-indexed, >= 1) in the file as read." } },
-                                        { "old_lines", new ToolDetails { Type = "string", Description = "Raw source text currently at start_line, copied from read_file_lines. Must not be empty." } },
+                                        { "old_lines", new ToolDetails { Type = "string", Description = "Raw source text currently at start_line, copied from a read of the file. Must not be empty." } },
                                         { "new_lines", new ToolDetails { Type = "string", Description = "Raw source text to replace those lines with; empty string deletes them." } }
                                     },
                                     Required = new List<string> { "start_line", "old_lines", "new_lines" }
@@ -139,17 +146,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     return Error("No solution is currently open.");
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return Error($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return Error(resolved.Error);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"File '{absolutePath}' is outside the solution directory.");
-
-                try { _fileSystem.ValidateFilePath(absolutePath); }
-                catch (ArgumentException ex) { return Error($"Invalid file path: {ex.Message}"); }
-
-                if (!_fileSystem.FileExists(absolutePath))
-                    return Error($"File not found: {filePath}");
+                string absolutePath = resolved.AbsolutePath;
 
                 var (originalContent, fileEncoding, hasBom) = await _fileSystem
                     .ReadAllTextWithDetectedEncodingAsync(absolutePath, cancellationToken)
@@ -178,7 +180,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         reportedPath,
                         $"start_line {startLine} with {oldLinesCount} line(s) of old_lines needs {padding} empty line(s) " +
                         $"past the end of a file that has {fileLines.Length} line(s); at most {LineMatcher.MaxPaddingLines} " +
-                        $"are allowed. Re-read the file with read_file_lines to get its real line numbers.");
+                        $"are allowed. Re-read the file to get its real line numbers.");
                 }
 
                 while (linesList.Count < requiredTotalLines)
@@ -255,7 +257,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     response.MatchedWithNormalization = true;
 
                 response.InvisibleCharacters = edit.InvisibleCharacters;
-                response.Note = OtherMatchesNote(edit, Enumerable.Empty<PreparedEdit>());
+                response.Note = ProjectWriteGuard.Append(
+                    OtherMatchesNote(edit, Enumerable.Empty<PreparedEdit>()),
+                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false));
 
                 return response;
             }
@@ -544,17 +548,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     return BatchError("No solution is currently open.");
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return BatchError($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return BatchError(resolved.Error);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return BatchError($"File '{absolutePath}' is outside the solution directory.");
-
-                try { _fileSystem.ValidateFilePath(absolutePath); }
-                catch (ArgumentException ex) { return BatchError($"Invalid file path: {ex.Message}"); }
-
-                if (!_fileSystem.FileExists(absolutePath))
-                    return BatchError($"File not found: {filePath}");
+                string absolutePath = resolved.AbsolutePath;
 
                 var (originalContent, fileEncoding, hasBom) = await _fileSystem
                     .ReadAllTextWithDetectedEncodingAsync(absolutePath, cancellationToken)
@@ -627,7 +626,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Success = true,
                     FilePath = reportedPath,
                     Edits = results,
-                    Note = requestNote,
+                    Note = ProjectWriteGuard.Append(
+                        requestNote,
+                        await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false)),
                     SyntaxErrors = syntaxErrors
                 };
             }
@@ -827,7 +828,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var notFound = MatchFailure(
                 filePath,
-                "Old content not found in file. Check leading whitespace and indentation, copy old_lines verbatim from read_file_lines, or re-read the file.");
+                "Old content not found in file. Check leading whitespace and indentation, copy old_lines verbatim from a read of the file, or re-read the file.");
             notFound.IsNotFound = true;
             return (0, false, false, null, notFound, null);
         }

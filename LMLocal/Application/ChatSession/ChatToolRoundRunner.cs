@@ -30,19 +30,22 @@ namespace LMLocal.Application.ChatSession
         private readonly ISubAgentsParallelPolicy _parallelPolicy;
         private readonly ISubAgentsParallelRunner _parallelRunner;
         private readonly IToolApprovalService _approvalService;
+        private readonly IToolPreflight _preflight;
 
         public ChatToolRoundRunner(
             IToolExecutionManager toolManager,
             IToolRoundSnapshots snapshots,
             ISubAgentsParallelPolicy parallelPolicy,
             ISubAgentsParallelRunner parallelRunner,
-            IToolApprovalService approvalService)
+            IToolApprovalService approvalService,
+            IToolPreflight preflight = null)
         {
             _toolManager = toolManager ?? throw new ArgumentNullException(nameof(toolManager));
             _snapshots = snapshots ?? throw new ArgumentNullException(nameof(snapshots));
             _parallelPolicy = parallelPolicy ?? throw new ArgumentNullException(nameof(parallelPolicy));
             _parallelRunner = parallelRunner ?? throw new ArgumentNullException(nameof(parallelRunner));
             _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
+            _preflight = preflight;
         }
 
         /// <summary>
@@ -204,11 +207,35 @@ namespace LMLocal.Application.ChatSession
 
             ToolExecutionResult toolResult;
 
+            // A call that cannot run (a script that does not compile) goes back to the model before anyone is asked.
+            ToolPreflightResult preflight = _preflight == null
+                ? null
+                : await _preflight.CheckAsync(toolCall.FunctionName, toolCall.ArgumentsJson, ct).ConfigureAwait(false);
+
+            if (preflight?.Code != null)
+            {
+                await onMessage(new SessionToolCallMessage
+                {
+                    Type = SessionMessageType.StreamToolCode,
+                    FunctionName = toolCall.FunctionName,
+                    CallId = uiCallId,
+                    Code = preflight.Code
+                }).ConfigureAwait(false);
+            }
+
+            if (preflight != null && preflight.IsRejected)
+            {
+                toolResult = new ToolExecutionResult
+                {
+                    ToolId = toolCall.CallId,
+                    ToolName = toolCall.FunctionName,
+                    Result = preflight.RejectedResult,
+                    CompletionMessage = preflight.RejectedMessage
+                };
+            }
             // The approval wait sits before the timeout starts, so a user who takes a minute to answer does not eat the
             // time the tool itself is allowed to run.
-            if (await _approvalService
-                .RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, onMessage, ct)
-                .ConfigureAwait(false))
+            else if (await RequestApprovalAsync(uiCallId, toolCall, preflight?.Code, onMessage, ct).ConfigureAwait(false))
             {
                 toolResult = await ExecuteApprovedToolAsync(toolCall, uiCallId, onMessage, ct, usageContext).ConfigureAwait(false);
             }
@@ -236,6 +263,13 @@ namespace LMLocal.Application.ChatSession
             }).ConfigureAwait(false);
 
             return toolResult;
+        }
+
+        private Task<bool> RequestApprovalAsync(string uiCallId, ToolCallRecord toolCall, string code, Func<SessionMessage, Task> onMessage, CancellationToken ct)
+        {
+            return code == null
+                ? _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, onMessage, ct)
+                : _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, code, onMessage, ct);
         }
 
         /// <summary>

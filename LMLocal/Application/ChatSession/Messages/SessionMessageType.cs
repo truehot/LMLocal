@@ -30,6 +30,9 @@
         /// <summary>A tool call waits for the user's approval; the answer comes back through the approval service.</summary>
         StreamToolApproval,
 
+        /// <summary>The code a tool call runs (a script), sent once it is known so the chat can show it under the call.</summary>
+        StreamToolCode,
+
         /// <summary>A parallel SubAgent fan-out group has started.</summary>
         StreamToolGroupStart,
 

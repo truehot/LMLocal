@@ -397,13 +397,19 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `get_symbol_info` | Finds declarations and references to a symbol (class, method, etc.) across the solution, with line numbers and context. | C# only | Uses Roslyn |
 | `get_symbol_info_js` | Finds declarations and references to a symbol (class, method, etc.) across the solution, with line numbers and context. | JS only | only .js, .mjs, .cjs |
 | `inspect_type` | Inspects a fully qualified type from the open solution (source or referenced assemblies) and returns its full metadata. | C# only | Uses Roslyn. |
-| `build_solution` | Builds the currently open solution, including all its projects, or a specific project. | Any (MSBuild) | Uses MSBuild via Visual Studio, in the active solution configuration (Configuration/Platform in the VS toolbar). |
-| `run_tests` | Runs the tests of a specific project and shows live output. | .NET (C#, VB, F#) | Uses the active solution configuration (Configuration/Platform in the VS toolbar). Requires the .NET SDK (`dotnet` CLI). |
+| `build_solution` | Builds the currently open solution, including all its projects, or a specific project. | Any (MSBuild), Python | Uses the active solution configuration (VS toolbar). Python projects are checked for errors instead of built; ruff findings are added when ruff is installed in the project environment. |
+| `run_tests` | Runs the tests of a specific project and shows live output. | .NET (C#, VB, F#), Python (pytest, unittest) | Uses the active solution configuration (VS toolbar). .NET projects need the .NET SDK. Python tests run with pytest when it is installed, otherwise with `unittest`. |
 | `get_changes_diff` | Lists pending file changes with added/removed counts and optionally returns unified diffs for selected files. | Any | Mirrors the Changes panel |
 | `todo_write` | Keeps the step list of a multi-step request; shown in the chat as the task panel. | Any | – |
 | `git_read` | Read-only git inspection: status, diff, log, show, blame and file_at_revision for the repository containing the solution. | Any (git 2.24+) | Uses git from PATH, or the git shipped with Visual Studio. |
+| `run_csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output. | C# (.NET Framework 4.8) | **Beta.** Off by default; see **C# scripts** below. Needs write/modify tools. |
+| `script_files` | Lists and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | **Beta.** Available together with `run_csharp_script`. |
 
-`*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.xaml`/`.props`/`.targets`/`.config` and `.json`.
+`*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.py`/`.pyw`/`.pyi`, C/C++ (`.c`, `.cpp`, `.cc`, `.cxx`, `.c++`, `.ixx`, `.cppm`, `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tpp`, `.txx`), `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.vcxproj`/`.filters`/`.xaml`/`.props`/`.targets`/`.config`, `.json` and `.yaml`/`.yml`.
+
+> **Project files:** When a write tool edits a project file of the open solution (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`, `.pyproj`), the project is reloaded in Visual Studio right away, so the next build uses the edit. If the project had unsaved changes in Visual Studio, the reload discards them and the tool says so, as `set_file_project_status` does. An edit of the `.sln` file takes effect only after you reload the solution.
+
+> **Python support:** Requires Python 3.8+ (auto-detected from `.venv`, `.pyproj`, `PATH`, or standard installation folders; `ruff` and `pytest` are used automatically when installed). If Python is not installed, syntax checks on `.py` files are skipped.
 
 
 ### Changes panel – see what was changed and revert if needed
@@ -432,6 +438,8 @@ In the review window:
 - Each file has a header with **Viewed**, **Discard** and **Accept**. Click the file name to open it in the editor.
 - The file list on the left jumps to a file; test files are listed last.
 - The toolbar switches Inline / Side-by-side, changes only, the file list and line numbers, and offers **Accept all** / **Discard all** (with confirmation).
+- Ctrl+C or right-click → **Copy** copies the selected text; right-click → **Send to LM Local** puts the selection, or the whole file when nothing is selected, into the chat input.
+- Ctrl+click a symbol in a C# file to open its definition.
 - Reviewing a single file from the Changes panel opens the same window with only that file.
 - Binary files and files over 1 MB are listed with their actions but without a diff; open them in the editor to review.
 - The window refreshes when files change, and stays in sync with the Changes panel.
@@ -439,6 +447,28 @@ In the review window:
 
 > **Note:** "Changes only" uses the Visual Studio summary diff option, which is global: while the review window is open, other compare tabs also collapse unchanged lines. The previous value is restored when the window is closed.
 
+
+### C# scripts – let the AI count and measure (Beta)
+
+> **Beta:** C# scripts are new. Settings, limits and what a script may use can change in the next versions. They are off by default.
+
+Sometimes an answer needs a calculation over many files or log lines: count errors per day, group results, compare two ways of writing a function. With scripts turned on, the AI writes a short C# script, runs it and uses the result instead of guessing.
+
+Open **C# Scripts...** from the extension's main menu:
+- **Let the AI run C# scripts** – off by default. Turning it on checks that script isolation works on this computer; the result is shown under **Isolation** (**Check** repeats the test, **Reset** sets the isolation up again and deletes saved script results). Scripts also need **Enable built‑in AI tools (write/modify)** in Settings.
+- **Script runs** – *Ask every time* (default), *Ask once per session* or *Allow all*. With asking on, the chat shows the script code with **Allow once**, **Allow for this session**, **Always allow** and **Deny**; **Always allow** switches this setting to *Allow all*. Sub‑agents can run scripts only with *Allow all*.
+- **Saved scripts folder** – where the AI can keep scripts to run again: off, the first of `.lmlocal/scripts`, `.claude/scripts`, `.github/scripts`, `.agents/scripts` found in the solution, one of them, or any folder (**Browse...**). A script saved in the solution appears in the Changes panel.
+- **Read-only folders** – folders outside the solution a script may read, one `alias = folder` or just a folder per line; without an alias the folder name is used (that is the name the AI sees in `Files.*`), or `parent_folder` (then `parent_folder_2`...) when it is taken; a folder already saved keeps its alias (by default the chat history and logs of LM Local). An optional ` # comment` after the path tells the AI what the folder holds; `script_files` action `list_folders` lists the folders, their file types and newest files without reading them.
+- **Time limit** and **Memory limit** of one run.
+
+What a script can and cannot do:
+- It reads the open solution and the read-only folders, and writes only its own results of the current chat session (kept for 7 days).
+- It has no network, cannot start programs and cannot change your files; only a script itself can be saved, to the saved scripts folder.
+- Long output is cut in the chat, and the full text is kept with the results, where the AI can read it.
+- Each run shows in the chat which script runs (inline code or the saved file, its arguments and where it is saved); **Code** under the run opens the exact code that ran.
+- Every run is saved to `%LOCALAPPDATA%\LMLocalChat\Approvals\yyyyMM_script-approvals.jsonl` with its arguments and the SHA-256 of its code, even when **Save chat history & stats** is off.
+
+> Scripts in a solution folder come from the repository: turn the saved scripts folder on only for code you trust. If isolation is not available on this computer, the AI does not get the script tools.
 
 <a id="content--subagents"></a>
 ## 🤖 Subagents (Advanced Users)
@@ -766,6 +796,34 @@ The file is searched in the solution folder and its parent folders up to the rep
 
 > [!WARNING]
 > The file comes from the repository. Keep it on **Off** for code you don't trust.
+
+### Skills
+
+A skill is extra expertise and rules for one kind of task (for example, UI work). Call it in the chat with `/skill-name` followed by your task, for example `/ui-design make the settings dialog`. The skill text is sent to the model with your message.
+
+A skill can hold:
+
+- **Rules and style** — for example, how UI is built in this project: colors, spacing, components.
+- **A procedure** — for example, how to add a new setting: which files to change and in what order.
+- **Domain expertise** — what to keep in mind, common mistakes, examples.
+- **Supporting files** — templates, samples, reference notes next to `SKILL.md`.
+
+To create a skill, add a folder with a `SKILL.md` file to `.lmlocal/skills` in the solution folder (skills in `.claude/skills`, `.github/skills` and `.agents/skills` work too; choose the folders in Settings → **Tools & Context** → `Skills`). Type `/` in an empty input to see the skills found. The status bar tooltip shows how many were loaded.
+
+The first lines of `SKILL.md` are its frontmatter: `name` (defaults to the folder name) and `description` (shown in the `/` list). Skills are found only in the solution folder itself, so the model can read the files next to `SKILL.md`.
+
+A skill stays in the chat after you call it. When a long chat is compacted, the skill text is shortened too — call the skill again if its rules matter for the next task.
+
+Tips for skill authors: keep `SKILL.md` under 500 lines and move details to separate files linked from `SKILL.md`; the model reads a linked file only when the task needs it, so split details by topic; give reference files longer than 100 lines a table of contents at the top, so the model can tell from the first lines whether it needs the rest.
+
+| | When it is in the context | What it is for |
+|---|---|---|
+| Project instructions | always, in every request | short, general project rules |
+| Knowledge base | when the model searches the docs | facts, plans, documentation |
+| Skills | when you call one with `/name` | detailed rules and expertise for one kind of task |
+
+> [!WARNING]
+> The skill text comes from the repository. Call only skills you trust.
 
 
 <a id="content--chat-history-dialog"></a>
@@ -1133,7 +1191,7 @@ By default, LM Local asks before it runs an MCP tool.
 - **Always allow** is saved in `mcp.json`. To be asked again, remove the tool from `"permissions"` of its server.
 - Existing MCP configurations use **Allow all** until you change the rule in the MCP dialog.
 
-Every decision is saved to a journal in `%LOCALAPPDATA%\LMLocalChat\McpApprovals\`, even when **Save chat history & stats** is off. It includes the full arguments of each call and is not cleaned up automatically.
+Every decision is saved to a journal in `%LOCALAPPDATA%\LMLocalChat\Approvals\` (`yyyyMM_mcp-approvals.jsonl`, one file per month), even when **Save chat history & stats** is off. It includes the full arguments of each call and is not cleaned up automatically.
 
 
 
@@ -1184,7 +1242,7 @@ The following configuration files are stored there:
 | `ChatHistory\` | Chat session logs (history dialog, session restore). |
 | `SubAgentsLogs\` | Sub Agent session logs. |
 | `Usage\` | Token usage records for the Usage & Stats dialog. |
-| `McpApprovals\` | Journal of the decisions taken for MCP tool calls. |
+| `Approvals\` | Journals of the decisions taken for MCP tool calls and C# script runs. |
 | `Snapshots\` | Internal backups used by the Changes panel to revert edits. |
 | `WebViewData\` | WebView2 browser data of the chat window. |
 
@@ -1210,3 +1268,4 @@ API keys are stored as plain text by default. To encrypt them for your Windows a
   - `Acornima` v1.7.0 (BSD-3-Clause) 
   - `AngleSharp` v1.9.0 (MIT)
   - `AngleSharp.Css` v1.3.2 (MIT)
+  - `YamlDotNet` v18.1.0 (MIT)

@@ -146,6 +146,22 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
+        public void TryRecord_ReadUntilMatchBeforeEnd_AllowsMarkerToExtendPastMatch()
+        {
+            const string path = "src/Program.cs";
+            var ledger = new ReadLedger();
+            var response = BuildResponse(path, 28, 7);
+            response.MatchedLine = 34;
+            response.TotalLines = 50;
+
+            Assert.That(ReadResultRecorder.TryRecord(ledger, response), Is.True);
+            Assert.That(ledger.Records[0].ReachedEnd, Is.False);
+            Assert.That(ledger.TryResolve(path, new LineRange(28, 40), out _, out var resolved, out var rule), Is.True);
+            Assert.That(resolved.End, Is.EqualTo(40));
+            Assert.That(rule, Is.EqualTo(ReadResolveRule.ExtendedWithinFile));
+        }
+
+        [Test]
         public void TryRecord_ReadToEndOfFile_HasReachedEnd()
         {
             var ledger = new ReadLedger();

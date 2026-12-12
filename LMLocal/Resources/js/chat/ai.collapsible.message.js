@@ -1,5 +1,5 @@
 ﻿import { formatTokenStats } from '@app/lib/token.stats.js';
-import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, stopRunningTools } from '@app/chat/tool.status.js';
+import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, showToolCode as showToolCodeBlock, stopRunningTools } from '@app/chat/tool.status.js';
 import { describeToolCall, stepActivity, formatAgentNames } from '@app/lib/tool.activity.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
 import { createToolApproval, removeToolApproval } from '@app/chat/tool.approval.js';
@@ -372,6 +372,8 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
             approvalSlot.appendChild(card);
             return true;
         },
+
+        showToolCode: (callId, code) => showToolCodeBlock(elements.toolContainer, callId, code),
 
         updateToolGroup: (groupId, completed, total) => {
             updateToolGroupStatus(elements.toolContainer, groupId, completed, total);

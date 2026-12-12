@@ -49,7 +49,8 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             => TryResolve(path, range, out record, out _, out _);
 
         /// <summary>Resolves a marker range; <paramref name="resolved"/> is the range to expand (cut when it ran past the end of the file).</summary>
-        public bool TryResolve(string path, LineRange range, out ReadRecord record, out LineRange resolved, out ReadResolveRule rule)
+        /// <param name="maxUnreadLines">Most lines of the range the model may not have read; <see cref="int.MaxValue"/> lifts the limit.</param>
+        public bool TryResolve(string path, LineRange range, out ReadRecord record, out LineRange resolved, out ReadResolveRule rule, int maxUnreadLines = MaxUnreadLines)
         {
             record = default;
             resolved = range;
@@ -75,11 +76,11 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             if (TryResolveByUnion(normalized, range, out record))
                 return true;
 
-            return TryResolveBeyondRead(normalized, range, out record, out resolved, out rule);
+            return TryResolveBeyondRead(normalized, range, out record, out resolved, out rule, maxUnreadLines);
         }
 
-        /// <summary>A range that starts in a read and ends after it: cut at the end of the file, expanded whole when few of its lines were unread.</summary>
-        private bool TryResolveBeyondRead(string normalizedPath, LineRange range, out ReadRecord record, out LineRange resolved, out ReadResolveRule rule)
+        /// <summary>A range that starts in a read and ends after it: cut at the end of the file, expanded whole when its unread lines are at most <paramref name="maxUnreadLines"/>.</summary>
+        private bool TryResolveBeyondRead(string normalizedPath, LineRange range, out ReadRecord record, out LineRange resolved, out ReadResolveRule rule, int maxUnreadLines)
         {
             record = default;
             resolved = range;
@@ -121,7 +122,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
 
             var effective = new LineRange(range.Start, end);
             int unread = effective.End - effective.Start + 1 - CoveredLines(merged, effective);
-            if (unread > 0 && (!totalLines.HasValue || unread > MaxUnreadLines))
+            if (unread > 0 && (!totalLines.HasValue || unread > maxUnreadLines))
                 return false;
 
             record = new ReadRecord(sample.Value.RelativePath, effective.Start, effective.End, sample.Value.AbsolutePath, totalLines);

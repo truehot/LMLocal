@@ -295,6 +295,10 @@ class AppDataService {
         return await bridgeClient.getProjectInstructionsInfoAsync();
     }
 
+    async getSkillsInfoAsync() {
+        return await bridgeClient.getSkillsInfoAsync();
+    }
+
     async getMcpConfigAsync() {
         return await bridgeClient.getMcpConfigAsync();
     }
@@ -305,6 +309,26 @@ class AppDataService {
 
     async testMcpConnectionAsync(payload) {
         return await bridgeClient.testMcpConnectionAsync(payload);
+    }
+
+    async getScriptsConfigAsync() {
+        return await bridgeClient.getScriptsConfigAsync();
+    }
+
+    async updateScriptsConfigAsync(state) {
+        return await bridgeClient.updateScriptsConfigAsync(state);
+    }
+
+    async checkScriptsSandboxAsync() {
+        return await bridgeClient.checkScriptsSandboxAsync();
+    }
+
+    async resetScriptsSandboxAsync() {
+        return await bridgeClient.resetScriptsSandboxAsync();
+    }
+
+    async browseScriptsFolderAsync(currentPath) {
+        return await bridgeClient.browseScriptsFolderAsync(currentPath);
     }
 
     async getProvidersAsync() {

@@ -62,6 +62,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
         /// Returns the external watchdog duration for a built-in tool, or null when the tool declares no ceiling.
         /// </summary>
         TimeSpan? GetToolTimeout(string toolName);
+
+        /// <summary>
+        /// True when a call of the tool needs a confirmation card; a SubAgent has no card, so such a tool is not given to it.
+        /// </summary>
+        bool RequiresConfirmation(string toolName);
     }
 
     /// <summary>
@@ -106,6 +111,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
         private bool IsToolEnabled(string toolName)
         {
             if (string.IsNullOrEmpty(toolName))
+                return false;
+
+            // A tool that cannot run right now (scripts switched off, sandbox unavailable) is not offered at all.
+            if (_toolsByName.TryGetValue(toolName, out IBuiltInTool tool) && tool is IBuiltInToolAvailability availability && !availability.IsAvailable)
                 return false;
 
             try
@@ -260,6 +269,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
             }
 
             return "Completed";
+        }
+
+        public bool RequiresConfirmation(string toolName)
+        {
+            return !string.IsNullOrEmpty(toolName) &&
+                   _toolsByName.TryGetValue(toolName, out IBuiltInTool tool) &&
+                   tool is IBuiltInToolAvailability availability &&
+                   availability.RequiresConfirmation;
         }
 
         public TimeSpan? GetToolTimeout(string toolName)

@@ -237,6 +237,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         public async Task ExecutePromptAsync_LoopRecoveryEnabled_ClosesTurnAndContinuesAsUserRound()
         {
             _settingsManagerMock.SetupGet(s => s.AssistantPlaceholder).Returns("INTERRUPTED");
+            AllowTool("read_file_lines");
 
             var call = new ToolCallRecord
             {
@@ -258,8 +259,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             var requests = new List<StreamRoundRequest>();
 
-            // MaxDuplicateToolRounds = 2, so the loop is detected on the third identical round.
-            var rounds = new Queue<StreamRoundResult>(new[] { toolRound, toolRound, toolRound, completedRound });
+            var rounds = new Queue<StreamRoundResult>(new[] { toolRound, toolRound, completedRound });
 
             _roundServiceMock
                 .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
@@ -282,23 +282,22 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(response.Recoveries, Has.Count.EqualTo(1));
             Assert.That(response.Recoveries[0], Does.Contain("repeated tool call loop"));
 
-            Assert.That(requests, Has.Count.EqualTo(4));
+            _toolExecutionManagerMock.Verify(t => t.ExecuteToolAsync(
+                It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<ToolQueue>(),
+                It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()), Times.Once());
+            Assert.That(requests, Has.Count.EqualTo(3));
 
-            // Round 0 is the original user turn; rounds 1 and 2 repeat the same call.
+            // The original user turn issues the call, then the tool round asks for it again.
             Assert.That(requests[0].IsToolRound, Is.False);
             Assert.That(requests[0].Prompt, Is.EqualTo("do it"));
             Assert.That(requests[1].IsToolRound, Is.True);
             Assert.That(requests[1].Prompt, Is.Null);
-            Assert.That(requests[2].IsToolRound, Is.True);
-
-            // Round 3 is the recovered user turn: it carries the nudge as its prompt, and the original prompt
-            // is not sent twice.
-            Assert.That(requests[3].IsToolRound, Is.False);
-            Assert.That(requests[3].Prompt, Is.EqualTo(SubAgentRecoveryPolicy.LoopRecoveryNudge),
+            Assert.That(requests[2].IsToolRound, Is.False);
+            Assert.That(requests[2].Prompt, Is.EqualTo(SubAgentRecoveryPolicy.LoopRecoveryNudge),
                 "The nudge must be delivered as the round prompt, otherwise the model never sees it.");
-            Assert.That(requests[3].ToolResults, Is.Null);
+            Assert.That(requests[2].ToolResults, Is.Null);
 
-            var recoveredHistory = requests[3].History.GetHistoryCopy();
+            var recoveredHistory = requests[2].History.GetHistoryCopy();
             Assert.That(
                 recoveredHistory.Select(m => m.Role),
                 Is.EqualTo(new[] { "assistant" }),

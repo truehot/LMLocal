@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.Design;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,10 +12,12 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using LMLocal.Application.Changes;
+using LMLocal.Application.ChatSession;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.DependencyInjection;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.VisualStudio;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.PlatformUI;
@@ -31,12 +34,43 @@ namespace LMLocal
     [Guid("6f1d4b8e-3c2a-4e7b-9a51-2d8c7e0f4b13")]
     public sealed class ReviewWindow : ToolWindowPane
     {
-        private readonly ReviewWindowControl _control = new ReviewWindowControl();
+        private readonly ReviewWindowControl _control;
 
         public ReviewWindow() : base(null)
         {
             Caption = "LM Local Review";
+            _control = new ReviewWindowControl(CloseAfterOwnAction);
             Content = _control;
+        }
+
+        /// <summary>Closes the pane after the review window itself removed the last file; the frame close runs the usual shutdown.</summary>
+        private void CloseAfterOwnAction()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (!(Frame is IVsWindowFrame frame))
+                return;
+            var result = frame.CloseFrame((uint)__FRAMECLOSE.FRAMECLOSE_NoSave);
+            if (ErrorHandler.Failed(result))
+                InternalLogger.Warn($"ReviewWindow: closing the window failed with 0x{result:X8}");
+        }
+
+        /// <summary>Registers Edit.Copy; the pane forwards IOleCommandTarget to its command service, which is how Ctrl+C reaches the window.</summary>
+        protected override void Initialize()
+        {
+            base.Initialize();
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (!(GetService(typeof(IMenuCommandService)) is OleMenuCommandService commands))
+                return;
+            var id = new CommandID(VSConstants.GUID_VSStandardCommandSet97, (int)VSConstants.VSStd97CmdID.Copy);
+            var copy = new OleMenuCommand(OnCopy, id);
+            copy.BeforeQueryStatus += (s, e) => copy.Enabled = _control.HasSelection();
+            commands.AddCommand(copy);
+        }
+
+        private void OnCopy(object sender, EventArgs e)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            _control.CopySelection();
         }
 
         /// <summary>Applies the review mode and rebuilds from the pending changes (one file when <paramref name="relativePath"/> is set).</summary>
@@ -63,6 +97,13 @@ namespace LMLocal
 #pragma warning restore VSTHRD010
             base.Dispose(disposing);
         }
+    }
+
+    /// <summary>Decides when an empty review closes itself: only after the window's own Accept/Discard, never after changes made elsewhere; kept out of the control so it is testable without WPF.</summary>
+    internal static class ReviewWindowClosePolicy
+    {
+        /// <summary>True when the review window removed the last file itself, so its empty state ends the review.</summary>
+        internal static bool ShouldClose(bool ownAction, int fileCount) => ownAction && fileCount == 0;
     }
 
     internal sealed class ReviewWindowControl : DockPanel
@@ -120,11 +161,17 @@ namespace LMLocal
         private bool _subscribed;
         private int _reloadQueued;
         private int _reloadGeneration;
+        // Reload generation at the last successful Accept/Discard in this window: a rebuild started after it closes the window when nothing is left.
+        private int _closeWhenEmptyAfter;
+        // Diff view holding the keyboard focus, null when the focus is elsewhere; Edit.Copy acts only on it.
+        private IWpfTextView _focusedView;
         private ISnapshotManager _snapshotSource;
         // Inputs by Key; replaced on the UI thread (merged in single-file review), read by the background reload.
         private Dictionary<string, FileInput> _inputCache = new Dictionary<string, FileInput>(StringComparer.OrdinalIgnoreCase);
         // Own factory instead of ThreadHelper.JoinableTaskFactory for fire-and-forget work (VSSDK007).
         private readonly JoinableTaskFactory _jtf = ThreadHelper.JoinableTaskContext.Factory;
+        // Called when this window removed the last file; the pane closes itself, a rebuild must not shut down from inside itself.
+        private readonly Action _closeWindow;
         // VS summary option before the window changed it; restored on close because the option is global.
         private bool? _summaryBeforeOpen;
         // Single-file review: only this change is shown and the files panel is hidden; null shows every pending change.
@@ -164,8 +211,9 @@ namespace LMLocal
         // Editor line height, taken from the first created view; used for estimates.
         private double _lineHeight = 16;
 
-        public ReviewWindowControl()
+        public ReviewWindowControl(Action closeWindow)
         {
+            _closeWindow = closeWindow ?? throw new ArgumentNullException(nameof(closeWindow));
             SetResourceReference(BackgroundProperty, VsBrushes.ToolWindowBackgroundKey);
             SetResourceReference(TextElement.ForegroundProperty, VsBrushes.ToolWindowTextKey);
 
@@ -334,9 +382,87 @@ namespace LMLocal
             Unsubscribe();
             CloseViewers();
             _showAll = false;
+            // A flag left by an Accept/Discard whose rebuild never came (the window was closed first) must not close the next review.
+            _closeWhenEmptyAfter = 0;
             if (_summaryBeforeOpen.HasValue)
                 DiffViewerFactory.SetSummaryMode(_summaryBeforeOpen.Value);
             _summaryBeforeOpen = null;
+        }
+
+        /// <summary>True when the focused diff view has selected text, which enables Edit.Copy.</summary>
+        public bool HasSelection()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            return DiffViewerFactory.HasSelection(_focusedView);
+        }
+
+        /// <summary>Copies the selected text of the focused diff view.</summary>
+        public void CopySelection()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            DiffViewerFactory.CopySelection(_focusedView);
+        }
+
+        // Offered only while the chat is idle; a card whose viewer was released has no file to send.
+        private static bool CanSendToChat(Section section)
+        {
+            if (section.Diff == null || section.Diff.Viewer.IsClosed)
+                return false;
+            try
+            {
+                return !ServiceConfiguration.GetService<ISessionManager>().IsSessionRunning;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn($"ReviewWindow: the chat state is not available: {ex.Message}");
+                return false;
+            }
+        }
+
+        // Puts the selection, or the whole file with its unsaved edits, into the chat input; the message itself is not sent.
+        private void SendToChat(Section section, IWpfTextView view)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var input = section.Input;
+            var selected = DiffViewerFactory.SelectedText(view);
+            var fullText = string.IsNullOrWhiteSpace(selected) ? section.Diff?.Viewer.DifferenceBuffer?.RightBuffer?.CurrentSnapshot.GetText() : null;
+            var text = ReviewSendText.Build(selected, fullText, input.FullPath, input.Change.RelativePath);
+            if (text == null)
+            {
+                InternalLogger.Warn($"ReviewWindow: nothing to send from '{input.Change.RelativePath}'");
+                return;
+            }
+
+            _ = _jtf.RunAsync(async () =>
+            {
+                try
+                {
+                    await ChatInjectionService.Instance.InjectPromptAsync(text);
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Error("ReviewWindow: sending the file to the chat failed", ex);
+                }
+            });
+        }
+
+        // Idempotent, so the view mode switch can call it again for views that are already tracked.
+        private void TrackFocus(IWpfTextView view)
+        {
+            view.GotAggregateFocus -= OnViewGotFocus;
+            view.GotAggregateFocus += OnViewGotFocus;
+            view.LostAggregateFocus -= OnViewLostFocus;
+            view.LostAggregateFocus += OnViewLostFocus;
+            view.Closed -= OnViewLostFocus;
+            view.Closed += OnViewLostFocus;
+        }
+
+        private void OnViewGotFocus(object sender, EventArgs e) => _focusedView = sender as IWpfTextView;
+
+        private void OnViewLostFocus(object sender, EventArgs e)
+        {
+            if (ReferenceEquals(_focusedView, sender))
+                _focusedView = null;
         }
 
         // Same ISnapshotManager calls as the Changes panel; the control stays disabled until the action ends.
@@ -346,9 +472,11 @@ namespace LMLocal
             busyControl.IsEnabled = false;
             _ = _jtf.RunAsync(async () =>
             {
+                bool succeeded = false;
                 try
                 {
                     await action(ServiceConfiguration.GetService<ISnapshotManager>());
+                    succeeded = true;
                 }
                 catch (Exception ex)
                 {
@@ -361,6 +489,8 @@ namespace LMLocal
                     try
                     {
                         await _jtf.SwitchToMainThreadAsync();
+                        if (succeeded)
+                            _closeWhenEmptyAfter = _reloadGeneration;
                         busyControl.IsEnabled = true;
                     }
                     catch (Exception ex)
@@ -500,7 +630,7 @@ namespace LMLocal
                         nextCache[input.Key] = input;
                     _inputCache = nextCache;
                     _totalFiles = ordered.Count;
-                    Build(inputs);
+                    Build(inputs, generation);
                 }
                 catch (Exception ex)
                 {
@@ -562,9 +692,12 @@ namespace LMLocal
         }
 
         // Incremental: unchanged files (path, status, content) keep their card and viewer; gone files are closed.
-        private void Build(List<FileInput> inputs)
+        private void Build(List<FileInput> inputs, int generation)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
+            bool ownAction = _closeWhenEmptyAfter != 0 && generation > _closeWhenEmptyAfter;
+            if (ownAction)
+                _closeWhenEmptyAfter = 0;
             var offset = _scroll.VerticalOffset;
 
             var old = _sections.ToDictionary(x => x.Input.Key, StringComparer.OrdinalIgnoreCase);
@@ -610,7 +743,9 @@ namespace LMLocal
             _stickySection = null;
 
             int hidden = HiddenFiles();
-            if (_onlyPath != null)
+            if (ReviewWindowClosePolicy.ShouldClose(ownAction, inputs.Count))
+                RequestClose();
+            else if (_onlyPath != null)
                 _status.Text = inputs.Count == 0 ? "This file has no pending changes" : "";
             else if (inputs.Count == 0)
                 _status.Text = "No pending changes";
@@ -647,6 +782,24 @@ namespace LMLocal
                 catch (Exception ex)
                 {
                     InternalLogger.Error("ReviewWindow: restoring the scroll position failed", ex);
+                }
+            });
+        }
+
+        // Closing the pane runs the shutdown, so it is yielded out of the rebuild instead of running inside it.
+        private void RequestClose()
+        {
+            _ = _jtf.RunAsync(async () =>
+            {
+                try
+                {
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                    await _jtf.SwitchToMainThreadAsync();
+                    _closeWindow();
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Error("ReviewWindow: closing after the last file failed", ex);
                 }
             });
         }
@@ -842,6 +995,8 @@ namespace LMLocal
             DiffViewerFactory.ConfigureViews(viewer, _lineNumbers.IsChecked == true);
             host.Child = viewer.VisualElement;
 
+            // One item per card: a click acts on the view the menu was opened in, whatever the view mode is.
+            var send = new ViewMenuCommand("Send to LM Local", view => CanSendToChat(section), view => SendToChat(section, view));
             EventHandler<TextViewLayoutChangedEventArgs> onLayout = (s, e) =>
             {
                 Fit(section, host);
@@ -851,7 +1006,11 @@ namespace LMLocal
                     UpdateHScroll();
             };
             foreach (var view in Views(viewer))
+            {
                 view.LayoutChanged += onLayout;
+                TrackFocus(view);
+                DiffViewerFactory.AttachContextMenu(view, send);
+            }
             viewer.ViewModeChanged += (s, e) =>
             {
                 DiffViewerFactory.ConfigureViews(viewer, _lineNumbers.IsChecked == true);
@@ -859,6 +1018,8 @@ namespace LMLocal
                 {
                     view.LayoutChanged -= onLayout;
                     view.LayoutChanged += onLayout;
+                    TrackFocus(view);
+                    DiffViewerFactory.AttachContextMenu(view, send);
                 }
             };
         }

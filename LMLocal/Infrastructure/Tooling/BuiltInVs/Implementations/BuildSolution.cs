@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -13,7 +14,9 @@ using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -23,6 +26,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     internal class BuildSolution : IBuildSolution, IBuiltInToolAppliedTimeout
     {
         private readonly IVsDependencies _vsDependencies;
+        private readonly IPythonExecutableLocator _pythonLocator;
+        private readonly IPythonProcessRunner _pythonRunner;
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
 
         public string ToolName => "build_solution";
@@ -70,9 +75,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         private const string BuildOutputPaneGuid = "{1BD8A850-02D1-11D1-BEE7-00A0C913D1F8}";
 
-        public BuildSolution(IVsDependencies vsDependencies)
+        public BuildSolution(
+            IVsDependencies vsDependencies,
+            IPythonExecutableLocator pythonLocator = null,
+            IPythonProcessRunner pythonRunner = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _pythonLocator = pythonLocator ?? PythonExecutableLocator.Shared;
+            _pythonRunner = pythonRunner ?? new PythonProcessRunner();
         }
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -92,15 +102,48 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (dte == null)
                 return ErrorResponse("DTE service not available.");
 
-            if (dte.Solution.SolutionBuild.BuildState == vsBuildState.vsBuildStateInProgress)
-                return ErrorResponse("Build is already in progress.");
-
             string solutionPath = dte.Solution.FullName;
             string solutionName = Path.GetFileNameWithoutExtension(solutionPath);
+            string solutionDirectory = _vsDependencies.GetSolutionDirectory();
 
             string projectName = null;
             if (parameters != null && parameters.TryGetValue("project_name", out var v) && v != null)
                 projectName = Convert.ToString(v);
+
+            string trimmedProjectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim().Trim('"');
+            bool maybePython = ShouldCheckPythonTargets(dte, trimmedProjectName, solutionDirectory, solutionPath, out List<SolutionProjectSnapshot> matchedProjects, out List<SolutionProjectSnapshot> solutionProjects);
+            if (maybePython)
+            {
+                await TaskScheduler.Default;
+
+                PythonTargetResolution pythonTargets = ResolvePythonTargetsFromSnapshot(
+                    trimmedProjectName, solutionDirectory, solutionPath, matchedProjects, solutionProjects);
+                if (pythonTargets.Error != null)
+                    return ErrorResponse(pythonTargets.Error, solutionName, solutionPath);
+
+                if (pythonTargets.Targets.Count > 0)
+                {
+                    try
+                    {
+                        return await RunPythonCheckAsync(
+                            pythonTargets.Targets, solutionName, solutionPath, solutionDirectory, timeoutSeconds, appliedTimeout, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return ErrorResponse("Build was cancelled.", solutionName, solutionPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error("BuildSolution: Python check failed unexpectedly", ex);
+                        return ErrorResponse($"Python check failed: {ex.Message}", solutionName, solutionPath);
+                    }
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            }
+
+            if (dte.Solution.SolutionBuild.BuildState == vsBuildState.vsBuildStateInProgress)
+                return ErrorResponse("Build is already in progress.");
 
             Project selectedProject = null;
             string projectUniqueName = null;
@@ -219,8 +262,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                         if (!string.IsNullOrEmpty(tailOutput))
                         {
-                            string solutionDirectory = _vsDependencies.GetSolutionDirectory();
-
                             messages = await Task.Run(
                                 () => OrderByFailedProjects(ParseBuildOutput(tailOutput), failedProjects, solutionDirectory),
                                 cancellationToken);
@@ -280,6 +321,486 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 buildEvents.OnBuildDone -= buildDoneHandler;
                 buildEvents.OnBuildProjConfigDone -= projectDoneHandler;
+            }
+        }
+
+        /// <summary>Snapshot of a DTE project collected on the UI thread so routing can run on a background thread.</summary>
+        internal sealed class SolutionProjectSnapshot
+        {
+            public SolutionProjectSnapshot(string name, string uniqueName, string fullName)
+            {
+                Name = name;
+                UniqueName = uniqueName;
+                FullName = fullName;
+            }
+
+            public string Name { get; }
+            public string UniqueName { get; }
+            public string FullName { get; }
+        }
+
+        /// <summary>Outcome of the Python routing: explicit Python targets, an error to return, or neither (MSBuild builds).</summary>
+        internal sealed class PythonTargetResolution
+        {
+            public List<PythonBuildTarget> Targets { get; } = new List<PythonBuildTarget>();
+            public string Error { get; set; }
+        }
+
+        /// <summary>Project files that MSBuild builds; a solution with one of them keeps the whole-solution build.</summary>
+        private static readonly string[] MSBuildProjectExtensions = { ".csproj", ".vbproj", ".fsproj", ".vcxproj" };
+
+        private static readonly string[] SolutionFileExtensions = { ".sln", ".slnx" };
+
+        /// <summary>Files that mark a folder as a Python project.</summary>
+        private static readonly string[] PythonProjectMarkerFiles =
+        {
+            "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini"
+        };
+
+        /// <summary>Collects only COM/DTE metadata on the UI thread and skips background routing for obvious MSBuild calls.</summary>
+        private static bool ShouldCheckPythonTargets(
+            DTE2 dte,
+            string trimmedProjectName,
+            string solutionDirectory,
+            string solutionPath,
+            out List<SolutionProjectSnapshot> matchedProjects,
+            out List<SolutionProjectSnapshot> solutionProjects)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            matchedProjects = null;
+            solutionProjects = null;
+
+            if (!string.IsNullOrEmpty(trimmedProjectName))
+            {
+                if (IsMSBuildProjectFile(trimmedProjectName))
+                    return false;
+
+                matchedProjects = SnapshotProjects(ProjectFinder.FindByNameOrPath(dte.Solution, trimmedProjectName, solutionDirectory));
+                return true;
+            }
+
+            if (IsSolutionFile(solutionPath))
+            {
+                solutionProjects = CollectProjectSnapshots(dte);
+                if (solutionProjects.Any(p => IsMSBuildProjectFile(p.FullName)))
+                    return false;
+
+                return true;
+            }
+
+            return true;
+        }
+
+        /// <summary>Pure filesystem/snapshot routing for Python targets, safe to run on a background thread.</summary>
+        internal static PythonTargetResolution ResolvePythonTargetsFromSnapshot(
+            string trimmedProjectName,
+            string solutionDirectory,
+            string solutionPath,
+            IReadOnlyList<SolutionProjectSnapshot> matchedProjects,
+            IReadOnlyList<SolutionProjectSnapshot> solutionProjects)
+        {
+            if (!string.IsNullOrEmpty(trimmedProjectName))
+                return ResolvePythonTargetsForProject(trimmedProjectName, solutionDirectory, matchedProjects);
+
+            if (IsSolutionFile(solutionPath))
+                return ResolvePythonTargetsOfSolution(solutionProjects);
+
+            return ResolvePythonTargetsOfOpenedFolder(solutionDirectory);
+        }
+
+        private static PythonTargetResolution ResolvePythonTargetsForProject(
+            string projectName, string solutionDirectory, IReadOnlyList<SolutionProjectSnapshot> matchedProjects)
+        {
+            var resolution = new PythonTargetResolution();
+
+            if (IsMSBuildProjectFile(projectName))
+                return resolution;
+
+            // A loaded C#/VB/F#/C++ project of that name builds with MSBuild even when its folder holds .py files.
+            if (matchedProjects != null && matchedProjects.Any(p => IsMSBuildProjectFile(p.FullName)))
+                return resolution;
+
+            string absolutePath = TryGetAbsolutePath(projectName, solutionDirectory);
+
+            if (IsPythonProjectFile(projectName) || IsPythonProjectFile(absolutePath))
+            {
+                if (absolutePath != null && File.Exists(absolutePath) && IsInsideSolution(absolutePath, solutionDirectory))
+                {
+                    resolution.Targets.Add(CreatePythonTarget(absolutePath));
+                    return resolution;
+                }
+
+                if (matchedProjects != null)
+                {
+                    foreach (SolutionProjectSnapshot project in matchedProjects)
+                    {
+                        if (!IsPythonProjectFile(project.FullName) || string.IsNullOrEmpty(project.FullName) || !File.Exists(project.FullName))
+                            continue;
+
+                        resolution.Targets.Add(new PythonBuildTarget(
+                            Path.GetDirectoryName(project.FullName),
+                            project.FullName,
+                            project.Name,
+                            project.UniqueName));
+                        return resolution;
+                    }
+                }
+
+                resolution.Error = $"Project '{projectName}' not found in the open solution.";
+                return resolution;
+            }
+
+            if (absolutePath != null && File.Exists(absolutePath) && IsPythonProjectMarkerFile(Path.GetFileName(absolutePath)))
+            {
+                string markerDirectory = Path.GetDirectoryName(absolutePath);
+                if (!string.IsNullOrEmpty(markerDirectory) && IsInsideSolution(markerDirectory, solutionDirectory))
+                {
+                    resolution.Targets.Add(new PythonBuildTarget(markerDirectory, null, Path.GetFileName(markerDirectory)));
+                    return resolution;
+                }
+            }
+
+            // A .pyproj loaded in the solution is matched by its project name, not only by its file path.
+            if (matchedProjects != null)
+            {
+                foreach (SolutionProjectSnapshot project in matchedProjects)
+                {
+                    if (!IsPythonProjectFile(project.FullName) || string.IsNullOrEmpty(project.FullName) || !File.Exists(project.FullName))
+                        continue;
+
+                    resolution.Targets.Add(new PythonBuildTarget(
+                        Path.GetDirectoryName(project.FullName),
+                        project.FullName,
+                        project.Name,
+                        project.UniqueName));
+                    return resolution;
+                }
+            }
+
+            if (absolutePath != null && Directory.Exists(absolutePath) && IsInsideSolution(absolutePath, solutionDirectory) &&
+                (HasPythonProjectMarkers(absolutePath) || HasPythonSourceFiles(absolutePath)))
+            {
+                string label = Path.GetFileName(absolutePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                resolution.Targets.Add(new PythonBuildTarget(absolutePath, null, label));
+            }
+
+            return resolution;
+        }
+
+        /// <summary>A solution with only .pyproj projects is checked folder by folder; a mixed solution keeps the MSBuild build.</summary>
+        private static PythonTargetResolution ResolvePythonTargetsOfSolution(IReadOnlyList<SolutionProjectSnapshot> solutionProjects)
+        {
+            var resolution = new PythonTargetResolution();
+            if (solutionProjects == null || solutionProjects.Count == 0)
+                return resolution;
+
+            if (solutionProjects.Any(p => IsMSBuildProjectFile(p.FullName)))
+                return resolution;
+
+            var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (SolutionProjectSnapshot project in solutionProjects)
+            {
+                string fullName = project.FullName;
+                if (!IsPythonProjectFile(fullName) || string.IsNullOrEmpty(fullName) || !File.Exists(fullName))
+                    continue;
+
+                string directory = Path.GetDirectoryName(fullName);
+                if (string.IsNullOrEmpty(directory) || !directories.Add(directory))
+                    continue;
+
+                resolution.Targets.Add(new PythonBuildTarget(directory, fullName, project.Name ?? Path.GetFileNameWithoutExtension(fullName), project.UniqueName));
+            }
+
+            return resolution;
+        }
+
+        private static List<SolutionProjectSnapshot> SnapshotProjects(IEnumerable<Project> projects)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var snapshots = new List<SolutionProjectSnapshot>();
+            if (projects == null)
+                return snapshots;
+
+            foreach (Project project in projects)
+            {
+                string fullName = ProjectFinder.SafeName(project, ProjectField.FullName);
+                snapshots.Add(new SolutionProjectSnapshot(
+                    ProjectFinder.SafeName(project, ProjectField.Name),
+                    ProjectFinder.SafeName(project, ProjectField.UniqueName),
+                    fullName));
+            }
+
+            return snapshots;
+        }
+
+        private static List<SolutionProjectSnapshot> CollectProjectSnapshots(DTE2 dte)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var snapshots = new List<SolutionProjectSnapshot>();
+            foreach (Project project in dte.Solution.Projects)
+                CollectProjectSnapshotsRecursive(project, snapshots);
+            return snapshots;
+        }
+
+        private static void CollectProjectSnapshotsRecursive(Project project, List<SolutionProjectSnapshot> snapshots)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (project == null)
+                return;
+
+            if (ProjectFinder.IsSolutionFolder(project))
+            {
+                try
+                {
+                    foreach (ProjectItem item in project.ProjectItems)
+                    {
+                        if (item?.SubProject != null)
+                            CollectProjectSnapshotsRecursive(item.SubProject, snapshots);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Debug($"BuildSolution: cannot enumerate a solution folder: {ex.Message}");
+                }
+
+                return;
+            }
+
+            string fullName = ProjectFinder.SafeName(project, ProjectField.FullName);
+            if (!string.IsNullOrEmpty(fullName))
+            {
+                snapshots.Add(new SolutionProjectSnapshot(
+                    ProjectFinder.SafeName(project, ProjectField.Name),
+                    ProjectFinder.SafeName(project, ProjectField.UniqueName),
+                    fullName));
+            }
+        }
+
+        /// <summary>
+        /// VS Open Folder: no .sln, so the opened folder is checked when it holds a Python project or .py files.
+        /// </summary>
+        private static PythonTargetResolution ResolvePythonTargetsOfOpenedFolder(string solutionDirectory)
+        {
+            var resolution = new PythonTargetResolution();
+            if (string.IsNullOrEmpty(solutionDirectory) || !Directory.Exists(solutionDirectory))
+                return resolution;
+
+            if (HasPythonProjectMarkers(solutionDirectory) || HasPythonSourceFiles(solutionDirectory))
+            {
+                string label = Path.GetFileName(solutionDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                resolution.Targets.Add(new PythonBuildTarget(solutionDirectory, null, label));
+            }
+
+            return resolution;
+        }
+
+        private async Task<object> RunPythonCheckAsync(
+            List<PythonBuildTarget> targets,
+            string solutionName,
+            string solutionPath,
+            string solutionDirectory,
+            int timeoutSeconds,
+            TimeSpan appliedTimeout,
+            CancellationToken cancellationToken)
+        {
+            var checker = new PythonBuildChecker(_pythonLocator, _pythonRunner);
+            var stopwatch = Stopwatch.StartNew();
+            var messages = new List<BuildMessage>();
+
+            int totalMessages = 0;
+            string configuration = null;
+            string toolError = null;
+            string note = null;
+            bool success = true;
+
+            foreach (PythonBuildTarget target in targets)
+            {
+                TimeSpan remaining = appliedTimeout - stopwatch.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    success = false;
+                    if (toolError == null)
+                        toolError = $"Python check timed out after {timeoutSeconds} second(s).";
+                    break;
+                }
+
+                PythonCheckResult result = await checker
+                    .CheckAsync(target, solutionDirectory, remaining, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (configuration == null)
+                    configuration = result.Configuration;
+
+                if (note == null)
+                    note = result.Note;
+
+                totalMessages += result.TotalMessages;
+                foreach (PythonCheckIssue issue in result.Messages)
+                {
+                    messages.Add(new BuildMessage
+                    {
+                        Code = issue.Code,
+                        Project = target.ProjectLabel,
+                        File = issue.File,
+                        Line = issue.Line,
+                        Column = issue.Column,
+                        Message = issue.Message
+                    });
+                }
+
+                if (result.Success)
+                    continue;
+
+                success = false;
+                if (toolError == null && !string.IsNullOrEmpty(result.ErrorMessage))
+                    toolError = result.ErrorMessage;
+            }
+
+            if (messages.Count > MaxReportedErrors)
+                messages.RemoveRange(MaxReportedErrors, messages.Count - MaxReportedErrors);
+
+            string errorMessage = null;
+            if (!success)
+            {
+                if (totalMessages > 0 && !string.IsNullOrEmpty(toolError))
+                    errorMessage = $"Python check failed with {totalMessages} error(s). {toolError}";
+                else if (totalMessages > 0)
+                    errorMessage = $"Python check failed with {totalMessages} error(s).";
+                else
+                    errorMessage = toolError ?? "Python check failed.";
+            }
+
+            PythonBuildTarget singleTarget = targets.Count == 1 ? targets[0] : null;
+
+            return new BuildSolutionResponse
+            {
+                Success = success,
+                SolutionName = solutionName,
+                SolutionPath = solutionPath,
+                ProjectName = singleTarget?.ProjectLabel,
+                ProjectUniqueName = singleTarget?.ProjectUniqueName,
+                Configuration = configuration,
+                TimeoutSecondsApplied = timeoutSeconds,
+                Messages = messages,
+                ErrorMessage = errorMessage,
+                Note = note
+            };
+        }
+
+        private static PythonBuildTarget CreatePythonTarget(string pyProjectPath)
+        {
+            return new PythonBuildTarget(
+                Path.GetDirectoryName(pyProjectPath),
+                pyProjectPath,
+                Path.GetFileNameWithoutExtension(pyProjectPath));
+        }
+
+        private static bool HasProjectExtension(string path, string[] extensions)
+        {
+            if (string.IsNullOrEmpty(path))
+                return false;
+
+            foreach (string extension in extensions)
+            {
+                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsMSBuildProjectFile(string path) => HasProjectExtension(path, MSBuildProjectExtensions);
+
+        internal static bool IsSolutionFile(string path) => HasProjectExtension(path, SolutionFileExtensions);
+
+        private static bool IsPythonProjectFile(string path)
+            => !string.IsNullOrEmpty(path) && path.EndsWith(".pyproj", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsPythonProjectMarkerFile(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                return false;
+
+            foreach (string marker in PythonProjectMarkerFiles)
+            {
+                if (string.Equals(fileName, marker, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasPythonProjectMarkers(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return false;
+
+            try
+            {
+                foreach (string marker in PythonProjectMarkerFiles)
+                {
+                    if (File.Exists(Path.Combine(directory, marker)))
+                        return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Debug($"BuildSolution: cannot look for Python project files in '{directory}': {ex.Message}");
+            }
+
+            return false;
+        }
+
+        private static bool HasPythonSourceFiles(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return false;
+
+            try
+            {
+                return Directory.GetFiles(directory, "*.py", SearchOption.TopDirectoryOnly).Length > 0;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Debug($"BuildSolution: cannot list the .py files of '{directory}': {ex.Message}");
+                return false;
+            }
+        }
+
+        private static string TryGetAbsolutePath(string path, string solutionDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            try
+            {
+                if (Path.IsPathRooted(path))
+                    return Path.GetFullPath(path);
+
+                return string.IsNullOrEmpty(solutionDirectory) ? null : Path.GetFullPath(Path.Combine(solutionDirectory, path));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static bool IsInsideSolution(string path, string solutionDirectory)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(solutionDirectory))
+                return false;
+
+            try
+            {
+                string solution = Path.GetFullPath(solutionDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string candidate = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                return string.Equals(candidate, solution, StringComparison.OrdinalIgnoreCase)
+                    || candidate.StartsWith(solution + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
@@ -632,7 +1153,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
+                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -641,7 +1162,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["project_name"] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its .csproj (relative to the solution or absolute). Omit it to build the whole solution."
+                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its project file (.csproj, .vbproj, .fsproj, .vcxproj, .pyproj) or Python folder (relative to the solution or absolute). Omit it to build the whole solution."
                         }
                     },
                     Required = new List<string>()
@@ -685,6 +1206,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
         public string ErrorMessage { get; set; }
+
+        /// <summary>Limit notice of a Python check that is incomplete but not failed.</summary>
+        [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+        public string Note { get; set; }
 
         [JsonProperty("build_messages")]
         public List<BuildMessage> Messages { get; set; } = new List<BuildMessage>();

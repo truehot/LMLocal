@@ -125,5 +125,24 @@ namespace LMLocal.Tests.Unit.Infrastructure
             b.EnableDebuggerContext = false;
             Assert.That(a.Equals(b), Is.True);
         }
+
+        [Test]
+        public void AppSettings_Equals_IncludesTheSkillsSetting()
+        {
+            var a = new AppSettings();
+            var b = new AppSettings();
+
+            Assert.That(a.Skills, Is.EqualTo("auto"), "every skills folder is used by default");
+            Assert.That(a.Equals(b), Is.True);
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.Skills = "off";
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.Skills = "AUTO";
+            Assert.That(a.Equals(b), Is.True, "the setting is compared without case");
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+        }
     }
 }

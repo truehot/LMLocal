@@ -57,7 +57,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
         {
             var config = await _manager.GetAsync();
 
-            Assert.That(config.McpApprovalMode, Is.EqualTo(McpApprovalModes.Ask), "a new installation asks on the first card");
+            Assert.That(config.McpApprovalMode, Is.EqualTo(ToolApprovalModes.Ask), "a new installation asks on the first card");
         }
 
         [Test]
@@ -67,7 +67,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             var config = await _manager.GetAsync();
 
-            Assert.That(config.McpApprovalMode, Is.EqualTo(McpApprovalModes.Allow), "every tool ran without a card there");
+            Assert.That(config.McpApprovalMode, Is.EqualTo(ToolApprovalModes.Allow), "every tool ran without a card there");
             Assert.That(config.EnableMcp, Is.True);
         }
 
@@ -90,7 +90,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             var config = await _manager.GetAsync();
 
-            Assert.That(config.McpApprovalMode, Is.EqualTo(McpApprovalModes.Ask));
+            Assert.That(config.McpApprovalMode, Is.EqualTo(ToolApprovalModes.Ask));
         }
 
         [Test]
@@ -100,7 +100,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             var config = await _manager.GetAsync();
 
-            Assert.That(config.McpApprovalMode, Is.EqualTo(McpApprovalModes.Ask));
+            Assert.That(config.McpApprovalMode, Is.EqualTo(ToolApprovalModes.Ask));
         }
 
         [Test]
@@ -129,7 +129,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             var written = JObject.Parse(Read());
 
-            Assert.That((string)written["McpApprovalMode"], Is.EqualTo(McpApprovalModes.Allow),
+            Assert.That((string)written["McpApprovalMode"], Is.EqualTo(ToolApprovalModes.Allow),
                 "the file that had no value keeps the behaviour it had");
         }
 

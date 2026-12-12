@@ -23,5 +23,8 @@
 
         /// <summary>Optional data for the UI only, set on the end of a call whose result the UI renders.</summary>
         public object UiData { get; set; }
+
+        /// <summary>Code the call runs, set on <see cref="SessionMessageType.StreamToolCode"/>.</summary>
+        public string Code { get; set; }
     }
 }

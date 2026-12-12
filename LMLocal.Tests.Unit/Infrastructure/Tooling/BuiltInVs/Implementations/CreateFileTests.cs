@@ -67,6 +67,62 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 _snapshotMock.Object, _syntaxFactoryMock.Object);
         }
 
+        /// <summary>Resolves a path that does not exist yet, so that even a .csproj is a new file.</summary>
+        private void SetupNewFile(string relativePath, string absolutePath)
+        {
+            string resolvedPath = absolutePath;
+            _pathResolverMock
+                .Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath))
+                .Returns(true);
+            _pathResolverMock
+                .Setup(p => p.IsPathInsideDirectory(absolutePath, SolutionDir))
+                .Returns(true);
+            string relative = relativePath;
+            _pathResolverMock
+                .Setup(p => p.TryGetRelativePath(absolutePath, SolutionDir, out relative))
+                .Returns(true);
+            _fileSystemMock.Setup(f => f.FileExists(absolutePath)).Returns(false);
+            _fileSystemMock.Setup(f => f.ValidateFilePath(absolutePath));
+        }
+
+        // ── A new project or solution file is invisible to Visual Studio ────────
+
+        [Test]
+        public async Task Create_NewProjectFile_NotesThatVisualStudioDoesNotSeeIt()
+        {
+            SetupNewFile("NewProject.csproj", @"C:\solution\NewProject.csproj");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                filePath: "NewProject.csproj", content: "<Project></Project>"));
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.EqualTo("Visual Studio does not see this file until the user adds it to the solution."));
+        }
+
+        [Test]
+        public async Task Create_NewSolutionFile_NotesThatVisualStudioDoesNotSeeIt()
+        {
+            SetupNewFile("NewSolution.sln", @"C:\solution\NewSolution.sln");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                filePath: "NewSolution.sln", content: "Microsoft Visual Studio Solution File"));
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.Contain("adds it to the solution"));
+        }
+
+        [Test]
+        public async Task Create_RegularSourceFile_HasNoProjectNote()
+        {
+            var result = await _tool.ExecuteAsync(CreateParams());
+
+            var resp = result as CreateFileResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.Null);
+        }
+
         private static Dictionary<string, object> CreateParams(
             string filePath = FilePath, string content = FileContent)
         {
@@ -212,7 +268,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var resp = result as CreateFileResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("Invalid file path"));
+            Assert.That(resp.ErrorMessage, Does.Contain("Invalid path in 'file_path'"));
         }
 
         [Test]
@@ -383,7 +439,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var resp = result as CreateFileResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("Source file not found"));
+            Assert.That(resp.ErrorMessage, Does.Contain("File not found"));
 
             _fileSystemMock.Verify(f => f.CopyFileAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -401,19 +457,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var resp = result as CreateFileResponse;
             Assert.That(resp.Success, Is.False);
             Assert.That(resp.ErrorMessage, Does.Contain("outside the solution directory"));
-        }
-
-        [Test]
-        public async Task ExecuteAsync_CopyFromSourceIsDirectory_ReturnsError()
-        {
-            SetupCopySource();
-            _fileSystemMock.Setup(f => f.DirectoryExists(AbsoluteSourcePath)).Returns(true);
-
-            var result = await _tool.ExecuteAsync(CreateCopyParams());
-
-            var resp = result as CreateFileResponse;
-            Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("directory"));
         }
 
         [Test]
@@ -874,6 +917,69 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 Assert.That(resp.Success, Is.True, resp.ErrorMessage);
                 Assert.That(File.ReadAllBytes(Path.Combine(tempDir, "bom.json")),
                     Is.EqualTo(BuildUtf8BomCrlfBytes("{}")), "utf-8-bom must write the UTF-8 preamble");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        private static CreateFile CreateToolWithRealSyntaxChecker(string solutionDir)
+        {
+            var vsMock = new Mock<IVsDependencies>();
+            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
+            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(solutionDir);
+
+            return new CreateFile(vsMock.Object, new PathResolver(), new DefaultFileSystem(),
+                new Mock<ISnapshotManager>().Object, new SyntaxCheckerFactory());
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealSyntaxChecker_ReportsCppStructuralError()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCppSyntaxTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealSyntaxChecker(tempDir);
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "broken.cpp",
+                    ["content"] = "void f() {\n    const char* s = \"abc\n}"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+                Assert.That(resp.SyntaxErrors, Is.Not.Null);
+                Assert.That(resp.SyntaxErrors[0], Does.StartWith("CPP-STRING: Line 2"));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public async Task ExecuteAsync_RealSyntaxChecker_AcceptsValidCpp()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LMLocalCppSyntaxTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var tool = CreateToolWithRealSyntaxChecker(tempDir);
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object>
+                {
+                    ["file_path"] = "main.cpp",
+                    ["content"] = "#include <vector>\n#define BEGIN {\nint main() { return 0; } // } {\n"
+                });
+
+                var resp = result as CreateFileResponse;
+                Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+                Assert.That(resp.SyntaxErrors, Is.Null);
             }
             finally
             {

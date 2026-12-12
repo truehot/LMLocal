@@ -130,6 +130,14 @@
                     </svg>
                     MCP Extensions...
                 </button>
+                <button data-action="scripts-settings">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px; flex-shrink: 0;">
+                        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                        <path d="M6.5 5.5c-1 0-1.2.6-1.2 1.3s-.4 1.2-1.1 1.2c.7 0 1.1.5 1.1 1.2s.2 1.3 1.2 1.3" />
+                        <path d="M9.5 5.5c1 0 1.2.6 1.2 1.3s.4 1.2 1.1 1.2c-.7 0-1.1.5-1.1 1.2s-.2 1.3-1.2 1.3" />
+                    </svg>
+                    C# Scripts...
+                </button>
                 <button data-action="open-fim">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px; flex-shrink: 0;">
                         <path d="M2 4.5l3 3-3 3.5" />
@@ -464,6 +472,20 @@
                                 <option value="agents">AGENTS.md</option>
                                 <option value="claude">CLAUDE.md</option>
                                 <option value="copilot">.github/copilot-instructions.md</option>
+                            </select>
+                        </div>
+                        <div class="settings-group">
+                            <label for="settings-skills" class="settings-label">Skills</label>
+                            <span class="settings-description">
+                                Folders searched for skills you call in the chat with <code>/name</code>: every folder below the solution folder that holds a <code>SKILL.md</code> file. The skill text comes from the repository: use it only with code you trust.
+                            </span>
+                            <select id="settings-skills" name="Skills" data-setting="Skills" class="settings-select">
+                                <option value="off">Off</option>
+                                <option value="auto">Auto (all folders)</option>
+                                <option value="lmlocal">.lmlocal/skills</option>
+                                <option value="claude">.claude/skills</option>
+                                <option value="copilot">.github/skills</option>
+                                <option value="agents">.agents/skills</option>
                             </select>
                         </div>
                         <div class="settings-group">
@@ -829,6 +851,85 @@
         <div class="modal-footer">
             <button type="button" id="mcp-dialog-cancel" class="btn-secondary">Cancel</button>
             <button type="button" id="mcp-dialog-confirm" class="btn-primary">Save</button>
+        </div>
+    </dialog>
+
+    <dialog id="scripts-settings-dialog">
+        <div class="modal-header">C# Scripts (Beta)</div>
+        <div class="modal-body">
+            <form id="scripts-settings-form">
+                <div class="settings-group checkbox-group">
+                    <label class="checkbox-container">
+                        <input type="checkbox" data-setting="EnableScripts" id="scripts-dialog-enable-checkbox">
+                        <span class="checkbox-content-wrapper">
+                            <span class="checkbox-title">Let the AI run C# scripts</span>
+                            <span class="checkbox-description">
+                                The AI can write a short C# script to count, group or measure something and run it in an isolated process with no network and no direct file access. Turning this on checks that the isolation works on this computer. Scripts also need <strong>Enable built-in AI tools (write/modify)</strong> in Settings, like building and running tests.
+                            </span>
+                        </span>
+                    </label>
+                </div>
+                <div id="scripts-dialog-config-container" class="mcp-sub-group" style="display: none;">
+                    <div class="settings-group">
+                        <span class="settings-label">Isolation</span>
+                        <div class="scripts-sandbox-row">
+                            <span id="scripts-dialog-sandbox-status" class="mcp-badge"></span>
+                            <button type="button" id="scripts-dialog-check-btn" class="btn-secondary btn-small">Check</button>
+                            <button type="button" id="scripts-dialog-reset-btn" class="btn-secondary btn-small" title="Delete the isolation profile and the saved script results, then set the isolation up again">Reset</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <label for="scripts-dialog-approval-mode" class="settings-label">Script runs</label>
+                        <span class="settings-description">
+                            When the AI runs a script: ask on every run, ask once per session, or run it without asking. Sub-agents can run scripts only with <strong>Allow all</strong>.
+                        </span>
+                        <select id="scripts-dialog-approval-mode" data-setting="ApprovalMode" class="settings-select">
+                            <option value="ask">Ask every time</option>
+                            <option value="session">Ask once per session</option>
+                            <option value="allow">Allow all</option>
+                        </select>
+                    </div>
+                    <div class="settings-group">
+                        <label for="scripts-dialog-folder-preset" class="settings-label">Saved scripts folder</label>
+                        <span class="settings-description">
+                            Folder with saved .cs scripts the AI can list, read and run via <code>script_files</code> and <code>run_csharp_script</code>. Created on Save if it does not exist. Scripts in a solution folder come from the repository: use only with code you trust.
+                        </span>
+                        <select id="scripts-dialog-folder-preset" class="settings-select">
+                            <option value="">Off (none)</option>
+                            <option value="auto">Auto (first folder found)</option>
+                            <option value=".lmlocal/scripts">.lmlocal/scripts (in solution)</option>
+                            <option value=".claude/scripts">.claude/scripts (in solution)</option>
+                            <option value=".github/scripts">.github/scripts (in solution)</option>
+                            <option value=".agents/scripts">.agents/scripts (in solution)</option>
+                            <option value="custom">Custom folder...</option>
+                        </select>
+                        <div id="scripts-dialog-custom-folder-row" class="scripts-folder-row" style="display: none;">
+                            <input type="text" id="scripts-dialog-folder" class="settings-input" placeholder="C:\Scripts or Tools/Scripts">
+                            <button type="button" id="scripts-dialog-browse-btn" class="btn-secondary btn-small">Browse...</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <label for="scripts-dialog-read-folders" class="settings-label">Read-only folders</label>
+                        <span class="settings-description">
+                            One <code>alias = folder</code> or just a folder per line; a script reads them as <code>alias:file</code>. Without an alias the folder name is used, or <code>parent_folder</code> when it repeats. An optional <code> # comment</code> after the path tells the AI what the folder holds. Inside LMLocalChat only the log folders are allowed.
+                        </span>
+                        <textarea id="scripts-dialog-read-folders" data-setting="ReadFolders" rows="5" spellcheck="false"></textarea>
+                    </div>
+                    <div class="settings-group">
+                        <label for="scripts-dialog-timeout" class="settings-label">Time limit, seconds</label>
+                        <input type="number" id="scripts-dialog-timeout" data-setting="TimeoutSeconds" class="settings-input" min="5" max="600" step="1">
+                    </div>
+                    <div class="settings-group">
+                        <label for="scripts-dialog-memory" class="settings-label">Memory limit, MB</label>
+                        <input type="number" id="scripts-dialog-memory" data-setting="MemoryLimitMb" class="settings-input" min="64" max="4096" step="64">
+                    </div>
+                </div>
+                <pre id="scripts-dialog-error" class="mcp-log-output" style="display: none;"></pre>
+            </form>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="scripts-dialog-cancel" class="btn-secondary">Cancel</button>
+            <button type="button" id="scripts-dialog-confirm" class="btn-primary">Save</button>
         </div>
     </dialog>
 

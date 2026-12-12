@@ -1,4 +1,5 @@
 using LMLocal.Core.Common;
+using LMLocal.Core.Models;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit
@@ -148,6 +149,72 @@ namespace LMLocal.Tests.Unit
         public void Flatten_ReturnsEmptyValuesUnchanged(string value)
         {
             Assert.That(DebugStopText.Flatten(value), Is.EqualTo(value));
+        }
+
+        // ──────── language-specific types ────────
+
+        [TestCase("str")]
+        [TestCase("int")]
+        [TestCase("bool")]
+        [TestCase("float")]
+        [TestCase("NoneType")]
+        public void IsSimpleType_Python_AcceptsOnlyScalars(string type)
+        {
+            Assert.That(DebugStopText.IsSimpleType(type, DebugRuntimeFamily.Python), Is.True);
+        }
+
+        [TestCase("dict")]
+        [TestCase("list")]
+        [TestCase("MyClass")]
+        [TestCase("SyntaxError")]
+        [TestCase("bytes")]
+        public void IsSimpleType_Python_RejectsEverythingElse(string type)
+        {
+            Assert.That(DebugStopText.IsSimpleType(type, DebugRuntimeFamily.Python), Is.False,
+                "printing a container or an object would run repr inside the debugged process");
+        }
+
+        [TestCase("int")]
+        [TestCase("unsigned __int64")]
+        [TestCase("unsigned long long")]
+        [TestCase("const double")]
+        [TestCase("  const   unsigned   int  ")]
+        [TestCase("size_t")]
+        [TestCase("__int64")]
+        public void IsSimpleType_Native_AcceptsBuiltInNumbers(string type)
+        {
+            Assert.That(DebugStopText.IsSimpleType(type, DebugRuntimeFamily.Native), Is.True);
+        }
+
+        [TestCase("Matrix *")]
+        [TestCase("const Matrix &")]
+        [TestCase("std::string")]
+        [TestCase("unsigned __int64 *")]
+        [TestCase("MyClass")]
+        [TestCase("int []")]
+        public void IsSimpleType_Native_RejectsPointersReferencesAndClasses(string type)
+        {
+            Assert.That(DebugStopText.IsSimpleType(type, DebugRuntimeFamily.Native), Is.False);
+        }
+
+        [TestCase("int")]
+        [TestCase("str")]
+        [TestCase("unsigned __int64")]
+        public void IsSimpleType_UnknownLanguage_RejectsEverything(string type)
+        {
+            Assert.That(DebugStopText.IsSimpleType(type, DebugRuntimeFamily.Unknown), Is.False,
+                "an unknown runtime must not be evaluated at all");
+        }
+
+        [Test]
+        public void IsSimpleType_WithoutLanguage_KeepsTheManagedRules()
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(DebugStopText.IsSimpleType("System.Int32"), Is.True);
+                Assert.That(DebugStopText.IsSimpleType("str"), Is.False);
+                Assert.That(DebugStopText.IsSimpleType("unsigned __int64"), Is.False);
+            });
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Linq;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent;
 using NUnit.Framework;
 
@@ -118,12 +119,71 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(SearchQueryFallback.Create(text).Kind, Is.Not.EqualTo(SearchFallbackKind.StrayQuoteRemoved));
         }
 
+        // Seen in subagent logs: a task text escaped as JSON was searched literally and matched nothing.
+        [TestCase("Description = \\\"Builds", "Description = \"Builds")]
+        [TestCase("ChatHistory\\\\", "ChatHistory\\")]
+        [TestCase("Foo(\\\"", "Foo(\"")]
+        public void Create_JsonEscapedText_UnescapesOneLevel(string text, string expected)
+        {
+            var f = SearchQueryFallback.Create(text);
+
+            Assert.That(f.Kind, Is.EqualTo(SearchFallbackKind.JsonUnescaped));
+            Assert.That(f.Terms, Is.EqualTo(new[] { expected }));
+        }
+
+        [Test]
+        public void Create_WholeTextQuoted_IsUnquotedBeforeUnescaping()
+        {
+            var f = SearchQueryFallback.Create("\"a \\\"b\\\"\"");
+
+            Assert.That(f.Kind, Is.EqualTo(SearchFallbackKind.Unquoted));
+            Assert.That(f.Terms, Is.EqualTo(new[] { "a \"b\"" }));
+        }
+
+        [Test]
+        public void Create_BackslashOfNoJsonEscape_HasNoFallback()
+        {
+            Assert.That(SearchQueryFallback.Create(@"Docs\*.md").HasTerms, Is.False);
+        }
+
+        // A path segment after a backslash is not JSON escaping: the search would look for a line break or a tab.
+        [TestCase(@"Docs\run_tests.md")]
+        [TestCase(@"bin\net472")]
+        [TestCase(@"src\tools")]
+        [TestCase(@"Scripts\/x")]
+        public void Create_OnlyOtherJsonEscapeSequences_HasNoFallback(string text)
+        {
+            Assert.That(SearchQueryFallback.Create(text).HasTerms, Is.False);
+        }
+
+        [Test]
+        public void Create_QuoteEscapeWithLineBreakEscape_UnescapesBoth()
+        {
+            var f = SearchQueryFallback.Create(@"Text = \""a\nb\""");
+
+            Assert.That(f.Kind, Is.EqualTo(SearchFallbackKind.JsonUnescaped));
+            Assert.That(f.Terms, Is.EqualTo(new[] { "Text = \"a\nb\"" }));
+        }
+
         [Test]
         public void BuildNote_StrayQuote_MentionsRemovedQuote()
         {
             var note = SearchQueryFallback.Create("new Foo(\"").BuildNote(2);
 
             Assert.That(note, Does.Contain("unpaired double quote").And.Contain("'new Foo('").And.Contain("not for the original text"));
+        }
+
+        [Test]
+        public void BuildNote_JsonUnescaped_MentionsEscapingAndTheUnescapedTerm()
+        {
+            var f = SearchQueryFallback.Create("Description = \\\"Builds");
+
+            var found = f.BuildNote(1);
+            var none = f.BuildNote(0);
+
+            Assert.That(found, Does.Contain("looks JSON-escaped").And.Contain("'Description = \"Builds'").And.Contain("not for the original text"));
+            Assert.That(found.Count(c => c == (char)92), Is.EqualTo(4), "the escaping examples in the note must not be escaped twice");
+            Assert.That(none, Does.Contain("found no matches either"));
         }
 
         [Test]

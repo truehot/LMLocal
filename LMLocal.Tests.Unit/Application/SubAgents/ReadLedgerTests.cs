@@ -244,5 +244,45 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(rule, Is.EqualTo(ReadResolveRule.Covered));
             Assert.That(resolved, Is.EqualTo(new LineRange(10, 20)));
         }
+
+        [Test]
+        public void TryResolve_WholeFileMarkerAfterWindowRead_IsExtended_WhenUnreadLinesAreUnlimited()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 200, totalLines: 748));
+
+            Assert.That(ledger.TryResolve("src/Big.cs", new LineRange(1, 748), out _, out var resolved, out var rule, int.MaxValue), Is.True);
+            Assert.That(rule, Is.EqualTo(ReadResolveRule.ExtendedWithinFile));
+            Assert.That(resolved, Is.EqualTo(new LineRange(1, 748)));
+        }
+
+        [Test]
+        public void TryResolve_WholeFileMarkerAfterWindowRead_IsNotResolved_WithTheDefaultLimit()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 200, totalLines: 748));
+
+            Assert.That(ledger.TryResolve("src/Big.cs", new LineRange(1, 748), out _), Is.False);
+        }
+
+        [Test]
+        public void TryResolve_UnlimitedUnreadLines_StillRequireTheMarkerToStartInARead()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 200, totalLines: 748));
+
+            Assert.That(ledger.TryResolve("src/Big.cs", new LineRange(250, 748), out _, out _, out _, int.MaxValue), Is.False);
+        }
+
+        [Test]
+        public void TryResolve_UnlimitedUnreadLines_MarkerPastTheEndOfFile_IsClampedToTotalLines()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 200, totalLines: 748));
+
+            Assert.That(ledger.TryResolve("src/Big.cs", new LineRange(1, 900), out _, out var resolved, out var rule, int.MaxValue), Is.True);
+            Assert.That(rule, Is.EqualTo(ReadResolveRule.ExtendedWithinFile));
+            Assert.That(resolved, Is.EqualTo(new LineRange(1, 748)));
+        }
     }
 }

@@ -1,9 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
+using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Moq;
@@ -63,7 +66,17 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             var tool = new ReadFileLines(Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
 
-            Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "start_line", "end_line", "files" }));
+            Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "start_line", "end_line", "files", "read_until" }));
+        }
+
+        [Test]
+        public void ScriptFiles_PositionalOrderIsUnchanged()
+        {
+            var tool = new ScriptFiles(
+                Mock.Of<IScriptsConfigManager>(), Mock.Of<IScriptSandbox>(), Mock.Of<IVsDependencies>(), Mock.Of<IChatPersistenceService>());
+
+            Assert.That(PositionalOrder(tool.GetToolInfo()),
+                Is.EqualTo(new[] { "action", "name", "start_line", "end_line", "filter" }));
         }
 
         [Test]

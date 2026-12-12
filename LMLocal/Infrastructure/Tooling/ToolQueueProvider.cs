@@ -130,7 +130,8 @@ namespace LMLocal.Infrastructure.Tooling
                     if (def == null || string.IsNullOrWhiteSpace(def.Name))
                         continue;
 
-                    if (allowedNames.Contains(def.Name))
+                    // A SubAgent cannot show a confirmation card, so a tool that waits for one is left out.
+                    if (allowedNames.Contains(def.Name) && !_builtInTools.RequiresConfirmation(def.Name))
                         definitions.Add(def);
                 }
             }

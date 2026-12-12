@@ -14,16 +14,19 @@ using Newtonsoft.Json.Linq;
 namespace LMLocal.Infrastructure.Persistence
 {
     /// <summary>
-    /// Writes the decision of every tool call to monthly JSON Lines files under
-    /// <c>%LOCALAPPDATA%\&lt;app&gt;\McpApprovals</c>.
+    /// Writes the decision of every tool call to monthly JSON Lines files under <c>%LOCALAPPDATA%\&lt;app&gt;\Approvals</c>,
+    /// one file per journal: MCP tools and C# scripts.
     /// </summary>
-    internal sealed class McpApprovalJournal : IToolApprovalJournal
+    internal sealed class ToolApprovalJournal : IToolApprovalJournal
     {
         /// <summary>Folder under the app data directory that holds the approval files.</summary>
-        internal const string FolderName = "McpApprovals";
+        internal const string FolderName = "Approvals";
 
-        /// <summary>Suffix of a monthly file: <c>202611_mcp-approvals.jsonl</c>.</summary>
-        internal const string FileSuffix = "_mcp-approvals.jsonl";
+        /// <summary>Suffix of a monthly file of MCP tool calls: <c>202611_mcp-approvals.jsonl</c>.</summary>
+        internal const string McpFileSuffix = "_mcp-approvals.jsonl";
+
+        /// <summary>Suffix of a monthly file of C# script runs: <c>202611_script-approvals.jsonl</c>.</summary>
+        internal const string ScriptFileSuffix = "_script-approvals.jsonl";
 
         private const string TimestampField = "ts";
         private const string SolutionDirField = "solution_dir";
@@ -33,6 +36,7 @@ namespace LMLocal.Infrastructure.Persistence
         private const string ModeField = "mode";
         private const string DecisionField = "decision";
         private const string ArgsField = "args";
+        private const string CodeSha256Field = "code_sha256";
 
         private readonly IFileSystem _fileSystem;
         private readonly IFileLockManager _fileLockManager;
@@ -40,7 +44,7 @@ namespace LMLocal.Infrastructure.Persistence
         private readonly Func<string> _solutionDirectory;
         private readonly string _directory;
 
-        public McpApprovalJournal(
+        public ToolApprovalJournal(
             ISettingsManager settingsManager,
             IFileSystem fileSystem,
             IFileLockManager fileLockManager,
@@ -68,7 +72,7 @@ namespace LMLocal.Infrastructure.Persistence
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn($"McpApprovalJournal: failed to create the folder '{_directory}'", ex);
+                InternalLogger.Warn($"ToolApprovalJournal: failed to create the folder '{_directory}'", ex);
             }
         }
 
@@ -84,7 +88,7 @@ namespace LMLocal.Infrastructure.Persistence
             {
                 DateTime timestamp = entry.Timestamp == default(DateTime) ? _timeProvider.UtcNow : entry.Timestamp;
 
-                string filePath = Path.Combine(_directory, BuildFileName(timestamp));
+                string filePath = Path.Combine(_directory, BuildFileName(timestamp, entry.Journal));
                 byte[] data = Encoding.UTF8.GetBytes(BuildLine(entry, timestamp, CurrentSolutionDirectory()));
 
                 _fileSystem.EnsureDirectoryExistsForFile(filePath);
@@ -110,16 +114,18 @@ namespace LMLocal.Infrastructure.Persistence
             catch (Exception ex)
             {
                 // The journal is an audit trail: losing a line must never break the call that produced it.
-                InternalLogger.Warn("McpApprovalJournal: failed to append a decision", ex);
+                InternalLogger.Warn("ToolApprovalJournal: failed to append a decision", ex);
             }
         }
 
         /// <summary>
-        /// Name of the monthly file an entry belongs to: the UTC month of its timestamp.
+        /// Name of the monthly file an entry belongs to: the UTC month of its timestamp and its journal; an entry without a
+        /// journal goes to the MCP file.
         /// </summary>
-        internal static string BuildFileName(DateTime moment)
+        internal static string BuildFileName(DateTime moment, string journal)
         {
-            return moment.ToUniversalTime().ToString("yyyyMM", CultureInfo.InvariantCulture) + FileSuffix;
+            string suffix = string.Equals(journal, ToolApprovalJournals.Script, StringComparison.Ordinal) ? ScriptFileSuffix : McpFileSuffix;
+            return moment.ToUniversalTime().ToString("yyyyMM", CultureInfo.InvariantCulture) + suffix;
         }
 
         /// <summary>
@@ -141,6 +147,9 @@ namespace LMLocal.Infrastructure.Persistence
                 { DecisionField, entry.Decision },
                 { ArgsField, ParseArguments(entry.ArgumentsJson) }
             };
+
+            if (entry.CodeSha256 != null)
+                fields[CodeSha256Field] = entry.CodeSha256;
 
             return JsonConvert.SerializeObject(fields) + Environment.NewLine;
         }
@@ -178,7 +187,7 @@ namespace LMLocal.Infrastructure.Persistence
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn("McpApprovalJournal: failed to read the solution folder", ex);
+                InternalLogger.Warn("ToolApprovalJournal: failed to read the solution folder", ex);
                 return null;
             }
         }

@@ -1,5 +1,5 @@
 ﻿import { formatTokenStats } from '@app/lib/token.stats.js';
-import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, stopRunningTools } from '@app/chat/tool.status.js';
+import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, showToolCode as showToolCodeBlock, stopRunningTools } from '@app/chat/tool.status.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
 import { createToolApproval, removeToolApproval } from '@app/chat/tool.approval.js';
 
@@ -157,9 +157,12 @@ export function createAiMessage(container, highlightWorkerClient, currentPipelin
 
             removeToolApproval(elements.toolContainer, callId);
             // A sibling, not a child: the status line is an inline-flex row.
-            toolDiv.after(card);
+            const codeBlock = elements.toolContainer.querySelector(`.tool-code[data-tool-code-id="${callId}"]`);
+            (codeBlock || toolDiv).after(card);
             return true;
         },
+
+        showToolCode: (callId, code) => showToolCodeBlock(elements.toolContainer, callId, code),
 
         updateToolGroup: (groupId, completed, total) => {
             updateToolGroupStatus(elements.toolContainer, groupId, completed, total);

@@ -1,6 +1,15 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using Moq;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -319,6 +328,50 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(groups, Has.Count.EqualTo(1));
             Assert.That(groups[0].Definitions, Has.Count.EqualTo(1));
             Assert.That(groups[0].References, Has.Count.EqualTo(1));
+        }
+
+        #endregion
+        #region ExecuteAsync
+
+        [Test]
+        public async Task ExecuteAsync_FunctionAssignedToWindow_IsDefinitionOnFirstPage()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "GetSymbolInfoJsTests", Guid.NewGuid().ToString());
+            Directory.CreateDirectory(root);
+            try
+            {
+                File.WriteAllText(Path.Combine(root, "app.js"), string.Join("\n",
+                    "\"use strict\";",
+                    "",
+                    "import appManager from './app.manager.js';",
+                    "import appController from './app.controller.js';",
+                    "import './lm-api.js';",
+                    "",
+                    "window.lmInit = async () => {",
+                    "    await appController.setup();",
+                    "};",
+                    "",
+                    "window.lmInit();"));
+
+                var vs = new Mock<IVsDependencies>();
+                vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
+                vs.Setup(v => v.GetSolutionDirectory()).Returns(root);
+                var fileSystem = new DefaultFileSystem();
+                var tool = new GetSymbolInfoJs(vs.Object, new PathResolver(), Mock.Of<IVsSolutionFilesScanner>(), new SearchResultCache(), fileSystem, new JsConfigResolver(fileSystem));
+
+                var result = await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "lmInit", ["file_path"] = "app.js" });
+
+                var response = result as GetSymbolInfoJs.JsSymbolInfoResponse;
+                Assert.That(response, Is.Not.Null);
+                Assert.That(response.Success, Is.True, response.ErrorMessage);
+                var definitions = response.Files.SelectMany(file => file.Definitions ?? new List<GetSymbolInfoJs.JsDefinitionItem>()).ToList();
+                Assert.That(definitions.Any(d => Path.GetFileName(d.FilePath) == "app.js" && d.Line == 7 && d.DeclarationType == "assignment"), Is.True,
+                    string.Join(", ", definitions.Select(d => d.FilePath + ":" + d.Line + " " + d.DeclarationType)));
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
         }
 
         #endregion

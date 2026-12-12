@@ -23,16 +23,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
+        private readonly IToolPathResolver _toolPathResolver;
 
         public string ToolName => "format_document";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public FormatDocument(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem)
+        public FormatDocument(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
         }
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -91,13 +93,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (string.IsNullOrEmpty(solutionDir))
                 return ErrorResponse("Solution directory not available.");
 
-            if (!_pathResolver.TryResolveFilePath(filePathParam, solutionDir, out string absolutePath))
-                return ErrorResponse($"Cannot resolve file path: {filePathParam}");
+            ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                filePathParam, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+            if (!resolved.Success)
+                return ErrorResponse(resolved.Error);
 
-            if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                return ErrorResponse($"File '{absolutePath}' is outside the solution directory.");
-            if (!_fileSystem.FileExists(absolutePath))
-                return ErrorResponse($"File not found: {absolutePath}");
+            string absolutePath = resolved.AbsolutePath;
 
             var dte = _vsDependencies.GetDTE();
             if (dte == null)
@@ -113,6 +114,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 {
                     if (string.Equals(doc.FullName, absolutePath, StringComparison.OrdinalIgnoreCase))
                     {
+                        if (doc.Windows.Count == 0)
+                        {
+                            InternalLogger.Info($"format_document: '{absolutePath}' is loaded without a window (e.g. by the review window); opening a window to format it.");
+                            break;
+                        }
+
                         targetDocument = doc;
                         wasOpen = true;
                         break;

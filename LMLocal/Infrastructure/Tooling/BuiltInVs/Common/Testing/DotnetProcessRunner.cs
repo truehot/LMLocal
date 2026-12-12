@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 {
@@ -18,6 +19,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public string StdErr { get; set; }
         public bool Cancelled { get; set; }
         public bool TimedOut { get; set; }
+
+        /// <summary>
+        /// True when stdout or stderr exceeded the capture limit and its middle was dropped.
+        /// </summary>
+        public bool OutputTruncated { get; set; }
     }
 
     /// <summary>
@@ -26,7 +32,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
     internal static class DotnetProcessRunner
     {
         /// <summary>
-        /// Default cap (chars) for each of stdout/stderr. Beyond this the stream is truncated.
+        /// Default cap (chars) for each of stdout/stderr. Beyond this the middle of the stream is dropped.
         /// </summary>
         public const int DefaultMaxOutputSize = 1 * 1024 * 1024;
 
@@ -75,13 +81,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 
             using (var process = new Process { StartInfo = startInfo })
             {
-                var stdoutBuffer = new StringBuilder();
-                var stderrBuffer = new StringBuilder();
-                bool stdoutTruncated = false;
-                bool stderrTruncated = false;
+                var stdoutBuffer = new HeadTailBuffer(maxOutputSize);
+                var stderrBuffer = new HeadTailBuffer(maxOutputSize);
 
-                process.OutputDataReceived += (s, e) => AppendCapped(stdoutBuffer, e.Data, maxOutputSize, ref stdoutTruncated);
-                process.ErrorDataReceived += (s, e) => AppendCapped(stderrBuffer, e.Data, maxOutputSize, ref stderrTruncated);
+                process.OutputDataReceived += (s, e) => stdoutBuffer.AppendLine(e.Data);
+                process.ErrorDataReceived += (s, e) => stderrBuffer.AppendLine(e.Data);
 
                 try
                 {
@@ -131,38 +135,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                     catch (Exception ex) { InternalLogger.Warn("DotnetProcessRunner: WaitForExit flush failed", ex); }
                 }
 
-                string stdout = FinalizeOutput(stdoutBuffer, stdoutTruncated, maxOutputSize);
-                string stderr = FinalizeOutput(stderrBuffer, stderrTruncated, maxOutputSize);
                 int exitCode = process.HasExited ? process.ExitCode : -1;
 
                 return new DotnetProcessResult
                 {
                     ExitCode = cancelled || timedOut ? -1 : exitCode,
-                    StdOut = stdout,
-                    StdErr = stderr,
+                    StdOut = stdoutBuffer.ToString(),
+                    StdErr = stderrBuffer.ToString(),
                     Cancelled = cancelled,
-                    TimedOut = timedOut
+                    TimedOut = timedOut,
+                    OutputTruncated = stdoutBuffer.Truncated || stderrBuffer.Truncated
                 };
             }
-        }
-
-        private static void AppendCapped(StringBuilder buffer, string data, int maxOutputSize, ref bool truncated)
-        {
-            if (string.IsNullOrEmpty(data) || truncated) return;
-            if (buffer.Length + data.Length + Environment.NewLine.Length > maxOutputSize)
-            {
-                truncated = true;
-                return;
-            }
-            buffer.AppendLine(data);
-        }
-
-        private static string FinalizeOutput(StringBuilder buffer, bool truncated, int maxOutputSize)
-        {
-            string text = buffer.ToString();
-            return truncated
-                ? text + Environment.NewLine + $"[output truncated at {maxOutputSize} chars]"
-                : text;
         }
     }
 }

@@ -18,7 +18,8 @@ namespace LMLocal.Core.Common
             // Package managers / dependencies
             "node_modules", "packages", ".nuget", "bower_components",
             // Language / framework caches and generated folders
-            "__pycache__", ".venv", "venv", ".idea", ".next", ".angular", ".pytest_cache", "coverage"
+            "__pycache__", ".venv", "venv", ".idea", ".next", ".angular", ".pytest_cache", "coverage",
+            ".mypy_cache", ".ruff_cache", ".tox", ".nox"
         };
 
         // Excluded names grouped by length; a snapshot of _excludedDirectories, which is never modified after load.

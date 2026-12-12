@@ -23,7 +23,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
     /// never able to break the call it records.
     /// </summary>
     [TestFixture]
-    public class McpApprovalJournalTests
+    public class ToolApprovalJournalTests
     {
         private sealed class FakeLockManager : IFileLockManager
         {
@@ -38,7 +38,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         private InMemoryFileSystem _fileSystem;
-        private McpApprovalJournal _journal;
+        private ToolApprovalJournal _journal;
         private string _directory;
 
         [SetUp]
@@ -48,18 +48,18 @@ namespace LMLocal.Tests.Unit.Infrastructure
             _directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "LMLocalChat",
-                McpApprovalJournal.FolderName);
+                ToolApprovalJournal.FolderName);
 
             _journal = CreateJournal(new AppSettings { EnableChatLogging = false });
         }
 
-        private McpApprovalJournal CreateJournal(AppSettings settings, IFileSystem fileSystem = null, Func<string> solutionDirectory = null)
+        private ToolApprovalJournal CreateJournal(AppSettings settings, IFileSystem fileSystem = null, Func<string> solutionDirectory = null)
         {
             var manager = new Mock<ISettingsManager>();
             manager.Setup(s => s.LocalAppDataFolder).Returns("LMLocalChat");
             manager.Setup(s => s.Current).Returns(settings);
 
-            return new McpApprovalJournal(
+            return new ToolApprovalJournal(
                 manager.Object,
                 fileSystem ?? _fileSystem,
                 new FakeLockManager(),
@@ -105,8 +105,36 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void FileName_UsesTheUtcMonthOfTheEntry()
         {
-            Assert.That(McpApprovalJournal.BuildFileName(new DateTime(2026, 11, 29, 23, 30, 0, DateTimeKind.Utc)),
-                Is.EqualTo("202611" + McpApprovalJournal.FileSuffix));
+            Assert.That(ToolApprovalJournal.BuildFileName(new DateTime(2026, 11, 29, 23, 30, 0, DateTimeKind.Utc), ToolApprovalJournals.Mcp),
+                Is.EqualTo("202611_mcp-approvals.jsonl"));
+        }
+
+        [TestCase(ToolApprovalJournals.Mcp, "202611_mcp-approvals.jsonl")]
+        [TestCase(ToolApprovalJournals.Script, "202611_script-approvals.jsonl")]
+        [TestCase(null, "202611_mcp-approvals.jsonl")]
+        public void FileName_FollowsTheJournalOfTheEntry(string journal, string expected)
+        {
+            Assert.That(ToolApprovalJournal.BuildFileName(new DateTime(2026, 11, 29, 14, 0, 0, DateTimeKind.Utc), journal), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void Folder_IsApprovals()
+        {
+            Assert.That(Path.GetFileName(_journal.ApprovalsDirectory), Is.EqualTo("Approvals"));
+        }
+
+        [Test]
+        public async Task Append_ScriptAndMcpCalls_GoToSeparateFiles()
+        {
+            var moment = new DateTime(2026, 11, 29, 14, 3, 12, DateTimeKind.Utc);
+            ToolApprovalJournalEntry script = Entry(moment);
+            script.Journal = ToolApprovalJournals.Script;
+
+            await _journal.AppendAsync(Entry(moment));
+            await _journal.AppendAsync(script);
+
+            var names = _fileSystem.GetAllFiles().Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            Assert.That(names, Is.EqualTo(new[] { "202611_mcp-approvals.jsonl", "202611_script-approvals.jsonl" }));
         }
 
         [Test]
@@ -120,7 +148,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var filePath = _fileSystem.GetAllFiles().Single();
             Assert.That(
                 filePath.Replace('/', '\\'),
-                Is.EqualTo(Path.Combine(_directory, "202611" + McpApprovalJournal.FileSuffix)).IgnoreCase);
+                Is.EqualTo(Path.Combine(_directory, "202611" + ToolApprovalJournal.McpFileSuffix)).IgnoreCase);
             Assert.That(Lines().Count, Is.EqualTo(2));
         }
 
@@ -166,7 +194,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             settings.Setup(s => s.LocalAppDataFolder).Returns("LMLocalChat");
             settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = false });
 
-            var journal = new McpApprovalJournal(settings.Object, _fileSystem, new FakeLockManager(), () => null);
+            var journal = new ToolApprovalJournal(settings.Object, _fileSystem, new FakeLockManager(), () => null);
 
             await journal.AppendAsync(Entry(new DateTime(2026, 11, 29, 14, 3, 12, DateTimeKind.Utc)));
 

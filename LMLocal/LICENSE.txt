@@ -102,6 +102,7 @@ available on the respective official websites or within the packages themselves.
 - Acornima (v.1.7.0) - BSD-3-Clause license
 - AngleSharp (v1.9.0) - MIT License
 - AngleSharp.Css (v1.3.2) - MIT License
+- YamlDotNet (v18.1.0) - MIT License
 
 
 For complete license texts, please refer to the official sources.

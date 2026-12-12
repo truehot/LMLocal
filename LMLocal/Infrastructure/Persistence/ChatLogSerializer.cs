@@ -58,6 +58,12 @@ namespace LMLocal.Infrastructure.Persistence
                 { "model_id", message.ModelId }
             };
 
+            if (!string.IsNullOrEmpty(message.DisplayText))
+                entry["display_text"] = message.DisplayText;
+
+            if (!string.IsNullOrEmpty(message.SkillName))
+                entry["skill_name"] = message.SkillName;
+
             return JsonConvert.SerializeObject(entry) + Environment.NewLine;
         }
 
@@ -138,6 +144,8 @@ namespace LMLocal.Infrastructure.Persistence
                 {
                     ToolCalls = ToolCallProjection.FromWire(toolCalls),
                     ModelId = obj.Value<string>("model_id"),
+                    DisplayText = obj.Value<string>("display_text"),
+                    SkillName = obj.Value<string>("skill_name"),
                     Timestamp = created == DateTime.MinValue ? (DateTime?)null : created
                 };
             }

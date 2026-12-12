@@ -93,6 +93,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
 
             Assert.That(json["Step"].Type, Is.EqualTo(JTokenType.Null), "Step stays on the wire as null when it is absent.");
             Assert.That(json.ContainsKey("UiData"), Is.False, "UiData is omitted when it is null.");
+            Assert.That(json.ContainsKey("Code"), Is.False, "Code is omitted when it is null.");
+        }
+
+        [Test]
+        public void ToolCodeMessage_KeepsTheCodeAndItsCall()
+        {
+            var json = ToJson(new SessionToolCallMessage
+            {
+                Type = SessionMessageType.StreamToolCode,
+                FunctionName = "run_csharp_script",
+                CallId = "ui_3",
+                Code = "Console.WriteLine(1);"
+            });
+
+            Assert.That((string)json["Type"], Is.EqualTo("StreamToolCode"));
+            Assert.That((string)json["CallId"], Is.EqualTo("ui_3"));
+            Assert.That((string)json["Code"], Is.EqualTo("Console.WriteLine(1);"));
         }
 
         [Test]

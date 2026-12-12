@@ -60,6 +60,11 @@ namespace LMLocal.Infrastructure.WebView
         StreamToolApproval,
 
         /// <summary>
+        /// The code a tool call runs (a C# script); the page shows it under the status line of the call.
+        /// </summary>
+        StreamToolCode,
+
+        /// <summary>
         /// A parallel SubAgent fan-out group has started.
         /// </summary>
         StreamToolGroupStart,

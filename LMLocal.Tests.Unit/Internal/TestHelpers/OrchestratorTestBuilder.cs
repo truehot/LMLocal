@@ -103,6 +103,9 @@ namespace LMLocal.Tests.Unit
             set { _projectInstructions = value; }
         }
 
+        /// <summary>Check of a call before its card; null runs every call without one.</summary>
+        public Mock<IToolPreflight> Preflight { get; set; }
+
         /// <summary>Approvals of the tool calls; by default a call is allowed without a card.</summary>
         public Mock<IToolApprovalService> ApprovalService
         {
@@ -137,7 +140,7 @@ namespace LMLocal.Tests.Unit
                 ChatService.Object,
                 Compactor.Object,
                 History.Object,
-                new ChatToolRoundRunner(ToolManager.Object, Snapshots.Object, ParallelPolicy.Object, parallelRunner, ApprovalService.Object),
+                new ChatToolRoundRunner(ToolManager.Object, Snapshots.Object, ParallelPolicy.Object, parallelRunner, ApprovalService.Object, Preflight?.Object),
                 ActiveModelContext.Object,
                 new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object),
                 ProjectInstructions.Object);

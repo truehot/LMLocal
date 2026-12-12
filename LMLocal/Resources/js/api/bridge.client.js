@@ -175,6 +175,12 @@ class BridgeClient {
         return res ? JSON.parse(res) : null;
     }
 
+    /** Skills found in the solution folders, for the "/" list and the status bar tip; the backend rescans the folders. */
+    async getSkillsInfoAsync() {
+        const res = await this._callHostController("GetSkillsInfoAsync");
+        return res ? JSON.parse(res) : null;
+    }
+
     _getSettingsHost() {
         return window.__settingsOverride ?? window.chrome?.webview?.hostObjects?.settings;
     }
@@ -256,6 +262,39 @@ class BridgeClient {
         const payloadJson = JSON.stringify(payload);
         const result = await this._callMcp("TestMcpConnectionAsync", payloadJson);
         return JSON.parse(result);
+    }
+
+    _getScriptsHost() {
+        return window.__scriptsOverride ?? window.chrome?.webview?.hostObjects?.scripts;
+    }
+
+    async _callScripts(method, ...args) {
+        const host = this._getScriptsHost();
+        if (!host || typeof host[method] !== 'function') {
+            throw new Error(`Scripts method ${method} is unavailable`);
+        }
+        const result = await host[method](...args);
+        return JSON.parse(result);
+    }
+
+    async getScriptsConfigAsync() {
+        return await this._callScripts("GetScriptsConfigAsync");
+    }
+
+    async updateScriptsConfigAsync(state) {
+        return await this._callScripts("UpdateScriptsConfigAsync", JSON.stringify(state));
+    }
+
+    async checkScriptsSandboxAsync() {
+        return await this._callScripts("CheckSandboxAsync");
+    }
+
+    async resetScriptsSandboxAsync() {
+        return await this._callScripts("ResetSandboxAsync");
+    }
+
+    async browseScriptsFolderAsync(currentPath) {
+        return await this._callScripts("BrowseScriptFolderAsync", currentPath || "");
     }
 
     _getProvidersHost() {

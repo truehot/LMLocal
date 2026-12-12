@@ -100,8 +100,7 @@ namespace LMLocal.Application.ChatSession
             _toolRoundRunner = toolRoundRunner ?? throw new ArgumentNullException(nameof(toolRoundRunner));
             _activeModelContext = activeModelContext ?? throw new ArgumentNullException(nameof(activeModelContext));
             _usageWriter = usageWriter ?? throw new ArgumentNullException(nameof(usageWriter));
-            _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));
-        }
+            _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));        }
 
         public async Task RunSessionAsync(
             GenerateStreamContext context,
@@ -657,7 +656,7 @@ namespace LMLocal.Application.ChatSession
         private UsageRequestScope.Scope BeginUsageScope(SessionStateContext sessionContext, GenerateStreamContext context)
         {
             sessionContext.SessionId = CurrentSessionId();
-            sessionContext.Title = BuildSessionTitle(context?.Prompt, context?.ActiveDocumentContent);
+            sessionContext.Title = BuildSessionTitle(context?.DisplayText ?? context?.Prompt, context?.ActiveDocumentContent);
 
             return UsageRequestScope.Begin(BuildUsageContext(sessionContext));
         }
@@ -679,7 +678,9 @@ namespace LMLocal.Application.ChatSession
                         if (message == null || !string.Equals(message.Role, "user", StringComparison.Ordinal))
                             continue;
 
-                        string text = ContentTextExtractor.ExtractTextContent(message.Content);
+                        string text = !string.IsNullOrWhiteSpace(message.DisplayText)
+                            ? message.DisplayText
+                            : ContentTextExtractor.ExtractTextContent(message.Content);
 
                         if (ChatMessagePlaceholders.IsServiceText(text))
                             continue;

@@ -1,4 +1,5 @@
-﻿using System.Text;
+using System;
+using System.Text;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
 using NUnit.Framework;
 
@@ -230,6 +231,204 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             Assert.That(result, Does.Contain("only message"));
             Assert.That(result, Does.Not.Contain("[details truncated]"));
             Assert.That(result, Does.Not.Contain("more failed"));
+        }
+
+        [Test]
+        public void ExtractTestResults_FailedTestsComeFirstThenOtherResults()
+        {
+            var output = "  Passed Ns.First [1 ms]\r\n" +
+                         "  Failed Ns.Broken [2 ms]\r\n" +
+                         "  Error Message:\r\n" +
+                         "   boom\r\n" +
+                         "  Passed Ns.Second [3 ms]\r\n" +
+                         "  Skipped Ns.Third\r\n" +
+                         "Passed!  - Failed: 1, Passed: 2, Skipped: 1, Total: 4";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(4));
+            Assert.That(sample.ShownResults, Is.EqualTo(4));
+            Assert.That(sample.Text, Does.Contain("boom"));
+            Assert.That(sample.Text.IndexOf("Failed Ns.Broken", StringComparison.Ordinal),
+                Is.LessThan(sample.Text.IndexOf("Passed Ns.First", StringComparison.Ordinal)));
+            Assert.That(sample.Text.IndexOf("Passed Ns.First", StringComparison.Ordinal),
+                Is.LessThan(sample.Text.IndexOf("Passed Ns.Second", StringComparison.Ordinal)));
+        }
+
+        [Test]
+        public void ExtractTestResults_MoreResultsThanTheLimit_KeepsTheFirstOnes()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < 60; i++)
+                sb.Append("  Passed Ns.Test").Append(i).Append(" [1 ms]\r\n");
+
+            var sample = TestOutputParser.ExtractTestResults(sb.ToString(), 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(60));
+            Assert.That(sample.ShownResults, Is.EqualTo(50));
+            Assert.That(sample.Text, Does.Contain("Ns.Test49"));
+            Assert.That(sample.Text, Does.Not.Contain("Ns.Test50"));
+        }
+
+        [Test]
+        public void ExtractTestResults_PassedTestWithFailedInItsName_IsNotAFailure()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < 5; i++)
+                sb.Append("  Passed Ns.CopyAnswer_AfterFailedSummarize").Append(i).Append(" [1 ms]\r\n");
+            sb.Append("  Failed Ns.RealFailure [2 ms]\r\n");
+
+            var sample = TestOutputParser.ExtractTestResults(sb.ToString(), 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(6));
+            Assert.That(sample.Text.IndexOf("Failed Ns.RealFailure", StringComparison.Ordinal),
+                Is.LessThan(sample.Text.IndexOf("Passed Ns.CopyAnswer_AfterFailedSummarize0", StringComparison.Ordinal)));
+        }
+
+        [Test]
+        public void ExtractTestResults_ProseStartingWithFailed_IsNotAResultLine()
+        {
+            var output = "Failed to load the test adapter from the probing path.\r\n" +
+                         "  Passed Ns.Only [1 ms]\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(1));
+            Assert.That(sample.Text, Is.EqualTo("  Passed Ns.Only [1 ms]"));
+        }
+
+        [Test]
+        public void ExtractTestResults_XUnitMarkers_AreRecognized()
+        {
+            var output = "[FAIL] Ns.Broken\r\n" +
+                         "  Assert.Equal() Failure\r\n" +
+                         "[PASS] Ns.Fine\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(2));
+            Assert.That(sample.Text, Does.Contain("[FAIL] Ns.Broken"));
+            Assert.That(sample.Text, Does.Contain("Assert.Equal() Failure"));
+            Assert.That(sample.Text, Does.Contain("[PASS] Ns.Fine"));
+        }
+
+        [Test]
+        public void ExtractTestResults_MarkerAndVsTestLineForTheSameTest_CountsItOnce()
+        {
+            var output = "    Ns.Broken [FAIL]\r\n" +
+                         "      Assert.Equal() Failure\r\n" +
+                         "  Failed Ns.Broken [3 ms]\r\n" +
+                         "  Error Message:\r\n" +
+                         "   Assert.Equal() Failure\r\n" +
+                         "  Passed Ns.Fine [1 ms]\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(2));
+            Assert.That(sample.ShownResults, Is.EqualTo(2));
+            Assert.That(sample.Text, Does.Contain("Failed Ns.Broken [3 ms]"));
+            Assert.That(sample.Text, Does.Not.Contain("Ns.Broken [FAIL]"));
+        }
+
+        [Test]
+        public void ExtractTestResults_MarkerForATestWithoutItsOwnVsTestLine_IsKept()
+        {
+            var output = "[FAIL] Ns.Broken\r\n" +
+                         "  Assert.Equal() Failure\r\n" +
+                         "  Passed Ns.Fine [1 ms]\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(2));
+            Assert.That(sample.Text, Does.Contain("[FAIL] Ns.Broken"));
+            Assert.That(sample.Text, Does.Contain("Assert.Equal() Failure"));
+        }
+
+        [Test]
+        public void ExtractTestResults_PrefixedMarkerAndVsTestLineForTheSameTest_CountsItOnce()
+        {
+            var output = "[xUnit.net 00:00:00.50]     Ns.Broken [FAIL]\r\n" +
+                         "  Failed Ns.Broken [3 ms]\r\n" +
+                         "  Error Message:\r\n" +
+                         "   boom\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.RecognizedResults, Is.EqualTo(1));
+            Assert.That(sample.Text, Does.StartWith("  Failed Ns.Broken [3 ms]"));
+        }
+
+        [Test]
+        public void ExtractTestResults_TruncationMarker_EndsTheFailedBlock()
+        {
+            var output = "  Failed Ns.First [1 ms]\r\n" +
+                         "  Error Message:\r\n" +
+                         "   first boom\r\n" +
+                         "[output truncated: 5000 chars skipped]\r\n" +
+                         "   second boom\r\n" +
+                         "  Stack Trace:\r\n" +
+                         "     at Ns.Second.Run()\r\n";
+
+            var sample = TestOutputParser.ExtractTestResults(output, 50, 20000);
+
+            Assert.That(sample.Text, Does.Contain("first boom"));
+            Assert.That(sample.Text, Does.Not.Contain("second boom"));
+            Assert.That(sample.Text, Does.Not.Contain("Ns.Second.Run"));
+        }
+
+        [Test]
+        public void ExtractFailedDetails_TruncationMarker_EndsTheFailedBlock()
+        {
+            var output = "  Failed Ns.First [1 ms]\r\n" +
+                         "[output truncated: 5000 chars skipped]\r\n" +
+                         "  Error Message:\r\n" +
+                         "   second boom\r\n";
+
+            var result = TestOutputParser.ExtractFailedDetails(output);
+
+            Assert.That(result, Is.EqualTo("  Failed Ns.First [1 ms]"));
+        }
+
+        [Test]
+        public void ExtractTestResults_LongStackTraces_KeepEveryFailingNameAndMessage()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < 5; i++)
+                sb.Append(FailedBlock("Ns.Test" + i, "message " + i, stackLines: 100));
+
+            var sample = TestOutputParser.ExtractTestResults(sb.ToString(), 50, 6000);
+
+            Assert.That(sample.Text.Length, Is.LessThanOrEqualTo(6000));
+            Assert.That(sample.ShownResults, Is.EqualTo(5));
+            for (int i = 0; i < 5; i++)
+            {
+                Assert.That(sample.Text, Does.Contain("Failed Ns.Test" + i + " "));
+                Assert.That(sample.Text, Does.Contain("message " + i));
+            }
+            Assert.That(sample.Text, Does.Contain("[details truncated]"));
+        }
+
+        [Test]
+        public void ExtractTestResults_CharacterBudget_IsNeverExceeded()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < 10; i++)
+                sb.Append(FailedBlock("Ns.Test" + i, "message " + i, stackLines: 50));
+
+            var sample = TestOutputParser.ExtractTestResults(sb.ToString(), 50, 400);
+
+            Assert.That(sample.Text.Length, Is.LessThanOrEqualTo(400));
+            Assert.That(sample.Text, Does.Contain("Ns.Test0"));
+        }
+
+        [Test]
+        public void ExtractTestResults_NoResultLines_ReturnsAnEmptySample()
+        {
+            var sample = TestOutputParser.ExtractTestResults("Build FAILED.\r\nTotal tests: 0", 50, 20000);
+
+            Assert.That(sample.Text, Is.Empty);
+            Assert.That(sample.ShownResults, Is.EqualTo(0));
+            Assert.That(sample.RecognizedResults, Is.EqualTo(0));
         }
 
         private static string FailedBlock(string name, string message, int stackLines)

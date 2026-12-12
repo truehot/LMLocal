@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Moq;
@@ -23,6 +24,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISyntaxChecker> _syntaxMock;
         private Mock<ISyntaxCheckerFactory> _syntaxFactoryMock;
+        private Mock<IProjectReloader> _projectReloaderMock;
         private ReplaceFileLines _tool;
 
         private const string SolutionDir = @"C:\solution";
@@ -38,6 +40,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _fileSystemMock = new Mock<IFileSystem>();
             _syntaxMock = new Mock<ISyntaxChecker>();
             _syntaxFactoryMock = new Mock<ISyntaxCheckerFactory>();
+            _projectReloaderMock = new Mock<IProjectReloader>();
 
             _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
             _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
@@ -62,6 +65,148 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tool = new ReplaceFileLines(
                 _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
                 _fileSystemMock.Object, _syntaxFactoryMock.Object);
+        }
+
+        /// <summary>The same tool with a project reloader, which only the project-file tests need.</summary>
+        private ReplaceFileLines ToolWithProjectReloader()
+        {
+            return new ReplaceFileLines(
+                _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
+                _fileSystemMock.Object, _syntaxFactoryMock.Object, null, _projectReloaderMock.Object);
+        }
+
+        private void SetupProjectFile(string relativePath, string absolutePath, string content)
+        {
+            string resolvedPath = absolutePath;
+            _pathResolverMock
+                .Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath))
+                .Returns(true);
+            _pathResolverMock
+                .Setup(p => p.IsPathInsideDirectory(absolutePath, SolutionDir))
+                .Returns(true);
+            string relative = relativePath;
+            _pathResolverMock
+                .Setup(p => p.TryGetRelativePath(absolutePath, SolutionDir, out relative))
+                .Returns(true);
+            _fileSystemMock.Setup(f => f.FileExists(absolutePath)).Returns(true);
+            _fileSystemMock.Setup(f => f.ValidateFilePath(absolutePath));
+            _fileSystemMock
+                .Setup(f => f.ReadAllTextWithDetectedEncodingAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((content, Encoding.UTF8, false));
+        }
+
+        private void SetupProjectState(string absolutePath, ProjectReloadCheck check, bool reloaded = true)
+        {
+            _projectReloaderMock
+                .Setup(r => r.CheckAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(check);
+            _projectReloaderMock
+                .Setup(r => r.ReloadAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(reloaded);
+        }
+
+        // ── Project and solution files: the copy Visual Studio holds ───────────
+
+        private const string ProjectPath = "LMLocal.csproj";
+        private const string ProjectAbsolutePath = @"C:\solution\LMLocal.csproj";
+        private const string SolutionPath = "LMLocal.sln";
+        private const string SolutionAbsolutePath = @"C:\solution\LMLocal.sln";
+
+        [Test]
+        public async Task Replace_InLoadedProject_ReloadsItAfterTheWrite()
+        {
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.Loaded);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, startLine: 1, oldLines: "<Project></Project>", newLines: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.EqualTo("Project reloaded in Visual Studio."));
+            _projectReloaderMock.Verify(r => r.ReloadAsync(ProjectAbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                ProjectAbsolutePath, "<Project><ItemGroup /></Project>", Encoding.UTF8, false, It.IsAny<CancellationToken>()));
+        }
+
+        [Test]
+        public async Task Replace_InProjectWithUnsavedChanges_WritesReloadsAndSaysTheyWereDiscarded()
+        {
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.HasUnsavedChanges);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, startLine: 1, oldLines: "<Project></Project>", newLines: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.StartWith("Project reloaded in Visual Studio.").And.Contain("unsaved changes in Visual Studio; they were discarded"));
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                ProjectAbsolutePath, It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+            _projectReloaderMock.Verify(r => r.ReloadAsync(ProjectAbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task Replace_ReloadFailed_WritesAndSaysVisualStudioIsStale()
+        {
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.Loaded, reloaded: false);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, startLine: 1, oldLines: "<Project></Project>", newLines: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.StartWith("Visual Studio still uses the old project."));
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                ProjectAbsolutePath, It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task Replace_InSolutionFile_SaysItNeedsASolutionReload()
+        {
+            SetupProjectFile(SolutionPath, SolutionAbsolutePath, "Microsoft Visual Studio Solution File, Format Version 12.00");
+            SetupProjectState(SolutionAbsolutePath, ProjectReloadCheck.Solution);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: SolutionPath, startLine: 1, oldLines: "Microsoft Visual Studio Solution File, Format Version 12.00", newLines: "Microsoft Visual Studio Solution File, Format Version 12.00\n# Visual Studio Version 17"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.Contain("only after the user reloads the solution"));
+            _projectReloaderMock.Verify(r => r.ReloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task Replace_InSourceFile_LeavesProjectsAlone()
+        {
+            SetupFileContent("a\nb\nc");
+            SetupProjectState(AbsolutePath, ProjectReloadCheck.NotAProject);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(startLine: 2, oldLines: "b", newLines: "x"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.Null);
+            _projectReloaderMock.Verify(r => r.ReloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task Replace_NoOpInProjectFile_DoesNotReload()
+        {
+            // Nothing is written, so Visual Studio already sees the file as it is.
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.Loaded);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, startLine: 1, oldLines: "<Project></Project>", newLines: "<Project></Project>"));
+
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.IsNoOp, Is.True);
+            _projectReloaderMock.Verify(r => r.ReloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         private static Dictionary<string, object> CreateParams(
@@ -194,7 +339,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var result = await _tool.ExecuteAsync(CreateParams());
             var resp = result as ReplaceLinesResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("Invalid file path"));
+            Assert.That(resp.ErrorMessage, Does.Contain("Invalid path in 'file_path'"));
         }
 
         // ── Mismatch — not found ──────────────────────────────────────────────

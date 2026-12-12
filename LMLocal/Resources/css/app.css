@@ -1282,6 +1282,7 @@ body {
 }
 
 .input-wrapper {
+    position: relative;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -1776,4 +1777,59 @@ body {
 /* ====== Last exchange while it is being edited ====== */
 #chat-container .message.exchange-being-edited {
     opacity: .55;
+}
+
+/* ====== Skills: "/" list above the input and the label of a called skill ====== */
+.skill-popup {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    max-height: 260px;
+    overflow-y: auto;
+    background: var(--dropdown-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    box-shadow: 0 -4px 12px var(--overlay-shadow);
+    z-index: 1000;
+    padding: 4px 0;
+}
+
+    .skill-popup.hidden {
+        display: none;
+    }
+
+.skill-popup-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+    .skill-popup-item.active {
+        background: var(--hover-bg-alpha);
+    }
+
+.skill-popup-name {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.skill-popup-description {
+    color: var(--muted-color);
+    font-size: 0.9em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.skill-label {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--hover-bg-alpha);
+    color: var(--muted-color);
+    font-size: 0.8em;
 }

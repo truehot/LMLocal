@@ -2,6 +2,7 @@ using System;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
+using LMLocal.Application.Skills;
 using LMLocal.Application.Tool;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
@@ -28,6 +29,7 @@ namespace LMLocal.Infrastructure.WebView
         private readonly ISettingsManager _settingsManager;
         private readonly Func<IReviewWindowService> _reviewWindow;
         private readonly IToolApprovalService _approvalService;
+        private readonly ISkillPromptExpander _skillPromptExpander;
 
         public WebViewBridgeFactory(
             IGetActiveDocument activeDocumentTool,
@@ -37,8 +39,10 @@ namespace LMLocal.Infrastructure.WebView
             IVsDependencies vsDependencies,
             ISettingsManager settingsManager,
             Func<IReviewWindowService> reviewWindow,
-            IToolApprovalService approvalService)
+            IToolApprovalService approvalService,
+            ISkillPromptExpander skillPromptExpander)
         {
+            _skillPromptExpander = skillPromptExpander ?? throw new ArgumentNullException(nameof(skillPromptExpander));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _reviewWindow = reviewWindow ?? throw new ArgumentNullException(nameof(reviewWindow));
             _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
@@ -56,7 +60,7 @@ namespace LMLocal.Infrastructure.WebView
 
             var scriptExecutor = new WebViewScriptExecutor(coreWebView2);
 
-            return new WebViewBridge(scriptExecutor, _activeDocumentTool, _sessionManager, _chatHistoryService, _snapshotManager, _vsDependencies, _settingsManager, _reviewWindow, _approvalService);
+            return new WebViewBridge(scriptExecutor, _activeDocumentTool, _sessionManager, _chatHistoryService, _snapshotManager, _vsDependencies, _settingsManager, _reviewWindow, _approvalService, _skillPromptExpander);
         }
     }
 }

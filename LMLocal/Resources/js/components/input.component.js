@@ -1,5 +1,7 @@
 ﻿import bridgeClient from '@app/api/bridge.client.js';
 
+import { SkillPopup } from '@app/components/skill.popup.component.js';
+
 import { UIText, Config, Icons } from '@app/constants/app.globals.js';
 import { AppStatus } from '@app/store/app.status.js';
 import { appSelectors } from '@app/store/app.selectors.js';
@@ -32,6 +34,7 @@ class InputComponent {
         this.onAiToolsChanged = createCallback();
         this.onSubAgentsToggled = createCallback();
         this.onEditModeChanged = createCallback();
+        this.onSkillsRequested = createCallback();
 
         this._resizeState = { active: false, startY: 0, startHeight: 0 };
         this._resizerBound = { down: null, move: null, up: null };
@@ -39,6 +42,7 @@ class InputComponent {
         this._editMode = false; // true while the input holds the last prompt and Send replaces it
         this._draftBeforeEdit = null; // what was in the field before; given back when the edit ends
         this._inputSession = this._createInputSession();
+        this._skillPopup = null;        // SkillPopup: the "/" list of skills
     }
 
     /**
@@ -80,6 +84,7 @@ class InputComponent {
             el.style.height = `${el.scrollHeight}px`;
         }
         this._syncExpandedState();
+        this._skillPopup?.update(el.value, this._editMode);
     };
 
     // ─── Pasted image attachments ─────────────────────────────────────────
@@ -100,6 +105,29 @@ class InputComponent {
         const el = this.elements.userInput;
         if (!el) return false;
         return el.style.getPropertyValue('min-height') !== '';
+    }
+
+    // ─── Skills: "/" list and the label of a called skill ────────────────
+
+    /** Name of the skill the text calls with /name, or null when the first word is not a known skill. */
+    resolveSkillName(text) {
+        return this._skillPopup ? this._skillPopup.resolveSkillName(text) : null;
+    }
+
+    /** Catalog for the "/" list and the label of a called skill. */
+    setSkills(skills) {
+        this._skillPopup?.setSkills(skills);
+    }
+
+    /** Puts "/name " into the field; the message itself is sent by Enter or Send as usual. */
+    _applySkill(name) {
+        const el = this.elements.userInput;
+        if (!el || !name) return;
+
+        el.value = '/' + name + ' ';
+        this._handleInput();
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
     }
 
     _warnImage = (message) => {
@@ -252,6 +280,8 @@ class InputComponent {
     };
 
     _handleKeydown = async (e) => {
+        if (this._skillPopup?.handleKey(e)) return;
+
         if (e.key === 'Escape' && this._editMode) {
             e.preventDefault();
             this.exitEditMode();
@@ -642,6 +672,7 @@ class InputComponent {
         this._renderAttachments();
         this._leaveEditMode();
         this._restoreDraft();
+        this._skillPopup?.hide();
     }
 
     /**
@@ -885,6 +916,9 @@ class InputComponent {
         this._attachDragDrop();
         this._initResizer();
         this.renderAiToolsOptions();
+        this._skillPopup = new SkillPopup({ wrapper: this.elements.inputWrapper });
+        this._skillPopup.onPick.on(name => this._applySkill(name));
+        this._skillPopup.onSkillsRequested.on(() => this.onSkillsRequested.emit());
         return this;
     }
 
@@ -904,6 +938,8 @@ class InputComponent {
         this._destroyResizer();
         this._detachEvents();
         this.clearInput();
+        this._skillPopup?.destroy();
+        this._skillPopup = null;
         this.elements = {};
     }
 

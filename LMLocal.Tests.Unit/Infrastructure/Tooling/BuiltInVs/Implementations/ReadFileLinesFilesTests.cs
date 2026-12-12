@@ -228,6 +228,45 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public async Task Files_TopLevelPathWithoutBoundsNamingAFilesFile_IsNotRead()
+        {
+            var response = await ReadFilesAsync(new JArray(Range("a.txt", 2, 3)), new Dictionary<string, object>
+            {
+                ["file_path"] = "A.txt"
+            });
+
+            Assert.That(response.Files, Has.Count.EqualTo(1));
+            Assert.That(response.Files[0].Content.Select(l => l.Text), Is.EqualTo(new[] { "a2", "a3" }));
+        }
+
+        [Test]
+        public async Task Files_TopLevelPathWithoutBoundsOtherFile_IsStillRead()
+        {
+            var response = await ReadFilesAsync(new JArray(Range("a.txt", 1, 1)), new Dictionary<string, object>
+            {
+                ["file_path"] = "b.txt"
+            });
+
+            Assert.That(response.Files.Select(f => f.FilePath), Is.EqualTo(new[] { "b.txt", "a.txt" }));
+        }
+
+        [Test]
+        public async Task Files_TopLevelRangeRepeatedWithOtherSlashes_IsReadOnce()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempDir, "Dir"));
+            File.WriteAllText(Path.Combine(_tempDir, "Dir", "c.txt"), "c1\nc2\n");
+
+            var response = await ReadFilesAsync(new JArray(Range("Dir/c.txt", 1, 1)), new Dictionary<string, object>
+            {
+                ["file_path"] = "Dir\\c.txt",
+                ["start_line"] = 1,
+                ["end_line"] = 1
+            });
+
+            Assert.That(response.Files, Has.Count.EqualTo(1));
+        }
+
+        [Test]
         public async Task Files_NotArrayOrTooMany_IsTopLevelError()
         {
             var notArray = await ReadFilesAsync(Range("a.txt", 1, 1));
@@ -251,6 +290,94 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(result, Is.TypeOf<ReadFileLines.FileLinesResponse>());
             Assert.That(JObject.FromObject(result).Property("files"), Is.Null);
+        }
+
+        [Test]
+        public async Task ReadUntil_ReturnsFirstLiteralMatchIncludingTheMatchingLine()
+        {
+            File.WriteAllText(Path.Combine(_tempDir, "marker.txt"), "Stop.\nstop.\nStop!\nBefore Stop. after\nStop.\n");
+
+            var result = (ReadFileLines.FileLinesResponse)await _reader.ExecuteAsync(new Dictionary<string, object>
+            {
+                ["file_path"] = "marker.txt", ["start_line"] = 2, ["read_until"] = "Stop."
+            });
+
+            Assert.That(result.Success, Is.True);
+            Assert.That(result.Content.Select(l => l.LineNumber), Is.EqualTo(new[] { 2, 3, 4 }));
+            Assert.That(result.HasMoreResults, Is.False);
+            Assert.That(result.TotalLines, Is.EqualTo(5));
+            Assert.That(JObject.FromObject(result).Value<int>("matched_line"), Is.EqualTo(4));
+        }
+
+        [Test]
+        public async Task ReadUntil_MarkerOnNextPageCanBeFoundByContinuing()
+        {
+            var markerLine = ReadFileLines.DefaultWindowLines + 1;
+            WriteLongFile(markerLine + 1);
+            var parameters = new Dictionary<string, object> { ["file_path"] = "long.txt", ["read_until"] = "l" + markerLine };
+
+            var first = (ReadFileLines.FileLinesResponse)await _reader.ExecuteAsync(parameters);
+            Assert.That(first.Content.Last().LineNumber, Is.EqualTo(markerLine - 1));
+            Assert.That(first.HasMoreResults, Is.True);
+            Assert.That(JObject.FromObject(first).Property("matched_line"), Is.Null);
+
+            parameters["start_line"] = markerLine;
+            var next = (ReadFileLines.FileLinesResponse)await _reader.ExecuteAsync(parameters);
+            Assert.That(next.MatchedLine, Is.EqualTo(markerLine));
+            Assert.That(next.Content.Single().LineNumber, Is.EqualTo(markerLine));
+            Assert.That(next.HasMoreResults, Is.False);
+        }
+
+        [Test]
+        public async Task ReadUntil_FilesKeepDifferentMarkersAndHonorEndLine()
+        {
+            var response = await ReadFilesAsync(new JArray(
+                new JObject { ["file_path"] = "a.txt", ["start_line"] = 1, ["read_until"] = "a2" },
+                new JObject { ["file_path"] = "a.txt", ["start_line"] = 1, ["read_until"] = "a4" },
+                new JObject { ["file_path"] = "a.txt", ["end_line"] = 3, ["read_until"] = "a4" },
+                new JObject { ["file_path"] = "a.txt", ["read_until"] = "absent" }),
+                new Dictionary<string, object> { ["file_path"] = "a.txt", ["start_line"] = 1, ["read_until"] = "a4" });
+
+            Assert.That(response.Files.Select(f => f.MatchedLine), Is.EqualTo(new int?[] { 2, 4, null, null }));
+            Assert.That(response.Files.Select(f => f.Content.Last().LineNumber), Is.EqualTo(new[] { 2, 4, 3, 5 }));
+            Assert.That(response.Files.Select(f => f.HasMoreResults), Is.EqualTo(new[] { false, false, true, false }));
+        }
+
+        [TestCase(42)]
+        [TestCase("a1\na2")]
+        public async Task ReadUntil_RejectsAnInvalidMarker(object marker)
+        {
+            var result = (ReadFileLines.FileLinesResponse)await _reader.ExecuteAsync(new Dictionary<string, object>
+            {
+                ["file_path"] = "a.txt", ["read_until"] = marker
+            });
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.ErrorMessage, Does.Contain("read_until"));
+        }
+
+        [TestCase("")]
+        [TestCase("   ")]
+        public async Task ReadUntil_EmptyIsIgnored(string marker)
+        {
+            var result = (ReadFileLines.FileLinesResponse)await _reader.ExecuteAsync(new Dictionary<string, object>
+            {
+                ["file_path"] = "a.txt", ["read_until"] = marker
+            });
+
+            Assert.That(result.Success, Is.True);
+            Assert.That(result.Content.Select(l => l.LineNumber), Is.EqualTo(new[] { 1, 2, 3, 4, 5 }));
+            Assert.That(result.MatchedLine, Is.Null);
+        }
+
+        [Test]
+        public async Task ReadUntil_EmptyTopLevelMarkerRepeatsAFilesEntryWithoutMarker()
+        {
+            var response = await ReadFilesAsync(new JArray(new JObject { ["file_path"] = "a.txt", ["start_line"] = 2 }),
+                new Dictionary<string, object> { ["file_path"] = "a.txt", ["start_line"] = 2, ["read_until"] = "" });
+
+            Assert.That(response.Files, Has.Count.EqualTo(1));
+            Assert.That(response.Files[0].Content.Select(l => l.LineNumber), Is.EqualTo(new[] { 2, 3, 4, 5 }));
         }
 
         [Test]

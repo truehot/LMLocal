@@ -67,7 +67,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
                 .ReturnsAsync(ToolApprovalRequirement.NotRequired());
         }
 
-        private void RequireApproval(string mode = McpApprovalModes.Ask, bool allowedByConfig = false, string serverName = ServerName)
+        private void RequireApproval(string mode = ToolApprovalModes.Ask, bool allowedByConfig = false, string serverName = ServerName)
         {
             _rules
                 .Setup(r => r.GetRequirementAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -116,7 +116,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task AllowedByConfig_RunsAndRecordsTheRule()
         {
-            RequireApproval(mode: McpApprovalModes.Ask, allowedByConfig: true);
+            RequireApproval(mode: ToolApprovalModes.Ask, allowedByConfig: true);
 
             bool allowed = await _service.RequestAsync(CallId, ToolName, ArgumentsJson, _ => Task.CompletedTask, CancellationToken.None);
 
@@ -133,7 +133,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task ModeAllow_RunsAndRecordsTheRule()
         {
-            RequireApproval(mode: McpApprovalModes.Allow);
+            RequireApproval(mode: ToolApprovalModes.Allow);
 
             bool allowed = await _service.RequestAsync(CallId, ToolName, ArgumentsJson, _ => Task.CompletedTask, CancellationToken.None);
 
@@ -141,10 +141,48 @@ namespace LMLocal.Tests.Unit.Application.Tool
             Assert.That(_entries.Single().Decision, Is.EqualTo(ToolApprovalDecisions.ModeAllow));
         }
 
+        private const string AbcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        [Test]
+        public async Task InlineCode_JournalKeepsOnlyItsHash()
+        {
+            RequireApproval(mode: ToolApprovalModes.Allow);
+
+            await _service.RequestAsync(CallId, ToolName, "{\"code\":\"abc\",\"args\":[\"abc\"],\"save_as\":\"x.cs\"}", "abc", _ => Task.CompletedTask, CancellationToken.None);
+
+            ToolApprovalJournalEntry entry = _entries.Single();
+            Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));
+            Assert.That(entry.ArgumentsJson, Is.EqualTo("{\"args\":[\"abc\"],\"save_as\":\"x.cs\"}"), "only the top-level code string is dropped");
+        }
+
+        [Test]
+        public async Task SavedScript_JournalKeepsTheHashOfTheCodeShown()
+        {
+            RequireApproval(mode: ToolApprovalModes.Allow);
+            const string Arguments = "{\"path\":\"count-errors.cs\"}";
+
+            await _service.RequestAsync(CallId, ToolName, Arguments, "abc", _ => Task.CompletedTask, CancellationToken.None);
+
+            ToolApprovalJournalEntry entry = _entries.Single();
+            Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));
+            Assert.That(entry.ArgumentsJson, Is.EqualTo(Arguments));
+        }
+
+        [Test]
+        public async Task CallWithoutCode_HasNoHash()
+        {
+            RequireApproval(mode: ToolApprovalModes.Allow);
+
+            await _service.RequestAsync(CallId, ToolName, ArgumentsJson, _ => Task.CompletedTask, CancellationToken.None);
+
+            Assert.That(_entries.Single().CodeSha256, Is.Null);
+            Assert.That(_entries.Single().ArgumentsJson, Is.EqualTo(ArgumentsJson));
+        }
+
         [Test]
         public async Task AskMode_AnswersOnce_ThenAsksAgain()
         {
-            RequireApproval(mode: McpApprovalModes.Ask);
+            RequireApproval(mode: ToolApprovalModes.Ask);
 
             Task<bool> first = StartCard();
             Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Once), Is.True);
@@ -162,7 +200,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task SessionMode_AnswersOnce_AndTheNextCallIsSilent()
         {
-            RequireApproval(mode: McpApprovalModes.Session);
+            RequireApproval(mode: ToolApprovalModes.Session);
 
             Task<bool> first = StartCard();
             Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Once), Is.True);
@@ -179,7 +217,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task SessionDecision_CoversTheNextCallOfTheTool()
         {
-            RequireApproval(mode: McpApprovalModes.Ask);
+            RequireApproval(mode: ToolApprovalModes.Ask);
 
             Task<bool> first = StartCard();
             Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Session), Is.True);
@@ -195,7 +233,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task SessionDecision_DoesNotApplyToAnotherChat()
         {
-            RequireApproval(mode: McpApprovalModes.Ask);
+            RequireApproval(mode: ToolApprovalModes.Ask);
 
             Task<bool> first = StartCard();
             _service.Resolve(CallId, ToolApprovalDecision.Session);
@@ -212,13 +250,13 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task SessionDecision_DoesNotApplyToAnotherServerWithTheSameTool()
         {
-            RequireApproval(mode: McpApprovalModes.Ask);
+            RequireApproval(mode: ToolApprovalModes.Ask);
 
             Task<bool> first = StartCard();
             _service.Resolve(CallId, ToolApprovalDecision.Session);
             await first;
 
-            RequireApproval(mode: McpApprovalModes.Ask, serverName: "gitlab");
+            RequireApproval(mode: ToolApprovalModes.Ask, serverName: "gitlab");
 
             Task<bool> second = StartCard();
             Assert.That(second.IsCompleted, Is.False, "a permission belongs to one server");

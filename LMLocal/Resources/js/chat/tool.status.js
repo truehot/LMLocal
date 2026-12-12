@@ -1,4 +1,6 @@
-﻿/**
+﻿import { UIText } from '@app/constants/app.globals.js';
+
+/**
  * Shared tool-status DOM helpers for AI message views.
  */
 export function startTooling(toolContainer, callId, message) {
@@ -63,6 +65,62 @@ export function finishTooling(toolContainer, callId, withError, message) {
         stepSpan.textContent = ' ' + (message || 'Tooling stopped.');
         stepSpan.style.opacity = '1';
     }
+}
+
+export const TOOL_CODE_TOGGLE_SELECTOR = '.tool-code-toggle';
+
+/**
+ * Adds an arrow to the status line of a call that opens the code it runs in a hidden block under the line.
+ * Returns false when the call has no status line.
+ */
+export function showToolCode(toolContainer, callId, code) {
+    if (!toolContainer || !callId || typeof code !== 'string') return false;
+    const toolDiv = toolContainer.querySelector(`[data-tool-call-id="${callId}"]`);
+    if (!toolDiv) return false;
+
+    toolContainer.querySelector(`.tool-code[data-tool-code-id="${callId}"]`)?.remove();
+    toolDiv.querySelector('.tool-code-toggle')?.remove();
+
+    const block = document.createElement('div');
+    block.className = 'tool-code';
+    block.setAttribute('data-tool-code-id', callId);
+    block.hidden = true;
+
+    const pre = document.createElement('pre');
+    const codeElement = document.createElement('code');
+    codeElement.className = 'language-csharp';
+    codeElement.textContent = code;
+    pre.appendChild(codeElement);
+    block.appendChild(pre);
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'tool-code-toggle';
+    toggle.textContent = '▸';
+    toggle.title = UIText.TOOL_CODE_SHOW;
+    toggle.setAttribute('aria-expanded', 'false');
+
+    toolDiv.appendChild(toggle);
+    toolDiv.after(block);
+    return true;
+}
+
+/**
+ * Opens or closes the code block of the arrow's call; C# is highlighted when first opened.
+ */
+export function toggleToolCode(toggle, highlightWorkerClient) {
+    const toolDiv = toggle?.closest('[data-tool-call-id]');
+    const callId = toolDiv?.getAttribute('data-tool-call-id');
+    const block = callId ? toolDiv.parentElement?.querySelector(`.tool-code[data-tool-code-id="${callId}"]`) : null;
+    if (!block) return;
+
+    block.hidden = !block.hidden;
+    toggle.textContent = block.hidden ? '▸' : '▾';
+    toggle.title = block.hidden ? UIText.TOOL_CODE_SHOW : UIText.TOOL_CODE_HIDE;
+    toggle.setAttribute('aria-expanded', String(!block.hidden));
+    if (block.hidden || block.dataset.highlighted) return;
+    block.dataset.highlighted = 'true';
+    highlightWorkerClient?.highlightContainer(block)?.catch(err => console.warn('Tool code highlighting failed.', err));
 }
 
 /**

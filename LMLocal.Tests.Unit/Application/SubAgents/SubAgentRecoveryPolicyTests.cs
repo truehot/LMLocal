@@ -106,13 +106,12 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
-        public void Repeat_FirstMatchProceeds_SecondConsecutiveMatchRecovers()
+        public void Repeat_FirstRoundProceeds_SecondIdenticalRoundRecovers()
         {
             var policy = Policy();
 
             Assert.That(policy.Evaluate(Calls("{}"), 0).Action, Is.EqualTo(RecoveryAction.Proceed));
-            Assert.That(policy.Evaluate(Calls("{}"), 1).Action, Is.EqualTo(RecoveryAction.Proceed));
-            var decision = policy.Evaluate(Calls("{}"), 2);
+            var decision = policy.Evaluate(Calls("{}"), 1);
 
             Assert.That(decision.Action, Is.EqualTo(RecoveryAction.Recover));
             Assert.That(decision.Nudge, Is.EqualTo(SubAgentRecoveryPolicy.LoopRecoveryNudge));
@@ -125,8 +124,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var policy = Policy(loopRecoveryEnabled: false);
 
             policy.Evaluate(Calls("{}"), 0);
-            policy.Evaluate(Calls("{}"), 1);
-            var decision = policy.Evaluate(Calls("{}"), 2);
+            var decision = policy.Evaluate(Calls("{}"), 1);
 
             Assert.That(decision.Action, Is.EqualTo(RecoveryAction.Fail));
             Assert.That(decision.Error, Is.EqualTo("SubAgent detected a repeated tool call loop and stopped."));
@@ -135,29 +133,24 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         [Test]
         public void Repeat_InLastRound_AsksForFinalAnswer()
         {
-            var policy = Policy(maxRounds: 3);
+            var policy = Policy(maxRounds: 2);
 
             policy.Evaluate(Calls("{}"), 0);
-            policy.Evaluate(Calls("{}"), 1);
-            var decision = policy.Evaluate(Calls("{}"), 2);
+            var decision = policy.Evaluate(Calls("{}"), 1);
 
             Assert.That(decision.Action, Is.EqualTo(RecoveryAction.Recover));
             Assert.That(decision.DisableTools, Is.True);
         }
 
         [Test]
-        public void DifferentCall_ResetsDuplicateCounter()
+        public void Repeat_ComparedOnlyWithPreviousRound()
         {
             var policy = Policy();
 
             policy.Evaluate(Calls("{}"), 0);
-            policy.Evaluate(Calls("{}"), 1);
-            policy.Evaluate(Calls("{\"other\":1}"), 2);
-            policy.Evaluate(Calls("{}"), 3);
-
-            Assert.That(policy.Evaluate(Calls("{}"), 4).Action, Is.EqualTo(RecoveryAction.Proceed),
-                "one match after a different call is not a loop yet");
-            Assert.That(policy.Evaluate(Calls("{}"), 5).Action, Is.EqualTo(RecoveryAction.Recover));
+            Assert.That(policy.Evaluate(Calls("{\"other\":1}"), 1).Action, Is.EqualTo(RecoveryAction.Proceed));
+            Assert.That(policy.Evaluate(Calls("{}"), 2).Action, Is.EqualTo(RecoveryAction.Proceed));
+            Assert.That(policy.Evaluate(Calls("{}"), 3).Action, Is.EqualTo(RecoveryAction.Recover));
         }
 
         [Test]
@@ -166,12 +159,10 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var policy = Policy();
 
             policy.Evaluate(Calls("{}"), 0);
-            policy.Evaluate(Calls("{}"), 1);
-            Assert.That(policy.Evaluate(Calls("{}"), 2).Action, Is.EqualTo(RecoveryAction.Recover));
+            Assert.That(policy.Evaluate(Calls("{}"), 1).Action, Is.EqualTo(RecoveryAction.Recover));
 
-            Assert.That(policy.Evaluate(Calls("{}"), 3).Action, Is.EqualTo(RecoveryAction.Proceed), "nothing to compare with after recovery");
-            Assert.That(policy.Evaluate(Calls("{}"), 4).Action, Is.EqualTo(RecoveryAction.Proceed));
-            var decision = policy.Evaluate(Calls("{}"), 5);
+            Assert.That(policy.Evaluate(Calls("{}"), 2).Action, Is.EqualTo(RecoveryAction.Proceed), "nothing to compare with after recovery");
+            var decision = policy.Evaluate(Calls("{}"), 3);
             Assert.That(decision.Action, Is.EqualTo(RecoveryAction.Recover));
             Assert.That(decision.Note, Is.EqualTo("SubAgent recovered from a repeated tool call loop (attempt 2 of 2)."));
         }
@@ -185,11 +176,9 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 policy.Evaluate(Calls("{}"), round++);
-                policy.Evaluate(Calls("{}"), round++);
                 Assert.That(policy.Evaluate(Calls("{}"), round++).Action, Is.EqualTo(RecoveryAction.Recover));
             }
 
-            policy.Evaluate(Calls("{}"), round++);
             policy.Evaluate(Calls("{}"), round++);
             Assert.That(policy.Evaluate(Calls("{}"), round).Action, Is.EqualTo(RecoveryAction.Fail));
         }
@@ -253,7 +242,8 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(nudge, Does.Contain("@f.cs:" + SubAgentRecoveryPolicy.UnresolvedRefsListLimit + "\r\n").Or.Contain("@f.cs:" + SubAgentRecoveryPolicy.UnresolvedRefsListLimit + "\n"));
             Assert.That(nudge, Does.Not.Contain("@f.cs:" + (SubAgentRecoveryPolicy.UnresolvedRefsListLimit + 1)));
             Assert.That(nudge, Does.Contain("(and 3 more)"));
-            Assert.That(nudge, Does.EndWith("Then give the complete final answer again."));
+            Assert.That(nudge, Does.Contain("Return the complete answer to the original task, covering every requested item."));
+            Assert.That(nudge, Does.EndWith("Keep the findings and references that are still valid. Update any finding that changes based on the new tool results."));
         }
 
         // ---- Empty final answer --------------------------------------------------------------
@@ -299,15 +289,13 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var policy = Policy();
 
             policy.Evaluate(Calls("{}"), 0);
-            policy.Evaluate(Calls("{}"), 1);
 
-            var malformed = policy.Evaluate(Aborted(), 2);
+            var malformed = policy.Evaluate(Aborted(), 1);
             Assert.That(malformed.Action, Is.EqualTo(RecoveryAction.Recover));
             Assert.That(malformed.Nudge, Is.EqualTo(SubAgentRecoveryPolicy.MalformedToolCallNudge));
 
-            policy.Evaluate(Calls("{}"), 3);
-            policy.Evaluate(Calls("{}"), 4);
-            var loop = policy.Evaluate(Calls("{}"), 5);
+            policy.Evaluate(Calls("{}"), 2);
+            var loop = policy.Evaluate(Calls("{}"), 3);
             Assert.That(loop.Note, Is.EqualTo("SubAgent recovered from a repeated tool call loop (attempt 1 of 2)."),
                 "a malformed recovery does not use a loop attempt");
         }

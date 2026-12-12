@@ -14,5 +14,8 @@ namespace LMLocal.Application.ChatSession.Messages
 
         /// <summary>JSON-formatted arguments of the call, as the model sent them.</summary>
         public string ArgumentsJson { get; set; }
+
+        /// <summary>Text the card shows as a code block instead of the raw arguments, such as a script; null for other tools.</summary>
+        public string Code { get; set; }
     }
 }

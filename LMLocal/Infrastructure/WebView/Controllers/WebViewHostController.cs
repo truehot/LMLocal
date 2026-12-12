@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -34,6 +36,9 @@ namespace LMLocal.Infrastructure.WebView.Controllers
 
         /// <summary>Project instructions of the current chat as JSON, or "null" when there is no file.</summary>
         Task<string> GetProjectInstructionsInfoAsync();
+
+        /// <summary>Skills found for the open solution as JSON, or "null" when they cannot be read.</summary>
+        Task<string> GetSkillsInfoAsync();
     }
 
     [ComVisible(true)]
@@ -45,6 +50,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private readonly Func<IChatInjectionService> _chatInjection;
         private readonly IChatHistoryManager _chatHistoryManager;
         private readonly IProjectInstructionsProvider _projectInstructionsProvider;
+        private readonly ISkillCatalog _skillCatalog;
 
         private Func<Task> _focusAction;
 
@@ -54,7 +60,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             IPathResolver pathResolver,
             Func<IChatInjectionService> chatInjection,
             IChatHistoryManager chatHistoryManager,
-            IProjectInstructionsProvider projectInstructionsProvider)
+            IProjectInstructionsProvider projectInstructionsProvider,
+            ISkillCatalog skillCatalog)
         {
             _debuggerContextService = debuggerContextService ?? throw new ArgumentNullException(nameof(debuggerContextService));
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
@@ -62,6 +69,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             _chatInjection = chatInjection ?? throw new ArgumentNullException(nameof(chatInjection));
             _chatHistoryManager = chatHistoryManager ?? throw new ArgumentNullException(nameof(chatHistoryManager));
             _projectInstructionsProvider = projectInstructionsProvider ?? throw new ArgumentNullException(nameof(projectInstructionsProvider));
+            _skillCatalog = skillCatalog ?? throw new ArgumentNullException(nameof(skillCatalog));
         }
 
         /// <summary>
@@ -208,6 +216,89 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 }
             });
         }
+
+        /// <summary>Skills found for the open solution as JSON, for the "/" list and the status bar tip; the folders are rescanned first.</summary>
+        public Task<string> GetSkillsInfoAsync()
+        {
+            return Task.Run(() =>
+            {
+                try
+                {
+                    _skillCatalog.Refresh();
+
+                    SkillsInfo info = _skillCatalog.GetSkills();
+
+                    return new SkillsInfoResponse
+                    {
+                        Mode = info.Mode,
+                        Skills = info.Skills.Select(skill => new SkillInfoResponse
+                        {
+                            Name = skill.Name,
+                            Description = skill.Description,
+                            Folder = skill.Folder,
+                            Size = skill.Size,
+                            Large = skill.Large
+                        }).ToList(),
+                        Skipped = info.Skipped.Select(skipped => new SkippedSkillResponse
+                        {
+                            Name = skipped.Name,
+                            Folder = skipped.Folder,
+                            Reason = skipped.Reason
+                        }).ToList()
+                    }.ToJson();
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Error("GetSkillsInfoAsync failed", ex);
+                    return "null";
+                }
+            });
+        }
+    }
+
+    /// <summary>JSON of the skills tip line and of the "/" list; explicit names because the default serializer emits PascalCase.</summary>
+    internal sealed class SkillsInfoResponse
+    {
+        [JsonProperty("mode")]
+        public string Mode { get; set; }
+
+        [JsonProperty("skills")]
+        public List<SkillInfoResponse> Skills { get; set; } = new List<SkillInfoResponse>();
+
+        [JsonProperty("skipped")]
+        public List<SkippedSkillResponse> Skipped { get; set; } = new List<SkippedSkillResponse>();
+    }
+
+    /// <summary>One skill of the "/" list.</summary>
+    internal sealed class SkillInfoResponse
+    {
+        [JsonProperty("name")]
+        public string Name { get; set; }
+
+        [JsonProperty("description", NullValueHandling = NullValueHandling.Ignore)]
+        public string Description { get; set; }
+
+        [JsonProperty("folder")]
+        public string Folder { get; set; }
+
+        [JsonProperty("size")]
+        public int Size { get; set; }
+
+        [JsonProperty("large")]
+        public bool Large { get; set; }
+    }
+
+    /// <summary>A folder that looks like a skill but cannot be used.</summary>
+    internal sealed class SkippedSkillResponse
+    {
+        [JsonProperty("name", NullValueHandling = NullValueHandling.Ignore)]
+        public string Name { get; set; }
+
+        [JsonProperty("folder")]
+        public string Folder { get; set; }
+
+        [JsonProperty("reason")]
+        public string Reason { get; set; }
     }
 
     /// <summary>JSON of the project instructions tip line; explicit names because the default serializer emits PascalCase.</summary>

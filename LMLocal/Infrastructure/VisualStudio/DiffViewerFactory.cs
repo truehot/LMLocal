@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
 using LMLocal.Core.Common;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ComponentModelHost;
@@ -41,6 +45,26 @@ namespace LMLocal.Infrastructure.VisualStudio
                 Marshal.ReleaseComObject(_invisibleEditor);
             _invisibleEditor = null;
         }
+    }
+
+    /// <summary>An extra item of the viewer context menu: its header and what it does with the view it was opened in.</summary>
+    internal sealed class ViewMenuCommand
+    {
+        internal ViewMenuCommand(string header, Func<IWpfTextView, bool> canExecute, Action<IWpfTextView> execute)
+        {
+            Header = header;
+            CanExecute = canExecute;
+            Execute = execute;
+        }
+
+        /// <summary>Text of the menu item.</summary>
+        public string Header { get; }
+
+        /// <summary>Whether the item may be clicked; null keeps it always enabled.</summary>
+        public Func<IWpfTextView, bool> CanExecute { get; }
+
+        /// <summary>What a click does; the view is the one the menu was opened in.</summary>
+        public Action<IWpfTextView> Execute { get; }
     }
 
     /// <summary>Builds read-only VS diff viewers for embedding in the combined review window.</summary>
@@ -111,6 +135,74 @@ namespace LMLocal.Infrastructure.VisualStudio
                 TrySet(view, DefaultTextViewHostOptions.OutliningMarginId, false);
                 TrySet(view, DefaultTextViewHostOptions.LineNumberMarginId, lineNumbers);
             }
+        }
+
+        /// <summary>True when the view holds a text selection, so Copy has something to copy.</summary>
+        public static bool HasSelection(IWpfTextView view) => view != null && !view.IsClosed && !view.Selection.IsEmpty;
+
+        /// <summary>Selected text of a view, the spans joined by new lines; null when nothing is selected.</summary>
+        public static string SelectedText(IWpfTextView view)
+        {
+            return HasSelection(view)
+                ? string.Join(Environment.NewLine, view.Selection.SelectedSpans.Select(span => span.GetText()))
+                : null;
+        }
+
+        /// <summary>Copies the selected text of a view; a clipboard locked by another process is logged instead of thrown.</summary>
+        public static void CopySelection(IWpfTextView view)
+        {
+            var text = SelectedText(view);
+            if (text == null)
+                return;
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("DiffViewerFactory: copying the selected text failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>Adds the viewer context menu: Copy, a separator, then the given items; a view that already has a menu keeps it.</summary>
+        public static void AttachContextMenu(IWpfTextView view, params ViewMenuCommand[] extra)
+        {
+            var element = view?.VisualElement;
+            if (element == null || element.ContextMenu != null)
+                return;
+
+            var copy = new MenuItem { Header = "Copy", InputGestureText = "Ctrl+C" };
+            var menu = new ContextMenu();
+            menu.SetResourceReference(FrameworkElement.StyleProperty, VsResourceKeys.ContextMenuStyleKey);
+            menu.Items.Add(copy);
+            var added = new List<KeyValuePair<MenuItem, ViewMenuCommand>>();
+            foreach (var command in extra ?? new ViewMenuCommand[0])
+            {
+                if (command == null)
+                    continue;
+                if (added.Count == 0)
+                    menu.Items.Add(new Separator());
+                var item = new MenuItem { Header = command.Header };
+                item.Click += (s, e) => command.Execute?.Invoke(view);
+                added.Add(new KeyValuePair<MenuItem, ViewMenuCommand>(item, command));
+                menu.Items.Add(item);
+            }
+
+            menu.Opened += (s, e) =>
+            {
+                copy.IsEnabled = HasSelection(view);
+                foreach (var pair in added)
+                    pair.Key.IsEnabled = pair.Value.CanExecute == null || pair.Value.CanExecute(view);
+            };
+            copy.Click += (s, e) => CopySelection(view);
+            element.ContextMenu = menu;
+            // Opened from the preview handler, which also marks the event handled: the menu then does not depend on the text view letting the right-button event through.
+            element.PreviewMouseRightButtonUp += (s, e) =>
+            {
+                menu.PlacementTarget = element;
+                menu.IsOpen = true;
+                e.Handled = true;
+            };
         }
 
         /// <summary>Global VS option: affects every diff window, not only the embedded viewers.</summary>

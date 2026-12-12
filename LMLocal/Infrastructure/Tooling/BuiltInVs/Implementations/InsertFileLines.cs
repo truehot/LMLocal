@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Newtonsoft.Json;
 
@@ -25,6 +26,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
         private readonly ISyntaxCheckerFactory _syntaxFactory;
+        private readonly IToolPathResolver _toolPathResolver;
+        private readonly IProjectReloader _projectReloader;
 
         public string ToolName => "insert_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
@@ -34,13 +37,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IPathResolver pathResolver,
             ISnapshotManager snapshotManager,
             IFileSystem fileSystem,
-            ISyntaxCheckerFactory syntaxFactory)
+            ISyntaxCheckerFactory syntaxFactory,
+            IToolPathResolver toolPathResolver = null,
+            IProjectReloader projectReloader = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _syntaxFactory = syntaxFactory ?? throw new ArgumentNullException(nameof(syntaxFactory));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
+            _projectReloader = projectReloader;
         }
 
         public ToolDefinition GetToolInfo()
@@ -91,20 +98,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return Error($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return Error(resolved.Error);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"File '{absolutePath}' is outside the solution directory.");
-
-                try { _fileSystem.ValidateFilePath(absolutePath); }
-                catch (ArgumentException ex)
-                {
-                    return Error($"Invalid file path: {ex.Message}");
-                }
-
-                if (!_fileSystem.FileExists(absolutePath))
-                    return Error($"File not found: {filePath}");
+                string absolutePath = resolved.AbsolutePath;
 
                 var (originalContent, fileEncoding, hasBom) = await _fileSystem.ReadAllTextWithDetectedEncodingAsync(absolutePath, cancellationToken);
 
@@ -185,7 +184,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                                 return MatchFailure(
                                     reportedPath,
-                                    $"expected_line not found.{beyondEnd} The file may have changed. Re-read the file with read_file_lines.");
+                                    $"expected_line not found.{beyondEnd} The file may have changed. Re-read the file.");
                             }
                         }
                     }
@@ -199,7 +198,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         reportedPath,
                         $"position {position} is {padding} line(s) past the end of the file, which has {linesList.Count} " +
                         $"line(s); at most {LineMatcher.MaxPaddingLines} empty line(s) may be added. " +
-                        $"Re-read the file with read_file_lines to get its real line numbers.");
+                        $"Re-read the file to get its real line numbers.");
                 }
 
                 while (linesList.Count < position)
@@ -248,7 +247,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (matchedWithNormalization)
                     response.MatchedWithNormalization = true;
 
-                response.Note = note;
+                response.Note = ProjectWriteGuard.Append(
+                    note,
+                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false));
 
                 return response;
             }

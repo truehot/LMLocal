@@ -34,6 +34,18 @@ namespace LMLocal.Tests.Unit.Core.Common
         }
 
         [Test]
+        public void IsSourceFile_CppModuleAndTemplateExtensions_ForCppLanguage()
+        {
+            Assert.That(SourceFileExtensions.IsSourceFile(".ixx", "C++"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".cppm", "C++"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".tpp", "C++"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".txx", "C++"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".IXX", "c++"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".ixx", "C#"), Is.False);
+            Assert.That(SourceFileExtensions.IsSourceFile(".cppm", "Python"), Is.False);
+        }
+
+        [Test]
         public void IsSourceFile_CppExtension_IsNotSource_ForDotNetLanguage()
         {
             Assert.That(SourceFileExtensions.IsSourceFile(".cpp", "C#"), Is.False);
@@ -74,7 +86,23 @@ namespace LMLocal.Tests.Unit.Core.Common
         public void IsSourceFile_UnknownLanguage_UsesDotNetSet()
         {
             Assert.That(SourceFileExtensions.IsSourceFile(".cs", null), Is.True);
-            Assert.That(SourceFileExtensions.IsSourceFile(".cs", "Python"), Is.True);
+        }
+
+        [Test]
+        public void IsSourceFile_PythonLanguage_UsesPythonSet()
+        {
+            Assert.That(SourceFileExtensions.IsSourceFile(".py", "Python"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".pyw", "Python"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".pyi", "Python"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".PY", "Python"), Is.True);
+            Assert.That(SourceFileExtensions.IsSourceFile(".cs", "Python"), Is.False);
+            Assert.That(SourceFileExtensions.IsSourceFile(".txt", "Python"), Is.False);
+        }
+
+        [Test]
+        public void IsSourceFile_PythonExtension_IsNotSource_ForDotNetLanguage()
+        {
+            Assert.That(SourceFileExtensions.IsSourceFile(".py", "C#"), Is.False);
         }
     }
 }

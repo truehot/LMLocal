@@ -24,13 +24,16 @@ public class ToolApprovalTests : AppTestBase
         string display = "flat",
         string hostResult = "true",
         int hostDelayMs = 0,
-        string? argumentsJson = null)
+        string? argumentsJson = null,
+        string? code = null)
     {
         var setup = $"window.__approvalDisplay = '{display}'; " +
                     $"window.__approvalHostResult = {hostResult}; " +
                     $"window.__approvalHostDelayMs = {hostDelayMs};";
         if (argumentsJson != null)
             setup += $" window.__approvalArguments = {JsonSerializer.Serialize(argumentsJson)};";
+        if (code != null)
+            setup += $" window.__approvalCode = {JsonSerializer.Serialize(code)};";
 
         await Page.AddInitScriptAsync(setup);
         await GotoWithMockAsync("webview-mock-tool-approval.js");
@@ -247,5 +250,151 @@ public class ToolApprovalTests : AppTestBase
         var focusInCard = await Page.EvaluateAsync<bool>(
             "() => !!document.activeElement?.closest('.tool-approval')");
         Assert.That(focusInCard, Is.False, "Enter in the input must never answer the card");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_IsShownAsCodeWithItsDetails()
+    {
+        const string code = "var lines = Files.ReadAllText(\"logs:a.log\").Split('\\n');\nConsole.WriteLine(lines.Length);";
+        await StartApprovalAsync(
+            argumentsJson: "{\"code\":\"ignored\",\"args\":[\"a\",\"b\"],\"save_as\":\"count-lines.cs\"}",
+            code: code);
+
+        var shown = Page.Locator($"{CardSelector} .tool-approval-code");
+        await Expect(shown).ToHaveCountAsync(1);
+        Assert.That(await shown.TextContentAsync(), Is.EqualTo(code), "the code is shown as it is, lines included");
+
+        var details = Page.Locator($"{CardSelector} .tool-approval-code-details");
+        await Expect(details).ToContainTextAsync("args: a, b");
+        await Expect(details).ToContainTextAsync("save as: count-lines.cs");
+        await Expect(Page.Locator($"{CardSelector} [data-decision]")).ToHaveCountAsync(Decisions.Length);
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_SaysItIsAScriptAndWhereAlwaysIsStored()
+    {
+        await StartApprovalAsync(argumentsJson: "{\"path\":\"count.cs\"}", code: "Console.WriteLine(1);");
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-title")).ToHaveTextAsync("Run this C# script?");
+        string? always = await Page.Locator($"{CardSelector} [data-decision='always']").GetAttributeAsync("title");
+        Assert.That(always, Does.Contain("C# Scripts settings"));
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptByPath_ShowsThePath()
+    {
+        await StartApprovalAsync(argumentsJson: "{\"path\":\"count-errors.cs\"}", code: "Console.WriteLine(1);");
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-code-details")).ToHaveTextAsync("path: count-errors.cs");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_IsShownAsText()
+    {
+        await StartApprovalAsync(
+            argumentsJson: "{\"save_as\":\"<img src=x onerror=\\\"window.__xss = 2\\\">.cs\"}",
+            code: "// <img src=x onerror=\"window.__xss = 1\">\nConsole.WriteLine(1);");
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-code")).ToContainTextAsync("<img src=x");
+        await Expect(Page.Locator($"{CardSelector} img")).ToHaveCountAsync(0);
+
+        await Page.WaitForTimeoutAsync(100);
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__xss === undefined"), Is.True,
+            "Script code and its details come from the model and must never run as HTML");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_ArrowInTheStatusLineOpensAndClosesTheBlock()
+    {
+        await StartApprovalAsync(code: "var a = 1;\nConsole.WriteLine(a);\n");
+
+        var block = Page.Locator($".tool-code[data-tool-code-id=\"{CallId}\"]");
+        var toggle = Page.Locator($"[data-tool-call-id=\"{CallId}\"] .tool-code-toggle");
+        await Expect(block).ToHaveCountAsync(1);
+        await Expect(toggle).ToHaveTextAsync("▸");
+        await Expect(block).ToBeHiddenAsync();
+        Assert.That(await block.EvaluateAsync<bool>(
+            $"el => el.previousElementSibling?.getAttribute('data-tool-call-id') === '{CallId}'"), Is.True,
+            "The code block follows the status line of its call");
+
+        await toggle.ClickAsync();
+
+        await Expect(toggle).ToHaveTextAsync("▾");
+        await Expect(toggle).ToHaveAttributeAsync("aria-expanded", "true");
+        await Expect(block.Locator("pre code")).ToBeVisibleAsync();
+        await Expect(block.Locator("pre code")).ToContainTextAsync("Console.WriteLine(a);");
+
+        await toggle.ClickAsync();
+
+        await Expect(toggle).ToHaveTextAsync("▸");
+        await Expect(block).ToBeHiddenAsync();
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_BlockStaysAfterTheCallEnds()
+    {
+        await StartApprovalAsync(code: "Console.WriteLine(1);");
+
+        await Button("once").ClickAsync();
+        await Expect(Page.Locator(".tool-status-completed")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        await Expect(Page.Locator($".tool-status-completed[data-tool-call-id=\"{CallId}\"] .tool-code-toggle")).ToHaveCountAsync(1);
+        await Expect(Page.Locator($".tool-code[data-tool-code-id=\"{CallId}\"]")).ToHaveCountAsync(1);
+    }
+
+    [TestCase("expanded")]
+    [TestCase("collapsed")]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_BlockStaysInsideTheGroup(string display)
+    {
+        await StartApprovalAsync(display: display, code: "Console.WriteLine(1);");
+
+        var block = Page.Locator($".tool-code[data-tool-code-id=\"{CallId}\"]");
+        await Expect(block).ToHaveCountAsync(1);
+        Assert.That(await block.EvaluateAsync<bool>($"el => !!el.closest('{ContentSelector}')"), Is.True,
+            "The code block belongs to the call inside the group, unlike the card");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_BlockShowsHtmlAsText()
+    {
+        await StartApprovalAsync(code: "// <img src=x onerror=\"window.__xss = 1\">\nConsole.WriteLine(1);");
+
+        var block = Page.Locator($".tool-code[data-tool-code-id=\"{CallId}\"]");
+        await Page.Locator($"[data-tool-call-id=\"{CallId}\"] .tool-code-toggle").ClickAsync();
+
+        await Expect(block.Locator("pre code")).ToContainTextAsync("<img src=x");
+        await Page.WaitForTimeoutAsync(200);
+        await Expect(block.Locator("img")).ToHaveCountAsync(0);
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__xss === undefined"), Is.True,
+            "Script code comes from the model and must never run as HTML, highlighted or not");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task McpCall_HasNoCodeBlock()
+    {
+        await StartApprovalAsync();
+
+        await Expect(Page.Locator(".tool-code")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCode_AnswerReachesTheHost()
+    {
+        await StartApprovalAsync(code: "Console.WriteLine(1);");
+
+        await Button("once").ClickAsync();
+
+        await Expect(Page.Locator(CardSelector)).ToHaveCountAsync(0, new() { Timeout = 3000 });
+        Assert.That(await Page.EvaluateAsync<string>("() => window.__approvalCalls[0].decision"), Is.EqualTo("once"));
     }
 }

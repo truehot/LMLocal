@@ -411,14 +411,30 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js
 
         private static void HandleAssignment(AssignmentExpression node, JsFileParseResult result)
         {
-            if (node.Operator != Operator.Assignment)
+            if (node.Operator != Operator.Assignment ||
+                !(node.Right is FunctionExpression || node.Right is ArrowFunctionExpression))
                 return;
 
-            if (node.Left is Identifier leftId &&
-                (node.Right is FunctionExpression || node.Right is ArrowFunctionExpression))
+            string name;
+            if (node.Left is Identifier leftId)
             {
-                AddDeclaration(result, leftId.Name, GetLocation(node), "assignment", node.Type.ToString());
+                name = leftId.Name;
             }
+            else if (node.Left is MemberExpression member &&
+                     member.Object is Identifier owner &&
+                     (owner.Name == "window" || owner.Name == "globalThis"))
+            {
+                name = member.Computed
+                    ? (member.Property as StringLiteral)?.Value
+                    : (member.Property as Identifier)?.Name;
+            }
+            else
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(name))
+                AddDeclaration(result, name, GetLocation(node), "assignment", node.Type.ToString());
         }
 
         private static void HandleDynamicImport(ImportExpression node, JsFileParseResult result, LineTextIndex lineText)

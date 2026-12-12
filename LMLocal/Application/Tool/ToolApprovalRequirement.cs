@@ -21,6 +21,9 @@ namespace LMLocal.Application.Tool
         /// <summary>True when the configuration allows this tool without a card.</summary>
         public bool AllowedByConfig { get; set; }
 
+        /// <summary>Journal the decision is written to: one of the <see cref="ToolApprovalJournals"/> values.</summary>
+        public string Journal { get; set; }
+
         /// <summary>A call no rule asks about: no card, no journal entry.</summary>
         public static ToolApprovalRequirement NotRequired()
         {

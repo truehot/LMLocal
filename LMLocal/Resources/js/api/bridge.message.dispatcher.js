@@ -82,6 +82,9 @@ class BridgeMessageDispatcher {
             case 'StreamToolApproval':
                 this._handler.handleStreamToolApproval(data);
                 break;
+            case 'StreamToolCode':
+                this._handler.handleStreamToolCode(data);
+                break;
             case 'StreamToolStep':
                 this._handler.handleStreamToolStep(data);
                 break;

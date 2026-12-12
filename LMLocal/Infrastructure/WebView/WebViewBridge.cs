@@ -8,6 +8,7 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
 using LMLocal.Application.ChatSession.Messages;
+using LMLocal.Application.Skills;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
@@ -80,6 +81,7 @@ namespace LMLocal.Infrastructure.WebView
         private readonly ISettingsManager _settingsManager;
         private readonly Func<IReviewWindowService> _reviewWindow;
         private readonly IToolApprovalService _approvalService;
+        private readonly ISkillPromptExpander _skillPromptExpander;
 
         internal WebViewBridge(
             IWebViewScriptExecutor scriptExecutor,
@@ -90,8 +92,10 @@ namespace LMLocal.Infrastructure.WebView
             IVsDependencies vsDependencies,
             ISettingsManager settingsManager,
             Func<IReviewWindowService> reviewWindow,
-            IToolApprovalService approvalService)
+            IToolApprovalService approvalService,
+            ISkillPromptExpander skillPromptExpander)
         {
+            _skillPromptExpander = skillPromptExpander ?? throw new ArgumentNullException(nameof(skillPromptExpander));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _reviewWindow = reviewWindow ?? throw new ArgumentNullException(nameof(reviewWindow));
             _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
@@ -152,6 +156,8 @@ namespace LMLocal.Infrastructure.WebView
                     ReplaceLast = request.ReplaceLast,
                     ReplaceLastPrompt = request.ReplaceLastPrompt
                 };
+
+                _skillPromptExpander.Expand(context);
 
                 async Task OnMessageAsync(SessionMessage message)
                 {

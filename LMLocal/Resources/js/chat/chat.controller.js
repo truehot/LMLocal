@@ -15,6 +15,7 @@ import {
     setToolApprovalPending,
     TOOL_APPROVAL_BUTTON_SELECTOR
 } from '@app/chat/tool.approval.js';
+import { TOOL_CODE_TOGGLE_SELECTOR, toggleToolCode } from '@app/chat/tool.status.js';
 import { ToolCallsDisplay, resolveToolCallsDisplay } from '@app/lib/tool.calls.display.js';
 import { buildHistoryCotNote, collectCotModel } from '@app/chat/history.note.js';
 import { createHighlightParser } from '@app/workers/highlight.parser.js';
@@ -93,6 +94,12 @@ class ChatController {
         const approvalBtn = e.target.closest(TOOL_APPROVAL_BUTTON_SELECTOR);
         if (approvalBtn) {
             this._answerToolApproval(approvalBtn);
+            return;
+        }
+
+        const codeToggle = e.target.closest(TOOL_CODE_TOGGLE_SELECTOR);
+        if (codeToggle) {
+            toggleToolCode(codeToggle, this.highlightParser);
             return;
         }
 
@@ -487,6 +494,13 @@ class ChatController {
         this.scrollManager?.scrollToBottom();
     }
 
+    /** Shows the code a tool call runs under its status line. */
+    showToolCode(toolCall) {
+        if (!this.currentAi?.showToolCode?.(toolCall?.CallId || '', toolCall?.Code)) {
+            console.warn('Tool code was not shown: no running tool call for it.', toolCall?.CallId);
+        }
+    }
+
     /** Sends the answer of a card once; a failed answer unlocks the card so the user can answer again. */
     _answerToolApproval(button) {
         const card = getToolApprovalCard(button);
@@ -554,11 +568,11 @@ class ChatController {
     /**
      * Pre-render a user message (text + optional dataUrls) directly into the chat DOM
      */
-    renderPendingUserMessage(text, images) {
+    renderPendingUserMessage(text, images, skillName = null) {
         if (!this.container) return;
         this._sessionStartedAt = Date.now();
         this._enforceMessageLimit();
-        createUserMessage(text || '', this.container, this.scrollManager, images);
+        createUserMessage(text || '', this.container, this.scrollManager, images, { skillName });
     }
 
     /**
@@ -678,7 +692,10 @@ class ChatController {
             if (msg.role === 'user') {
                 stepCount = 0;
                 cotModels = [];
-                createUserMessage(msg.content || '', this.container, this.scrollManager);
+                createUserMessage(msg.content || '', this.container, this.scrollManager, null, {
+                    displayContent: msg.displayContent,
+                    skillName: msg.skillName
+                });
             } else if (msg.role === 'assistant') {
                 let hasTools = msg.toolCalls && Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0;
 

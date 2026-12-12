@@ -25,6 +25,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly IMissingFileHint _missingFileHint;
+        private readonly IToolPathResolver _toolPathResolver;
 
         internal const int MaxFiles = 20;
 
@@ -34,21 +35,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>Lines read from start_line when end_line is omitted.</summary>
         internal const int DefaultWindowLines = 200;
         internal const string FilesParameter = "files";
+        private const string ReadUntilParameter = "read_until";
+        private const string ReadUntilDescription =
+            "Optional. Stop at the first line containing this exact, case-sensitive text and include that line.";
 
         private static readonly string EndLineDescription =
-            "Inclusive 1-indexed final line number (must be >= start_line). " +
-            "Example: start_line=413, end_line=442 reads lines 413..442. " +
-            $"Optional; defaults to start_line + {DefaultWindowLines - 1}.";
+            $"Optional inclusive last line, at or after start_line. Defaults to start_line plus {DefaultWindowLines - 1}.";
 
         public string ToolName => "read_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public ReadFileLines(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, IMissingFileHint missingFileHint = null)
+        public ReadFileLines(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, IMissingFileHint missingFileHint = null, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _missingFileHint = missingFileHint ?? new MissingFileHint(pathResolver, fileSystem);
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem, _missingFileHint);
         }
 
         public ToolDefinition GetToolInfo()
@@ -56,14 +59,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Reads line ranges from files and returns the lines as an array of [line_number, text] pairs, one per line. " +
-                    "Read every range you already know in the SAME response, best as ONE call with 'files' (other files or other parts of one file); " +
-                    "do not read one range per turn and decide on the next one after the result. " +
-                    "file_path/start_line/end_line are for exactly one range. " +
-                    $"When you do not know where the file or the needed part ends, omit end_line: up to {DefaultWindowLines} lines from start_line (default 1) are read, and has_more_results and total_lines tell whether and where to continue. " +
-                    "A range you already know (get_symbol_info line..end_line, total_lines from a previous read or a search_file_content result, a search hit) is read as one entry, not in parts (not 1-260 and then 260-520). " +
-                    $"A later call is only for: continuing after has_more_results=true, ranges found after the previous call, or more than {MaxFiles} ranges. " +
-                    "Each item of 'content' is a two-element array of strings: the first element is the 1-based line number (as a string, e.g. \"60\"), the second is the exact raw source text of that line, with no line-number prefix and no trailing newline (example: [\"60\",\"    return x;\"]). A blank line is returned as [\"<line_number>\",\"\"]. If the requested end_line exceeds the total number of lines, the tool returns all available lines from start_line to the end of the file. has_more_results=true means additional lines exist after the returned content; to continue, call the tool again for the same file starting from the next line number after the last line shown in the returned content. total_lines is the file's line count (omitted for files over 20000 lines), so you know how far the file goes before reading on (empty content: start_line is past the end). With 'files' the response has 'files', one block per entry in request order with the same fields as a single read; an entry that fails has its own success=false and error_message, the others are still read. Only works inside the open solution directory — a path that resolves outside the solution is rejected with an explicit error. Use this tool to inspect a known file and line range without loading the entire content, or to visually confirm a fact after another tool has located it. Prefer search_file_content or symbol tools to locate unknown text, identifiers, or line numbers before using this tool. Independent: several calls can go in one response.",
+                Description = "Read lines from files in the open solution. Set end_line if you know the last line number. " +
+                    "Set read_until and omit end_line if you know the text on the last line. The matching line is included. " +
+                    "Example: {\"file_path\":\"notes.md\",\"start_line\":20,\"read_until\":\"## References\"}. " +
+                    $"With neither ending argument, one call reads up to {DefaultWindowLines} lines. Read a known range in one entry. Use files to read up to {MaxFiles} ranges together. " +
+                    "The result contains [line_number, text] pairs. Use the returned line numbers when citing source. matched_line is the line containing read_until. " +
+                    "If you need to continue and has_more_results is true, start after the last returned line and keep the same read_until.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -76,7 +77,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             FilesParameter, new ToolDetails
                             {
                                 Type = "array",
-                                Description = $"Several ranges to read in one call (up to {MaxFiles}), each like a single read; several ranges of one file are allowed. Use it for every range you already know instead of one call per range.",
+                                Description = $"One entry per range. Pass up to {MaxFiles} ranges in one call.",
                                 Items = new ToolDetails
                                 {
                                     Type = "object",
@@ -84,12 +85,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                     {
                                         { "file_path", new ToolDetails { Type = "string", Description = "Relative path to the file." } },
                                         { "start_line", new ToolDetails { Type = "integer", Description = "Starting line number (1-indexed, inclusive, >= 1). Optional, default 1." } },
-                                        { "end_line", new ToolDetails { Type = "integer", Description = EndLineDescription } }
+                                        { "end_line", new ToolDetails { Type = "integer", Description = EndLineDescription } },
+                                        { ReadUntilParameter, new ToolDetails { Type = "string", Description = ReadUntilDescription } }
                                     },
                                     Required = new List<string> { "file_path" }
                                 }
                             }
-                        }
+                        },
+                        { ReadUntilParameter, new ToolDetails { Type = "string", Description = ReadUntilDescription } }
                     },
                     Required = new List<string>()
                 }
@@ -123,7 +126,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
-        /// <summary>One read: the unchanged single-range contract.</summary>
         private async Task<FileLinesResponse> ReadOneAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken)
         {
             try
@@ -133,36 +135,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!string.IsNullOrEmpty(error))
                     return Error(error, parameters?.TryGetValue("file_path", out var fp) == true ? fp?.ToString() : "");
 
+                var readUntilValue = ReadUntilValue(parameters);
+                var readUntil = readUntilValue as string;
+                if (readUntilValue != null && (readUntil == null || readUntil.Contains("\n") || readUntil.Contains("\r")))
+                    return Error("read_until must be a single-line string.", filePath);
+
                 if (!_vsDependencies.IsSolutionOpen)
                     return Error("No solution is currently open.", filePath);
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
-                string pathNote = null;
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath) || string.IsNullOrEmpty(absolutePath))
-                {
-                    var replacement = await _missingFileHint.TryResolveUniqueAsync(filePath, solutionDir, cancellationToken).ConfigureAwait(false);
-                    if (replacement == null)
-                        return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(filePath, filePath, solutionDir, cancellationToken).ConfigureAwait(false), filePath);
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, true, solutionDir, cancellationToken).ConfigureAwait(false);
 
-                    absolutePath = replacement.AbsolutePath;
-                    pathNote = replacement.Note;
-                }
+                if (!resolved.Success)
+                    return Error(resolved.Error, filePath);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"File '{absolutePath}' is outside the solution directory '{solutionDir}'. Only files inside the open solution can be read.", filePath);
-
-                if (!_fileSystem.FileExists(absolutePath))
-                {
-                    var replacement = await _missingFileHint.TryResolveUniqueAsync(filePath, solutionDir, cancellationToken).ConfigureAwait(false);
-                    if (replacement == null)
-                        return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(filePath, absolutePath, solutionDir, cancellationToken).ConfigureAwait(false), filePath);
-
-                    absolutePath = replacement.AbsolutePath;
-                    pathNote = replacement.Note;
-                }
-
-                if (!_pathResolver.TryGetRelativePath(absolutePath, solutionDir, out string relativePath))
-                    relativePath = absolutePath;
+                string absolutePath = resolved.AbsolutePath;
+                string pathNote = resolved.Note;
+                string relativePath = string.IsNullOrEmpty(resolved.RelativePath) ? absolutePath : resolved.RelativePath;
 
                 int readEnd = endLine == int.MaxValue ? int.MaxValue : endLine + 1;
 
@@ -174,6 +164,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (hasMore && lines.Count > 0)
                     lines.RemoveAt(lines.Count - 1);
 
+                int? matchedLine = null;
+                if (readUntil != null)
+                {
+                    int matchIndex = lines.FindIndex(line => line.IndexOf(readUntil, StringComparison.Ordinal) >= 0);
+                    if (matchIndex >= 0)
+                    {
+                        matchedLine = startLine + matchIndex;
+                        lines.RemoveRange(matchIndex + 1, lines.Count - matchIndex - 1);
+                        hasMore = false;
+                    }
+                }
+
                 return new FileLinesResponse
                 {
                     Success = true,
@@ -181,6 +183,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     AbsolutePath = absolutePath,
                     Content = NumberLines(lines, startLine),
                     HasMoreResults = hasMore,
+                    MatchedLine = matchedLine,
                     TotalLines = totalLines,
                     Note = pathNote
                 };
@@ -199,8 +202,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Reads 'files' (an array of {file_path, start_line, end_line}, or such an array serialized into a string).
-        /// A top-level file_path, when also passed, becomes the first entry, unless it is empty or repeats a 'files' item. Each entry is validated when it is read,
+        /// Reads 'files' (an array of range objects, or such an array serialized into a string).
+        /// A top-level file_path, when also passed, becomes the first entry, unless it is empty, repeats a 'files' item, or names a 'files' file without start_line, end_line and read_until. Each entry is validated when it is read,
         /// so a bad entry fails only its own block.
         /// </summary>
         internal static (List<Dictionary<string, object>> Entries, string Error) ExtractEntries(Dictionary<string, object> parameters, object filesObj)
@@ -216,12 +219,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 }
                 catch (JsonException)
                 {
-                    return (null, $"Parameter '{FilesParameter}' must be an array of objects {{file_path, start_line, end_line}}.");
+                    return (null, $"Parameter '{FilesParameter}' must be an array of objects {{file_path, start_line, end_line, read_until}}.");
                 }
             }
 
             if (!(filesObj is IEnumerable items) || filesObj is string || filesObj is JObject)
-                return (null, $"Parameter '{FilesParameter}' must be an array of objects {{file_path, start_line, end_line}}.");
+                return (null, $"Parameter '{FilesParameter}' must be an array of objects {{file_path, start_line, end_line, read_until}}.");
 
             var entries = new List<Dictionary<string, object>>();
             foreach (object item in items)
@@ -232,11 +235,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 else if (item is Dictionary<string, object> dict)
                     entry = dict;
                 else
-                    return (null, $"Each item of '{FilesParameter}' must be an object {{file_path, start_line, end_line}}.");
+                    return (null, $"Each item of '{FilesParameter}' must be an object {{file_path, start_line, end_line, read_until}}.");
                 entries.Add(entry);
             }
 
-            // A top-level range is skipped when its file_path is empty (a placeholder) or it repeats a 'files' item.
+            // A top-level range is skipped when its file_path is empty (a placeholder), it repeats a 'files' item, or it only names a 'files' file without bounds.
             if (parameters != null && parameters.TryGetValue("file_path", out object single) && !LiteralListParameter.IsMissing(single)
                 && !(Unwrap(single) is string blank && string.IsNullOrWhiteSpace(blank)))
             {
@@ -244,10 +247,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 {
                     ["file_path"] = single,
                     ["start_line"] = parameters.TryGetValue("start_line", out object s) ? s : null,
-                    ["end_line"] = parameters.TryGetValue("end_line", out object e) ? e : null
+                    ["end_line"] = parameters.TryGetValue("end_line", out object e) ? e : null,
+                    [ReadUntilParameter] = parameters.TryGetValue(ReadUntilParameter, out object marker) ? marker : null
                 };
 
-                if (!entries.Any(entry => SameRange(entry, topLevel)))
+                bool unbounded = Field(topLevel, "start_line") == null && Field(topLevel, "end_line") == null && ReadUntilValue(topLevel) == null;
+                bool repeats = unbounded
+                    ? entries.Any(entry => SamePath(entry, topLevel))
+                    : entries.Any(entry => SameRange(entry, topLevel));
+                if (!repeats)
                     entries.Insert(0, topLevel);
             }
 
@@ -261,12 +269,26 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static object Unwrap(object value) => value is JValue jv ? jv.Value : value;
 
-        /// <summary>Same file_path (case-insensitive) and the same start_line and end_line as sent; absent equals null.</summary>
+        /// <summary>Same file_path (case-insensitive) and the same range parameters as sent; absent equals null.</summary>
         private static bool SameRange(Dictionary<string, object> a, Dictionary<string, object> b)
         {
-            return string.Equals(Field(a, "file_path")?.Trim(), Field(b, "file_path")?.Trim(), StringComparison.OrdinalIgnoreCase)
+            return SamePath(a, b)
                 && Field(a, "start_line") == Field(b, "start_line")
-                && Field(a, "end_line") == Field(b, "end_line");
+                && Field(a, "end_line") == Field(b, "end_line")
+                && Equals(ReadUntilValue(a), ReadUntilValue(b));
+        }
+
+        /// <summary>Same file_path, case-insensitive, with '/' and '\' treated as equal.</summary>
+        private static bool SamePath(Dictionary<string, object> a, Dictionary<string, object> b)
+        {
+            return string.Equals(Field(a, "file_path")?.Trim().Replace('\\', '/'), Field(b, "file_path")?.Trim().Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The read_until value unwrapped; absent, null, empty or whitespace-only gives null.</summary>
+        private static object ReadUntilValue(Dictionary<string, object> entry)
+        {
+            object value = Unwrap(entry.TryGetValue(ReadUntilParameter, out var raw) ? raw : null);
+            return value is string text && string.IsNullOrWhiteSpace(text) ? null : value;
         }
 
         private static string Field(Dictionary<string, object> entry, string key) =>
@@ -426,6 +448,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             [JsonProperty("has_more_results")]
             public bool HasMoreResults { get; set; }
+
+            [JsonProperty("matched_line", NullValueHandling = NullValueHandling.Ignore)]
+            public int? MatchedLine { get; set; }
 
             /// <summary>
             /// Number of lines in the file; omitted for files longer than <see cref="MaxCountedLines"/> when the read stopped before the end.

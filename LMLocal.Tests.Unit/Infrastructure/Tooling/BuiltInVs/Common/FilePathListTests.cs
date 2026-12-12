@@ -32,6 +32,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         }
 
         [Test]
+        public void SemicolonSeparatedFilePath_IsSplit()
+        {
+            var paths = Parse(new Dictionary<string, object> { ["file_path"] = "A.cs; B.cs" });
+
+            Assert.That(paths, Is.EqualTo(new[] { "A.cs", "B.cs" }));
+        }
+
+        [Test]
         public void FilePathsArray_FromJson_IsRead()
         {
             var paths = Parse(new Dictionary<string, object> { ["file_paths"] = JArray.Parse("[\"A.cs\", \"B.cs\"]") });
@@ -45,6 +53,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var paths = Parse(new Dictionary<string, object> { ["file_paths"] = new List<object> { "A.cs", "B.cs" } });
 
             Assert.That(paths, Is.EqualTo(new[] { "A.cs", "B.cs" }));
+        }
+
+        [Test]
+        public void ArrayItemWithSeparator_IsOnePath()
+        {
+            var paths = Parse(new Dictionary<string, object> { ["file_paths"] = JArray.Parse("[\"A.cs, B.cs\", \"C.cs\"]") });
+
+            Assert.That(paths, Is.EqualTo(new[] { "A.cs, B.cs", "C.cs" }));
         }
 
         [Test]

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Moq;
@@ -29,22 +30,25 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISnapshotManager> _snapshotMock;
         private Mock<ISyntaxCheckerFactory> _syntaxFactoryMock;
+        private Mock<IVsDependencies> _vsMock;
+        private Mock<IPathResolver> _pathResolverMock;
+        private Mock<IProjectReloader> _projectReloaderMock;
         private ReplaceFileLines _tool;
         private List<string> _written;
 
         [SetUp]
         public void SetUp()
         {
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
+            _vsMock = new Mock<IVsDependencies>();
+            _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
+            _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
-            var pathResolverMock = new Mock<IPathResolver>();
+            _pathResolverMock = new Mock<IPathResolver>();
             string resolvedPath = AbsolutePath;
-            pathResolverMock.Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath)).Returns(true);
-            pathResolverMock.Setup(p => p.IsPathInsideDirectory(AbsolutePath, SolutionDir)).Returns(true);
+            _pathResolverMock.Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath)).Returns(true);
+            _pathResolverMock.Setup(p => p.IsPathInsideDirectory(AbsolutePath, SolutionDir)).Returns(true);
             string relativePath = FilePath;
-            pathResolverMock.Setup(p => p.TryGetRelativePath(AbsolutePath, SolutionDir, out relativePath)).Returns(true);
+            _pathResolverMock.Setup(p => p.TryGetRelativePath(AbsolutePath, SolutionDir, out relativePath)).Returns(true);
 
             _fileSystemMock = new Mock<IFileSystem>();
             _fileSystemMock.Setup(f => f.FileExists(AbsolutePath)).Returns(true);
@@ -56,9 +60,74 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             _snapshotMock = new Mock<ISnapshotManager>();
             _syntaxFactoryMock = new Mock<ISyntaxCheckerFactory>();
+            _projectReloaderMock = new Mock<IProjectReloader>();
             _syntaxFactoryMock.Setup(f => f.GetChecker(It.IsAny<string>())).Returns((ISyntaxChecker)null);
 
-            _tool = new ReplaceFileLines(vsMock.Object, pathResolverMock.Object, _snapshotMock.Object, _fileSystemMock.Object, _syntaxFactoryMock.Object);
+            _tool = new ReplaceFileLines(_vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object, _fileSystemMock.Object, _syntaxFactoryMock.Object);
+        }
+
+        /// <summary>The same tool with a project reloader, which only the project-file tests need.</summary>
+        private ReplaceFileLines ToolWithProjectReloader()
+        {
+            return new ReplaceFileLines(
+                _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
+                _fileSystemMock.Object, _syntaxFactoryMock.Object, null, _projectReloaderMock.Object);
+        }
+
+        /// <summary>Makes the call edit a project file instead of the source file of <see cref="SetUp"/>.</summary>
+        private void SetupProjectFile(string relativePath, string absolutePath, string content)
+        {
+            string resolvedPath = absolutePath;
+            _pathResolverMock
+                .Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath))
+                .Returns(true);
+            _pathResolverMock
+                .Setup(p => p.IsPathInsideDirectory(absolutePath, SolutionDir))
+                .Returns(true);
+            string relative = relativePath;
+            _pathResolverMock
+                .Setup(p => p.TryGetRelativePath(absolutePath, SolutionDir, out relative))
+                .Returns(true);
+            _fileSystemMock.Setup(f => f.FileExists(absolutePath)).Returns(true);
+            _fileSystemMock
+                .Setup(f => f.ReadAllTextWithDetectedEncodingAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((content, Encoding.UTF8, false));
+        }
+
+        private void SetupProjectState(string absolutePath, ProjectReloadCheck check, bool reloaded = true)
+        {
+            _projectReloaderMock
+                .Setup(r => r.CheckAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(check);
+            _projectReloaderMock
+                .Setup(r => r.ReloadAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(reloaded);
+        }
+
+        // ── Project files: the copy Visual Studio holds is reloaded once per call ──
+
+        [Test]
+        public async Task Edits_InProjectFile_ReloadTheProjectOncePerCall()
+        {
+            // Several edits are one write, so they are one reload too.
+            const string projectPath = "LMLocal.csproj";
+            const string projectAbsolutePath = @"C:\solution\LMLocal.csproj";
+            SetupProjectFile(projectPath, projectAbsolutePath, "<Project>\n  <A />\n  <B />\n</Project>");
+            SetupProjectState(projectAbsolutePath, ProjectReloadCheck.Loaded);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(new Dictionary<string, object>
+            {
+                ["file_path"] = projectPath,
+                ["edits"] = new JArray(Edit(2, "  <A />", "  <A1 />"), Edit(3, "  <B />", "  <B1 />"))
+            });
+
+            var resp = result as ReplaceLinesBatchResponse;
+            Assert.That(resp, Is.Not.Null, JsonConvert.SerializeObject(result));
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.EqualTo("Project reloaded in Visual Studio."));
+            _projectReloaderMock.Verify(r => r.ReloadAsync(projectAbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                projectAbsolutePath, It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         private void SetupFile(string content)

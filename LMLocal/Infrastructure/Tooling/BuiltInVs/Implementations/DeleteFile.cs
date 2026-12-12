@@ -25,17 +25,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
+        private readonly IToolPathResolver _toolPathResolver;
 
         public string ToolName => "delete_file";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
         public DeleteFile(IVsDependencies vsDependencies, IPathResolver pathResolver,
-            ISnapshotManager snapshotManager, IFileSystem fileSystem)
+            ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
         }
 
         public ToolDefinition GetToolInfo()
@@ -69,23 +71,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return Error($"Failed to resolve file path: {filePath}");
+                ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                    filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
+                if (!resolved.Success)
+                    return Error(resolved.Error);
 
-                if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    return Error($"File '{filePath}' is outside the solution directory '{solutionDir}'.");
-
-                try
-                {
-                    _fileSystem.ValidateFilePath(absolutePath);
-                }
-                catch (ArgumentException ex)
-                {
-                    return Error($"Invalid file path: {ex.Message}");
-                }
-
-                if (!_fileSystem.FileExists(absolutePath))
-                    return Error($"File not found: {filePath}");
+                string absolutePath = resolved.AbsolutePath;
 
                 await _snapshotManager.SnapshotFileAsync(absolutePath, SnapshotChangeStatus.BeforeDelete, cancellationToken).ConfigureAwait(false);
 

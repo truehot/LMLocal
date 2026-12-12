@@ -53,7 +53,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             {
                 // A new installation starts by asking: the dialog shows "Ask every time" from the first open.
                 if (!_fileSystem.FileExists(_filePath))
-                    return new McpConfigFile { McpApprovalMode = McpApprovalModes.Ask };
+                    return new McpConfigFile { McpApprovalMode = ToolApprovalModes.Ask };
 
                 var fileContent = await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
 
@@ -66,13 +66,13 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 catch (Exception ex)
                 {
                     InternalLogger.Error("Error parsing MCP config", ex);
-                    return new McpConfigFile { McpApprovalMode = McpApprovalModes.Ask };
+                    return new McpConfigFile { McpApprovalMode = ToolApprovalModes.Ask };
                 }
             }
             catch (Exception ex)
             {
                 InternalLogger.Error("Error reading MCP config file", ex);
-                return new McpConfigFile { McpApprovalMode = McpApprovalModes.Ask };
+                return new McpConfigFile { McpApprovalMode = ToolApprovalModes.Ask };
             }
             finally
             {
@@ -176,15 +176,15 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             }
             catch (JsonException)
             {
-                return McpApprovalModes.Ask;
+                return ToolApprovalModes.Ask;
             }
 
             JProperty property = root.Property("McpApprovalMode", StringComparison.OrdinalIgnoreCase);
 
             if (property == null || property.Value == null || property.Value.Type == JTokenType.Null)
-                return McpApprovalModes.Allow;
+                return ToolApprovalModes.Allow;
 
-            return McpApprovalModes.Normalize(mode);
+            return ToolApprovalModes.Normalize(mode);
         }
 
         /// <summary>

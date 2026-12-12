@@ -40,7 +40,8 @@ namespace LMLocal.Infrastructure.WebView
                     Message = toolCall.Message,
                     IsError = toolCall.IsError,
                     Step = toolCall.Step,
-                    UiData = toolCall.UiData
+                    UiData = toolCall.UiData,
+                    Code = toolCall.Code
                 };
             }
 
@@ -54,7 +55,8 @@ namespace LMLocal.Infrastructure.WebView
                     CallId = toolApproval.CallId,
                     ServerName = toolApproval.ServerName,
                     ToolName = toolApproval.ToolName,
-                    ArgumentsJson = toolApproval.ArgumentsJson
+                    ArgumentsJson = toolApproval.ArgumentsJson,
+                    Code = toolApproval.Code
                 };
             }
 
@@ -194,6 +196,8 @@ namespace LMLocal.Infrastructure.WebView
                     return WebView2MessageType.StreamToolCall;
                 case SessionMessageType.StreamToolApproval:
                     return WebView2MessageType.StreamToolApproval;
+                case SessionMessageType.StreamToolCode:
+                    return WebView2MessageType.StreamToolCode;
                 case SessionMessageType.StreamToolStep:
                     return WebView2MessageType.StreamToolStep;
                 case SessionMessageType.StreamToolEnd:

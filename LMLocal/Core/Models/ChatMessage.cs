@@ -37,6 +37,17 @@ namespace LMLocal.Core.Models
         public DateTime? Timestamp { get; set; }
 
         /// <summary>
+        /// Text the user typed, without the skill text the model received; persisted as display_text. UI and history
+        /// bookkeeping only, it is never sent to the model.
+        /// </summary>
+        public string DisplayText { get; set; }
+
+        /// <summary>
+        /// Name of the skill the message invoked with /name; persisted as skill_name. UI only.
+        /// </summary>
+        public string SkillName { get; set; }
+
+        /// <summary>
         /// Reasoning text of this assistant message, echoed back as reasoning_content to providers that require it
         /// (DeepSeek thinking mode with tools). Kept in memory only, not written to the chat log.
         /// </summary>

@@ -21,6 +21,7 @@ class SettingsStoreClass extends BaseStoreClass {
             CollapseToolCalls: false,
             ToolCallsDisplay: "flat",
             ProjectInstructions: "auto",
+            Skills: "auto",
             ReviewMode: "separate",
             EnableCodeCollapse: false,
             OpenToolFilesInEditor: false,

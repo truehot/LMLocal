@@ -64,28 +64,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
             if (value is string text)
             {
-                string trimmed = text.Trim();
-                if (trimmed.StartsWith("[", StringComparison.Ordinal) && TryParseJsonArray(trimmed, out JArray parsed))
-                {
-                    AddAll(parsed, paths, seen, isExistingFile);
-                    return;
-                }
-
-                if (trimmed.IndexOf(',') >= 0 && trimmed.IndexOf('\n') < 0 && IsExistingFile(isExistingFile, trimmed))
-                {
-                    AddOne(trimmed, paths, seen);
-                    return;
-                }
-
-                foreach (string part in text.Split(new[] { ',', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                foreach (string part in ToolPathResolver.SplitList(text, path => IsExistingFile(isExistingFile, path)))
                     AddOne(part, paths, seen);
                 return;
             }
 
             if (value is IEnumerable items)
             {
-                foreach (object item in items)
-                    AddAll(item, paths, seen, isExistingFile);
+                foreach (string item in ToolPathResolver.SplitList(items, null))
+                    AddOne(item, paths, seen);
                 return;
             }
 
@@ -94,7 +81,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
         private static void AddOne(string raw, List<string> paths, HashSet<string> seen)
         {
-            string path = raw?.Trim().Trim('"', '\'').Trim();
+            string path = ToolPathResolver.Normalize(raw);
             if (string.IsNullOrEmpty(path))
                 return;
 
@@ -109,24 +96,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
             try
             {
-                return isExistingFile(path.Trim('"', '\''));
+                return isExistingFile(ToolPathResolver.Normalize(path));
             }
             catch (Exception)
             {
-                return false;
-            }
-        }
-
-        private static bool TryParseJsonArray(string text, out JArray array)
-        {
-            try
-            {
-                array = JArray.Parse(text);
-                return true;
-            }
-            catch (JsonException)
-            {
-                array = null;
                 return false;
             }
         }

@@ -247,6 +247,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 ToolCallId = message.ToolCallId,
                 ToolCalls = isStep ? ToWireSteps(message.ToolCalls) : null,
                 ModelId = message.ModelId,
+                DisplayContent = isStep ? null : message.DisplayText,
+                SkillName = message.SkillName,
                 Timestamp = message.Timestamp
             };
         }

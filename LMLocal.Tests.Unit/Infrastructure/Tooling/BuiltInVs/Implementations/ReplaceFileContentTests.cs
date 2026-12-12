@@ -7,6 +7,7 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Moq;
@@ -23,6 +24,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISyntaxChecker> _syntaxMock;
         private Mock<ISyntaxCheckerFactory> _syntaxFactoryMock;
+        private Mock<IProjectReloader> _projectReloaderMock;
         private ReplaceFileContent _tool;
 
         private const string SolutionDir = @"C:\solution";
@@ -39,6 +41,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _fileSystemMock = new Mock<IFileSystem>();
             _syntaxMock = new Mock<ISyntaxChecker>();
             _syntaxFactoryMock = new Mock<ISyntaxCheckerFactory>();
+            _projectReloaderMock = new Mock<IProjectReloader>();
 
             _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
             _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
@@ -66,6 +69,130 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tool = new ReplaceFileContent(
                 _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
                 _fileSystemMock.Object, _syntaxFactoryMock.Object);
+        }
+
+        /// <summary>The same tool with a project reloader, which only the project-file tests need.</summary>
+        private ReplaceFileContent ToolWithProjectReloader()
+        {
+            return new ReplaceFileContent(
+                _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
+                _fileSystemMock.Object, _syntaxFactoryMock.Object, null, _projectReloaderMock.Object);
+        }
+
+        private void SetupProjectFile(string relativePath, string absolutePath, string content)
+        {
+            string resolvedPath = absolutePath;
+            _pathResolverMock
+                .Setup(p => p.TryResolveFilePath(It.IsAny<string>(), It.IsAny<string>(), out resolvedPath))
+                .Returns(true);
+            _pathResolverMock
+                .Setup(p => p.IsPathInsideDirectory(absolutePath, SolutionDir))
+                .Returns(true);
+            string relative = relativePath;
+            _pathResolverMock
+                .Setup(p => p.TryGetRelativePath(absolutePath, SolutionDir, out relative))
+                .Returns(true);
+            _fileSystemMock.Setup(f => f.FileExists(absolutePath)).Returns(true);
+            _fileSystemMock.Setup(f => f.ValidateFilePath(absolutePath));
+            _fileSystemMock
+                .Setup(f => f.ReadAllTextWithDetectedEncodingAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((content, Encoding.UTF8, false));
+        }
+
+        private void SetupProjectState(string absolutePath, ProjectReloadCheck check, bool reloaded = true)
+        {
+            _projectReloaderMock
+                .Setup(r => r.CheckAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(check);
+            _projectReloaderMock
+                .Setup(r => r.ReloadAsync(absolutePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(reloaded);
+        }
+
+        // ── Project and solution files: the copy Visual Studio holds ───────────
+
+        private const string ProjectPath = "LMLocal.csproj";
+        private const string ProjectAbsolutePath = @"C:\solution\LMLocal.csproj";
+        private const string SolutionPath = "LMLocal.sln";
+        private const string SolutionAbsolutePath = @"C:\solution\LMLocal.sln";
+
+        [Test]
+        public async Task ReplaceContent_InLoadedProject_ReloadsItAndSaysSo()
+        {
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>\r\n");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.Loaded);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, content: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ApplyCodeEditResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.EqualTo("Project reloaded in Visual Studio."));
+            _projectReloaderMock.Verify(r => r.ReloadAsync(ProjectAbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task ReplaceContent_CancelledDuringReload_StillReportsTheWrite()
+        {
+            // replace_file_content turns any exception into an error, so the write would look failed without the guard.
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>\r\n");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.Loaded);
+            _projectReloaderMock
+                .Setup(r => r.ReloadAsync(ProjectAbsolutePath, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new OperationCanceledException());
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, content: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ApplyCodeEditResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.StartWith("The edit was written, but the request was cancelled"));
+        }
+
+        [Test]
+        public async Task ReplaceContent_InProjectWithUnsavedChanges_WritesReloadsAndSaysTheyWereDiscarded()
+        {
+            SetupProjectFile(ProjectPath, ProjectAbsolutePath, "<Project></Project>\r\n");
+            SetupProjectState(ProjectAbsolutePath, ProjectReloadCheck.HasUnsavedChanges);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: ProjectPath, content: "<Project><ItemGroup /></Project>"));
+
+            var resp = result as ApplyCodeEditResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.StartWith("Project reloaded in Visual Studio.").And.Contain("unsaved changes in Visual Studio; they were discarded"));
+            _fileSystemMock.Verify(f => f.WriteAllBytesWithEncodingAsync(
+                ProjectAbsolutePath, It.IsAny<string>(), It.IsAny<Encoding>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+            _projectReloaderMock.Verify(r => r.ReloadAsync(ProjectAbsolutePath, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task ReplaceContent_InSolutionFile_SaysItNeedsASolutionReload()
+        {
+            SetupProjectFile(SolutionPath, SolutionAbsolutePath, "Microsoft Visual Studio Solution File\r\n");
+            SetupProjectState(SolutionAbsolutePath, ProjectReloadCheck.Solution);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams(
+                filePath: SolutionPath, content: "Microsoft Visual Studio Solution File, Format Version 12.00"));
+
+            var resp = result as ApplyCodeEditResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Does.Contain("only after the user reloads the solution"));
+            _projectReloaderMock.Verify(r => r.ReloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task ReplaceContent_InSourceFile_LeavesProjectsAlone()
+        {
+            SetupProjectState(AbsolutePath, ProjectReloadCheck.NotAProject);
+
+            var result = await ToolWithProjectReloader().ExecuteAsync(CreateParams());
+
+            var resp = result as ApplyCodeEditResponse;
+            Assert.That(resp.Success, Is.True, resp.ErrorMessage);
+            Assert.That(resp.Note, Is.Null);
+            _projectReloaderMock.Verify(r => r.ReloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         private static Dictionary<string, object> CreateParams(
@@ -159,7 +286,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var resp = result as ApplyCodeEditResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("Invalid file path"));
+            Assert.That(resp.ErrorMessage, Does.Contain("Invalid path in 'file_path'"));
         }
 
         [Test]

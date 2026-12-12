@@ -8,6 +8,13 @@ import { toolbarComponent } from '@app/components/toolbar.component.js';
 /** Interval of the elapsed time of a request; the value is computed from the start time, not incremented per tick. */
 const ELAPSED_TICK_MS = 1000;
 
+/** Most names the skills tip line lists before it is shortened. */
+const SKILL_NAME_LIMIT = 10;
+
+/** Most "large" skills and skipped folders the tip lines list. */
+const SKILL_LARGE_LINES = 3;
+const SKILL_SKIPPED_LINES = 5;
+
 /**
  * UI component that displays application connection and token usage status. The component wires DOM elements, updates visual state from the application store, and exposes an `onRetry` callback for retrying connections.
  **/
@@ -28,6 +35,7 @@ class StatusComponent {
         this._lastSignature = null;
         this._tipAnchors = [];
         this._projectInstructionsInfo = null;
+        this._skillsInfo = null;
     }
 
     _getElements() {
@@ -371,6 +379,7 @@ class StatusComponent {
         this._currentInstructionsState = null;
         this._lastSignature = null;
         this._projectInstructionsInfo = null;
+        this._skillsInfo = null;
     }
 
     updateAppState(appState, prevAppState) {
@@ -456,6 +465,9 @@ class StatusComponent {
         const projectInstructions = this._projectInstructionsLine();
         if (projectInstructions) lines.push(projectInstructions);
 
+        const skills = this._skillsLines();
+        if (skills.length > 0) lines.push(...skills);
+
         const tools = this._toolsSegment();
         if (tools === UIText.STATUS_TOOLS_READ_WRITE) {
             lines.push(UIText.STATUS_TOOLTIP_TOOLS_READ_WRITE);
@@ -531,6 +543,59 @@ class StatusComponent {
         if (this.elements.toolsModeStatus) {
             toolbarComponent.setTipText(this.elements.toolsModeStatus, this._composeTooltip());
         }
+    }
+
+    /** Skills info, shown as lines of the tools mode tip next to the project instructions. */
+    setSkillsInfo(info) {
+        this._skillsInfo = info || null;
+
+        if (this.elements.toolsModeStatus) {
+            toolbarComponent.setTipText(this.elements.toolsModeStatus, this._composeTooltip());
+        }
+    }
+
+    /** Tip lines of the skills setting: the list, the large ones and the skipped folders. */
+    _skillsLines() {
+        const info = this._skillsInfo;
+        if (!info) return [];
+
+        if (info.mode === 'off') return [UIText.STATUS_TOOLTIP_SKILLS_OFF];
+
+        const skills = Array.isArray(info.skills) ? info.skills : [];
+        if (skills.length === 0) return [UIText.STATUS_TOOLTIP_SKILLS_NONE];
+
+        const lines = [UIText.STATUS_TOOLTIP_SKILLS
+            .replace('{count}', String(skills.length))
+            .replace('{names}', this._skillNames(skills))];
+
+        for (const skill of skills.filter(s => s && s.large).slice(0, SKILL_LARGE_LINES)) {
+            lines.push(UIText.STATUS_TOOLTIP_SKILLS_LARGE
+                .replace('{name}', skill.name)
+                .replace('{size}', String(Math.round((skill.size || 0) / 1000))));
+        }
+
+        const skipped = Array.isArray(info.skipped) ? info.skipped : [];
+        if (skipped.length > 0) {
+            lines.push(UIText.STATUS_TOOLTIP_SKILLS_SKIPPED.replace('{count}', String(skipped.length)));
+
+            for (const item of skipped.slice(0, SKILL_SKIPPED_LINES)) {
+                lines.push(UIText.STATUS_TOOLTIP_SKILLS_SKIPPED_ITEM
+                    .replace('{name}', item.name || '?')
+                    .replace('{reason}', item.reason || ''));
+            }
+
+            if (skipped.length > SKILL_SKIPPED_LINES) lines.push(UIText.STATUS_TOOLTIP_SKILLS_MORE);
+        }
+
+        return lines;
+    }
+
+    /** Names of the skills in one row; a long list would make the tip unreadable. */
+    _skillNames(skills) {
+        const names = skills.slice(0, SKILL_NAME_LIMIT).map(skill => skill.name + (skill.large ? ' (large)' : ''));
+        if (skills.length > SKILL_NAME_LIMIT) names.push('…');
+
+        return names.join(', ');
     }
 
     /** Tip line with the file name and its size, truncation or read error; null without a file. */

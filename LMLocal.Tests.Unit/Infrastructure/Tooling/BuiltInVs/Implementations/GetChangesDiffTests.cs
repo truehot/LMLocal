@@ -292,19 +292,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
-        public async Task ExecuteAsync_AllPathsOutsideSolution_ReturnsEmptySuccessWithoutReading()
+        public async Task ExecuteAsync_PathOutsideSolution_ReturnsErrorWithoutReading()
         {
+            const string outsidePath = @"D:\other\X.cs";
+            string resolvedOutside = outsidePath;
+            _pathResolverMock
+                .Setup(p => p.TryResolveFilePath(outsidePath, It.IsAny<string>(), out resolvedOutside))
+                .Returns(true);
+
             var parameters = new Dictionary<string, object>
             {
-                ["files"] = new List<object> { @"D:\other\X.cs" }
+                ["files"] = new List<object> { outsidePath }
             };
 
             var result = await _tool.ExecuteAsync(parameters) as ChangesResult;
 
-            Assert.That(result.Success, Is.True);
-            Assert.That(result.TotalFiles, Is.EqualTo(0));
-            Assert.That(result.Files, Is.Empty);
-            Assert.That(result.HasMoreResults, Is.False);
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.ErrorMessage, Does.Contain("outside the solution directory"));
             VerifyReaderNeverCalled();
         }
 

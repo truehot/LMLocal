@@ -48,12 +48,13 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             {
                 Required = true,
                 ServerName = tool.GetServerId(),
-                ToolName = tool.ToolName
+                ToolName = tool.ToolName,
+                Journal = ToolApprovalJournals.Mcp
             };
 
             McpConfigFile config = await _configManager.GetAsync(cancellationToken).ConfigureAwait(false);
 
-            requirement.Mode = config?.McpApprovalMode ?? McpApprovalModes.Ask;
+            requirement.Mode = config?.McpApprovalMode ?? ToolApprovalModes.Ask;
             requirement.AllowedByConfig = IsAllowedByConfig(config, requirement.ServerName, requirement.ToolName);
 
             return requirement;

@@ -1,11 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSession.Messages;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Application.Tool
 {
@@ -23,6 +29,18 @@ namespace LMLocal.Application.Tool
             string callId,
             string toolName,
             string argumentsJson,
+            Func<SessionMessage, Task> onMessage,
+            CancellationToken ct);
+
+        /// <summary>
+        /// The same as <see cref="RequestAsync(string, string, string, Func{SessionMessage, Task}, CancellationToken)"/>, with
+        /// the text the card shows instead of the raw arguments, such as the code of a script.
+        /// </summary>
+        Task<bool> RequestAsync(
+            string callId,
+            string toolName,
+            string argumentsJson,
+            string approvalCode,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct);
 
@@ -58,10 +76,21 @@ namespace LMLocal.Application.Tool
             _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         }
 
+        public Task<bool> RequestAsync(
+            string callId,
+            string toolName,
+            string argumentsJson,
+            Func<SessionMessage, Task> onMessage,
+            CancellationToken ct)
+        {
+            return RequestAsync(callId, toolName, argumentsJson, null, onMessage, ct);
+        }
+
         public async Task<bool> RequestAsync(
             string callId,
             string toolName,
             string argumentsJson,
+            string approvalCode,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
@@ -76,23 +105,23 @@ namespace LMLocal.Application.Tool
 
             if (requirement.AllowedByConfig)
             {
-                await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.ConfigAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.ConfigAllow).ConfigureAwait(false);
                 return true;
             }
 
             if (HasSessionAllow(chatSessionId, requirement))
             {
-                await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.SessionAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.SessionAllow).ConfigureAwait(false);
                 return true;
             }
 
-            if (string.Equals(requirement.Mode, McpApprovalModes.Allow, StringComparison.Ordinal))
+            if (string.Equals(requirement.Mode, ToolApprovalModes.Allow, StringComparison.Ordinal))
             {
-                await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.ModeAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.ModeAllow).ConfigureAwait(false);
                 return true;
             }
 
-            return await AskAsync(callId, requirement, argumentsJson, chatSessionId, onMessage, ct).ConfigureAwait(false);
+            return await AskAsync(callId, requirement, argumentsJson, approvalCode, chatSessionId, onMessage, ct).ConfigureAwait(false);
         }
 
         public bool Resolve(string callId, ToolApprovalDecision decision)
@@ -118,6 +147,7 @@ namespace LMLocal.Application.Tool
             string callId,
             ToolApprovalRequirement requirement,
             string argumentsJson,
+            string approvalCode,
             Guid? chatSessionId,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
@@ -144,14 +174,15 @@ namespace LMLocal.Application.Tool
                         CallId = callId,
                         ServerName = requirement.ServerName,
                         ToolName = requirement.ToolName,
-                        ArgumentsJson = argumentsJson
+                        ArgumentsJson = argumentsJson,
+                        Code = approvalCode
                     }).ConfigureAwait(false);
 
                     decision = await card.Task.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
-                    await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.Canceled).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.Canceled).ConfigureAwait(false);
                     throw;
                 }
                 finally
@@ -166,19 +197,19 @@ namespace LMLocal.Application.Tool
             switch (decision)
             {
                 case ToolApprovalDecision.Deny:
-                    await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.Denied).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.Denied).ConfigureAwait(false);
                     return false;
 
                 case ToolApprovalDecision.Always:
                     // No session permission on purpose: if the write fails, the next call asks again instead of running silently.
-                    await RecordAsync(requirement, argumentsJson, chatSessionId, ToolApprovalDecisions.UserAlways).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.UserAlways).ConfigureAwait(false);
                     await SetAlwaysAllowAsync(requirement).ConfigureAwait(false);
                     return true;
 
                 default:
                     // In the "ask once per session" mode a single allowance is remembered too, otherwise the mode asks every time.
                     if (decision == ToolApprovalDecision.Session ||
-                        string.Equals(requirement.Mode, McpApprovalModes.Session, StringComparison.Ordinal))
+                        string.Equals(requirement.Mode, ToolApprovalModes.Session, StringComparison.Ordinal))
                     {
                         RememberSessionAllow(chatSessionId, requirement);
                     }
@@ -186,6 +217,7 @@ namespace LMLocal.Application.Tool
                     await RecordAsync(
                         requirement,
                         argumentsJson,
+                        approvalCode,
                         chatSessionId,
                         decision == ToolApprovalDecision.Session ? ToolApprovalDecisions.UserSession : ToolApprovalDecisions.UserOnce).ConfigureAwait(false);
                     return true;
@@ -218,11 +250,13 @@ namespace LMLocal.Application.Tool
         private async Task RecordAsync(
             ToolApprovalRequirement requirement,
             string argumentsJson,
+            string approvalCode,
             Guid? chatSessionId,
             string decision)
         {
             try
             {
+                string codeSha256 = approvalCode == null ? null : Sha256Hex(approvalCode);
                 await _journal.AppendAsync(new ToolApprovalJournalEntry
                 {
                     Timestamp = _timeProvider.UtcNow,
@@ -230,13 +264,61 @@ namespace LMLocal.Application.Tool
                     ServerName = requirement.ServerName,
                     ToolName = requirement.ToolName,
                     Mode = requirement.Mode,
+                    Journal = requirement.Journal,
                     Decision = decision,
-                    ArgumentsJson = argumentsJson
+                    ArgumentsJson = JournalArguments(argumentsJson, approvalCode),
+                    CodeSha256 = codeSha256
                 }, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 InternalLogger.Warn("ToolApprovalService: cannot write the approval journal entry", ex);
+            }
+        }
+
+        /// <summary>Lowercase hex SHA-256 of the UTF-8 text.</summary>
+        internal static string Sha256Hex(string text)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(text));
+                var hex = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash)
+                    hex.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return hex.ToString();
+            }
+        }
+
+        /// <summary>
+        /// The arguments for the journal: a top-level string equal to the code the card showed is dropped, since its hash is
+        /// already in <see cref="ToolApprovalJournalEntry.CodeSha256"/> and a large script is not copied into every line;
+        /// anything else is kept as sent.
+        /// </summary>
+        internal static string JournalArguments(string argumentsJson, string approvalCode)
+        {
+            if (approvalCode == null || string.IsNullOrWhiteSpace(argumentsJson))
+                return argumentsJson;
+
+            try
+            {
+                if (!(JToken.Parse(argumentsJson) is JObject arguments))
+                    return argumentsJson;
+
+                List<JProperty> code = arguments.Properties()
+                    .Where(property => property.Value.Type == JTokenType.String && string.Equals((string)property.Value, approvalCode, StringComparison.Ordinal))
+                    .ToList();
+
+                if (code.Count == 0)
+                    return argumentsJson;
+
+                foreach (JProperty property in code)
+                    property.Remove();
+
+                return arguments.ToString(Formatting.None);
+            }
+            catch (JsonException)
+            {
+                return argumentsJson;
             }
         }
 

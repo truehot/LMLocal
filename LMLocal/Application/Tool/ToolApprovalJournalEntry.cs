@@ -22,11 +22,27 @@ namespace LMLocal.Application.Tool
         /// <summary>General approval mode that was in effect for the call.</summary>
         public string Mode { get; set; }
 
+        /// <summary>Journal the entry goes to: one of the <see cref="ToolApprovalJournals"/> values; null means MCP.</summary>
+        public string Journal { get; set; }
+
         /// <summary>Who decided: one of the <see cref="ToolApprovalDecisions"/> values.</summary>
         public string Decision { get; set; }
 
-        /// <summary>Arguments of the call, as the model sent them.</summary>
+        /// <summary>Arguments of the call as the model sent them, without the code the card showed (its hash is in <see cref="CodeSha256"/>).</summary>
         public string ArgumentsJson { get; set; }
+
+        /// <summary>Lowercase hex SHA-256 of the code the card showed (or would have shown); null for a call without code.</summary>
+        public string CodeSha256 { get; set; }
+    }
+
+    /// <summary>Journals of approval decisions: each goes to its own monthly file.</summary>
+    internal static class ToolApprovalJournals
+    {
+        /// <summary>Calls of MCP tools.</summary>
+        public const string Mcp = "mcp";
+
+        /// <summary>Runs of C# scripts.</summary>
+        public const string Script = "script";
     }
 
     /// <summary>

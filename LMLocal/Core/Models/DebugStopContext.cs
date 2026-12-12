@@ -21,5 +21,11 @@ namespace LMLocal.Core.Models
 
         /// <summary>Local variables of the current frame; sensitive names carry <see cref="DebugLocalVariable.HiddenValue"/>.</summary>
         public IReadOnlyList<DebugLocalVariable> Locals { get; set; } = new List<DebugLocalVariable>();
+
+        /// <summary>How the stack was read; <see cref="DebugStackAvailability.NotCollected"/> when it was not read at all.</summary>
+        public DebugStackAvailability StackState { get; set; } = DebugStackAvailability.NotCollected;
+
+        /// <summary>Short reason why the stack is not complete: a limit, the budget or an error. Null when complete.</summary>
+        public string StackNote { get; set; }
     }
 }

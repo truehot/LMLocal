@@ -36,6 +36,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IFileSystem _fileSystem;
         private readonly IMissingFileHint _missingFileHint;
         private readonly IJsConfigResolver _configResolver;
+        private readonly IToolPathResolver _toolPathResolver;
 
         private const int MaxTotalReferences = 5000;
         private const int DefaultPageSize = 50;
@@ -61,7 +62,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             ISearchResultCache searchCache,
             IFileSystem fileSystem,
             IJsConfigResolver configResolver,
-            IMissingFileHint missingFileHint = null)
+            IMissingFileHint missingFileHint = null,
+            IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
@@ -70,6 +72,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _configResolver = configResolver ?? throw new ArgumentNullException(nameof(configResolver));
             _missingFileHint = missingFileHint ?? new MissingFileHint(pathResolver, fileSystem);
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem, _missingFileHint);
         }
 
         public ToolDefinition GetToolInfo()
@@ -132,18 +135,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 string pathNote = null;
                 if (!string.IsNullOrEmpty(filePathParam))
                 {
-                    if (!_pathResolver.TryResolveFilePath(filePathParam, solutionDir, out string absolutePath))
-                        return Error($"Cannot resolve file path: {filePathParam}", symbolName);
-                    if (!_fileSystem.FileExists(absolutePath))
-                    {
-                        var replacement = await _missingFileHint.TryResolveUniqueAsync(filePathParam, solutionDir, cancellationToken).ConfigureAwait(false);
-                        if (replacement == null)
-                            return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(filePathParam, absolutePath, solutionDir, cancellationToken).ConfigureAwait(false), symbolName);
+                    ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                        filePathParam, "file_path", ToolPathKind.File, true, solutionDir, cancellationToken).ConfigureAwait(false);
+                    if (!resolved.Success)
+                        return Error(resolved.Error, symbolName);
 
-                        absolutePath = replacement.AbsolutePath;
-                        pathNote = replacement.Note;
-                    }
-                    targetFilePath = absolutePath;
+                    targetFilePath = resolved.AbsolutePath;
+                    pathNote = resolved.Note;
                 }
 
                 string warning = string.IsNullOrEmpty(pathNote) ? selection.Warning : (string.IsNullOrEmpty(selection.Warning) ? pathNote : selection.Warning + " " + pathNote);
@@ -688,8 +686,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             symbolName = symbolName.Trim();
 
             string filePath = null;
-            if (parameters.TryGetValue("file_path", out object fpObj) && fpObj is string fp && !string.IsNullOrEmpty(fp))
-                filePath = fp;
+            if (parameters.TryGetValue("file_path", out object fpObj) && fpObj != null)
+            {
+                string filePathTypeError = ToolPathResolver.ValidateScalarValue(fpObj, "file_path");
+                if (filePathTypeError != null)
+                    return (null, null, true, DefaultPageSize, null, filePathTypeError);
+
+                if (!string.IsNullOrEmpty(fpObj as string))
+                    filePath = (string)fpObj;
+            }
 
             bool includeReferences = true;
             if (parameters.TryGetValue("include_references", out object includeObj) && includeObj is bool includeBool)

@@ -48,6 +48,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Js
             Assert.That(result.Declarations.Any(d => d.Name == "foo" && d.DeclarationType == "var"), Is.True);
         }
 
+        [TestCase("window.foo = async () => {};")]
+        [TestCase("globalThis[\"foo\"] = function() {};")]
+        public void Parse_RecordsFunctionAssignmentToStaticGlobalProperty(string code)
+        {
+            var result = Parse(code);
+
+            var declaration = result.Declarations.Single(d => d.Name == "foo");
+            Assert.That(declaration.DeclarationType, Is.EqualTo("assignment"));
+            Assert.That(declaration.Line, Is.EqualTo(1));
+        }
+
+        [TestCase("window[foo] = function() {};")]
+        [TestCase("window.foo = 5;")]
+        [TestCase("obj.foo = function() {};")]
+        public void Parse_SkipsOtherPropertyAssignments(string code)
+        {
+            var result = Parse(code);
+
+            Assert.That(result.Declarations.Any(d => d.Name == "foo"), Is.False);
+        }
+
         [Test]
         public void Parse_DetectsClassDeclaration()
         {

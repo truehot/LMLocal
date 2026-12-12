@@ -41,6 +41,18 @@ namespace LMLocal.Infrastructure.WebView.Models
         public string ModelId { get; set; }
 
         /// <summary>
+        /// Text the user typed, without the skill text the model received; omitted when the message carries none.
+        /// </summary>
+        [JsonProperty("displayContent", NullValueHandling = NullValueHandling.Ignore)]
+        public string DisplayContent { get; set; }
+
+        /// <summary>
+        /// Name of the skill the prompt invoked; omitted when there is none.
+        /// </summary>
+        [JsonProperty("skillName", NullValueHandling = NullValueHandling.Ignore)]
+        public string SkillName { get; set; }
+
+        /// <summary>
         /// Time the message was created (UI only); omitted for messages restored from logs written before the time was
         /// persisted.
         /// </summary>

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +30,66 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             }
 
             fileSystem.WriteAllBytesAsync(AbsolutePath, Encoding.UTF8.GetBytes(sb.ToString())).Wait();
+        }
+
+        [TestCase(
+            "The limit stops tool execution. Cancellation stops the run.\n@missing.cs:1",
+            "@src\\Program.cs:1-10",
+            "The limit stops tool execution.", "Cancellation stops the run.", 0,
+            TestName = "UnresolvedRetryComparison_OnlyReferenceReplacesRequestedAnalysis")]
+        [TestCase(
+            "Here is the requested file, from its beginning to its end, as previously described.\n@missing.cs:1-10",
+            "@src\\Program.cs:1-10",
+            "line 1\n", "line 10\n", 0,
+            TestName = "UnresolvedRetryComparison_OnlyReferenceSuppliesTheRequestedFile")]
+        [TestCase(
+            "The limit stops tool execution. Cancellation stops the run.\n@missing.cs:1",
+            "The limit stops tool execution.\n@src\\Program.cs:1-10",
+            "The limit stops tool execution.", "Cancellation stops the run.", 0,
+            TestName = "UnresolvedRetryComparison_ReferenceFixedButOneRequestedFactDropped")]
+        [TestCase(
+            "The call stops when the budget runs out. The following lines should show the exact condition and how the run ends.\n@missing.cs:1",
+            "Tool execution stops. The final answer still runs.\n@src\\Program.cs:1-10",
+            "The final answer still runs.", "line 10\n", 0,
+            TestName = "UnresolvedRetryComparison_ConciseCorrectionSuppliesRequestedEvidence")]
+        [TestCase(
+            "The final answer runs.\n@missing.cs:1",
+            "The final answer still runs after the tool budget expires.\n@src\\Program.cs:1-10\n@missing.cs:1\n@another.cs:1",
+            "after the tool budget expires.", "line 10\n", 2,
+            TestName = "UnresolvedRetryComparison_RequestedEvidenceWithMoreUnresolvedRefs")]
+        public async Task UnresolvedRetryComparison_ReportAnswerSelectionRules(
+            string first, string retry, string requiredText, string additionalRequiredText, int retryUnresolvedRefs)
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 10);
+            var ledger = new ReadLedger();
+            var expander = CreateExpander(ledger, fileSystem);
+            var firstResult = await expander.ExpandAsync(first, CancellationToken.None);
+            ledger.Add(new ReadRecord(RelativePath, 1, 10, AbsolutePath));
+            var retryResult = await expander.ExpandAsync(retry, CancellationToken.None);
+
+            bool CoversRequest(ReadExpandResult answer) =>
+                answer.Content.Contains(requiredText) && answer.Content.Contains(additionalRequiredText);
+
+            Assert.That(firstResult.UnresolvedRefCount, Is.EqualTo(1));
+            Assert.That(retryResult.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(retryResult.UnresolvedRefCount, Is.EqualTo(retryUnresolvedRefs));
+            Assert.That(CoversRequest(firstResult), Is.Not.EqualTo(CoversRequest(retryResult)),
+                "Exactly one answer should cover both requested items in this comparison.");
+
+            TestContext.WriteLine($"Covers request: first={CoversRequest(firstResult)}, retry={CoversRequest(retryResult)}");
+            TestContext.WriteLine($"Always use retry: {CoversRequest(retryResult)}");
+            TestContext.WriteLine($"Prefer fewer unresolved refs: {CoversRequest(firstResult.UnresolvedRefCount < retryResult.UnresolvedRefCount ? firstResult : retryResult)}");
+            TestContext.WriteLine($"Prefer more raw characters: {CoversRequest(first.Length > retry.Length ? firstResult : retryResult)}");
+            TestContext.WriteLine($"Keep first if retry loses all prose: {CoversRequest(HasProse(first) && !HasProse(retry) ? firstResult : retryResult)}");
+        }
+
+        private static bool HasProse(string answer)
+        {
+            foreach (var marker in FileRefMarker.ParseAll(answer, out _).Reverse())
+                answer = answer.Remove(marker.StartIndex, marker.Length);
+
+            return answer.Any(char.IsLetterOrDigit);
         }
 
         [Test]
@@ -346,11 +407,96 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var ledger = new ReadLedger();
             ledger.Add(new ReadRecord(RelativePath, 1, 200, AbsolutePath, totalLines: 1000));
 
-            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:1-1000", CancellationToken.None);
+            var answer = "The whole file follows:\n@src\\Program.cs:1-1000";
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
 
             Assert.That(result.ExpandedRefCount, Is.EqualTo(0));
             Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
-            Assert.That(result.Content, Is.EqualTo("@src\\Program.cs:1-1000"));
+            Assert.That(result.Content, Is.EqualTo(answer));
+        }
+
+        [Test]
+        public async Task Expand_MarkerOnlyAnswer_ExpandsWholeFileBeyondTheReadWindow()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 748);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 200, AbsolutePath, totalLines: 748));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:1-748", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 1-748"));
+            Assert.That(result.Content, Does.Contain("line 748\n````"));
+        }
+
+        [Test]
+        public async Task Expand_MarkerListOnlyAnswer_ExpandsEveryMarker()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 748);
+            fileSystem.WriteAllBytesAsync(@"C:\sol\src\Small.cs", Encoding.UTF8.GetBytes("small 1\nsmall 2")).Wait();
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 200, AbsolutePath, totalLines: 748));
+            ledger.Add(new ReadRecord(@"src\Small.cs", 1, 2, @"C:\sol\src\Small.cs", totalLines: 2));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("- @src\\Program.cs:1-748\n- @src\\Small.cs:1-2", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain("line 748\n````"));
+            Assert.That(result.Content, Does.Contain("small 2\n````"));
+        }
+
+        [Test]
+        public async Task Expand_MarkerNextToProse_KeepsTheUnreadLimit()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 748);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 200, AbsolutePath, totalLines: 748));
+
+            var answer = "The file builds the request:\n@src\\Program.cs:1-748";
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(0));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefs, Is.EqualTo(new[] { "@src\\Program.cs:1-748" }));
+        }
+
+        [TestCase("1. @src\\Program.cs:1-748")]
+        [TestCase("  - @src\\Program.cs:1-748\r\n\r\n")]
+        [TestCase(", @src\\Program.cs:1-748")]
+        public async Task Expand_MarkerWithListPunctuationOnly_ExpandsBeyondTheReadWindow(string answer)
+        {
+            var result = await ExpandAfterWindowRead(answer);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task Expand_ProseLineBeforeMarkerList_KeepsTheUnreadLimit()
+        {
+            var result = await ExpandAfterWindowRead("The file follows below.\r\n\r\n- @src\\Program.cs:1-748");
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(0));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
+        }
+
+        private async Task<ReadExpandResult> ExpandAfterWindowRead(string answer)
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 748);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 200, AbsolutePath, totalLines: 748));
+
+            return await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
         }
     }
 }

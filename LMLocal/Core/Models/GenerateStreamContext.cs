@@ -10,6 +10,12 @@ namespace LMLocal.Core.Models
         /// </summary>
         public string Prompt { get; set; }
 
+        /// <summary>Text the user typed when <see cref="Prompt"/> holds a skill text; null otherwise.</summary>
+        public string DisplayText { get; set; }
+
+        /// <summary>Name of the skill the prompt called with /name; null otherwise.</summary>
+        public string SkillName { get; set; }
+
         /// <summary>
         /// Active document content to provide context for the model. Optional.
         /// </summary>

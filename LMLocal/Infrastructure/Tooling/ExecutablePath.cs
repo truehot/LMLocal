@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace LMLocal.Infrastructure.Tooling
@@ -18,7 +19,23 @@ namespace LMLocal.Infrastructure.Tooling
         /// <summary>First rooted PATH entry that contains <paramref name="fileName"/>; never the current or a relative directory. Null when absent.</summary>
         public static string FindInPath(string fileName)
         {
+            IReadOnlyList<string> matches = FindAllInPath(fileName);
+            return matches.Count > 0 ? matches[0] : null;
+        }
+
+        /// <summary>
+        /// Every rooted PATH entry that contains <paramref name="fileName"/>, in PATH order and without duplicates. All
+        /// matches are returned because the first one is not always usable: the Microsoft Store shim of python.exe sits
+        /// in WindowsApps ahead of the real installation.
+        /// </summary>
+        public static IReadOnlyList<string> FindAllInPath(string fileName)
+        {
+            var matches = new List<string>();
+            if (string.IsNullOrEmpty(fileName))
+                return matches;
+
             string pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string entry in pathValue.Split(Path.PathSeparator))
             {
                 if (string.IsNullOrWhiteSpace(entry))
@@ -32,11 +49,11 @@ namespace LMLocal.Infrastructure.Tooling
                 try { candidate = Path.Combine(directory, fileName); }
                 catch (ArgumentException) { continue; }
 
-                if (File.Exists(candidate))
-                    return candidate;
+                if (File.Exists(candidate) && seen.Add(candidate))
+                    matches.Add(candidate);
             }
 
-            return null;
+            return matches;
         }
     }
 }

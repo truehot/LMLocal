@@ -228,7 +228,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
                     continue;
                 }
 
-                string text = ContentTextExtractor.ExtractTextContent(message.Content);
+                string text = !string.IsNullOrWhiteSpace(message.DisplayText)
+                    ? message.DisplayText
+                    : ContentTextExtractor.ExtractTextContent(message.Content);
                 bool isUser = string.Equals(role, UserRole, StringComparison.OrdinalIgnoreCase);
 
                 if (isUser)

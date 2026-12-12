@@ -16,6 +16,7 @@ class BridgeMessageHandler {
         this.onToolRoundStart = createCallback();
         this.onFinalRound = createCallback();
         this.onToolApproval = createCallback();
+        this.onToolCode = createCallback();
 
         this.onReplaceRefused = createCallback();
         this.onProjectInstructionsChanged = createCallback();
@@ -232,6 +233,11 @@ class BridgeMessageHandler {
     /** A tool call waits for the user's approval: the chat shows a card next to the call. */
     handleStreamToolApproval(approval) {
         this.onToolApproval.emit(approval);
+    }
+
+    /** The code a tool call runs (a C# script): the chat shows it under the status line of the call. */
+    handleStreamToolCode(toolCall) {
+        this.onToolCode.emit(toolCall);
     }
 
     /** Live token usage of a running SubAgent; ignored once its call ended, so a late event cannot revive it. */

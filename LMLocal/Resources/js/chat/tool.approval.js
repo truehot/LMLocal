@@ -13,6 +13,12 @@ export const TOOL_APPROVAL_BUTTON_SELECTOR = '.tool-approval [data-decision]';
 
 const CARD_SELECTOR = '.tool-approval';
 
+/** Tooltips that differ for a script: its permissions belong to the C# Scripts settings, not to the MCP configuration. */
+const SCRIPT_TOOLTIPS = Object.freeze({
+    [ToolApprovalDecision.SESSION]: UIText.TOOL_APPROVAL_SCRIPT_SESSION_TOOLTIP,
+    [ToolApprovalDecision.ALWAYS]: UIText.TOOL_APPROVAL_SCRIPT_ALWAYS_TOOLTIP
+});
+
 const BUTTONS = [
     { decision: ToolApprovalDecision.ONCE, label: UIText.TOOL_APPROVAL_ONCE, title: UIText.TOOL_APPROVAL_ONCE_TOOLTIP },
     { decision: ToolApprovalDecision.SESSION, label: UIText.TOOL_APPROVAL_SESSION, title: UIText.TOOL_APPROVAL_SESSION_TOOLTIP },
@@ -21,8 +27,8 @@ const BUTTONS = [
 ];
 
 /**
- * Builds the approval card of an MCP tool call: which server and tool asks, with which arguments, and the answer buttons.
- * Returns null without a call id.
+ * Builds the approval card of a tool call: an MCP tool with its arguments, or a C# script with its code, and the answer
+ * buttons. Returns null without a call id.
  */
 export function createToolApproval(approval) {
     const callId = approval?.CallId || '';
@@ -34,15 +40,33 @@ export function createToolApproval(approval) {
 
     const title = document.createElement('div');
     title.className = 'tool-approval-title';
-    title.textContent = UIText.TOOL_APPROVAL_TITLE
-        .replace('{tool}', approval.ToolName || '')
-        .replace('{server}', approval.ServerName || 'MCP');
+    const isScript = Boolean(approval.Code);
+    title.textContent = isScript
+        ? UIText.TOOL_APPROVAL_SCRIPT_TITLE
+        : UIText.TOOL_APPROVAL_TITLE
+            .replace('{tool}', approval.ToolName || '')
+            .replace('{server}', approval.ServerName || 'MCP');
     card.appendChild(title);
 
-    const args = document.createElement('pre');
-    args.className = 'tool-approval-args';
-    args.textContent = formatArguments(approval.ArgumentsJson);
-    card.appendChild(args);
+    if (isScript) {
+        const code = document.createElement('pre');
+        code.className = 'tool-approval-args tool-approval-code';
+        code.textContent = approval.Code;
+        card.appendChild(code);
+
+        const details = formatCodeDetails(approval.ArgumentsJson);
+        if (details) {
+            const line = document.createElement('div');
+            line.className = 'tool-approval-code-details';
+            line.textContent = details;
+            card.appendChild(line);
+        }
+    } else {
+        const args = document.createElement('pre');
+        args.className = 'tool-approval-args';
+        args.textContent = formatArguments(approval.ArgumentsJson);
+        card.appendChild(args);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'tool-approval-actions';
@@ -52,7 +76,7 @@ export function createToolApproval(approval) {
         button.type = 'button';
         button.className = decision === ToolApprovalDecision.DENY ? 'btn-secondary btn-small' : 'btn-primary btn-small';
         button.textContent = label;
-        button.title = tooltip;
+        button.title = (isScript && SCRIPT_TOOLTIPS[decision]) || tooltip;
         button.setAttribute('data-decision', decision);
         actions.appendChild(button);
     });
@@ -114,6 +138,22 @@ export function removeToolApproval(host, callId) {
     host.querySelectorAll(CARD_SELECTOR).forEach(card => {
         if (!callId || getToolApprovalCallId(card) === callId) card.remove();
     });
+}
+
+/** "path: …   args: a, b" of a script call; empty when the call has neither. */
+function formatCodeDetails(argumentsJson) {
+    let parsed;
+    try {
+        parsed = JSON.parse((argumentsJson || '').trim() || '{}');
+    } catch (err) {
+        return '';
+    }
+
+    const parts = [];
+    if (typeof parsed?.path === 'string' && parsed.path) parts.push(`path: ${parsed.path}`);
+    if (Array.isArray(parsed?.args) && parsed.args.length) parts.push(`args: ${parsed.args.map(String).join(', ')}`);
+    if (typeof parsed?.save_as === 'string' && parsed.save_as) parts.push(`save as: ${parsed.save_as}`);
+    return parts.join('   ');
 }
 
 /** Arguments for display: pretty-printed JSON when it parses, the raw text otherwise; never empty. */

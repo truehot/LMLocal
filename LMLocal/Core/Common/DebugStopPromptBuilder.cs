@@ -28,10 +28,16 @@ namespace LMLocal.Core.Common
         /// </summary>
         public const int MaxMessageLength = 500;
 
+        /// <summary>Maximum length of the note that explains why the stack is not complete.</summary>
+        public const int MaxStackNoteLength = 200;
+
         private const string ExceptionInstruction =
             "Explain this Visual Studio debugger stop. Visual Studio stopped because an exception was thrown. " +
-            "Find the root cause: give the innermost InnerException priority over the outer exception type, " +
-            "and describe the minimal fix for that cause instead of patching the symptom. " +
+            "Find the root cause from the facts reported below: when an exception chain was actually read, give the " +
+            "innermost InnerException priority over the outer exception type; when no chain was read, reason from the " +
+            "exception data and the stack that are present. " +
+            "Describe the minimal fix for that cause instead of patching the symptom. " +
+            "Data reported as unavailable or empty is missing from this report, not from the program. " +
             "Only explain and describe the fix: do not apply any change and do not output a diff. " +
             "Read the code around the reported location before answering.";
 
@@ -62,7 +68,7 @@ namespace LMLocal.Core.Common
             result.Append("\nLocation: ").Append(BuildLocation(info, toRelativePath));
 
             AppendExceptions(result, context.Exceptions);
-            AppendFrames(result, context.Frames, toRelativePath);
+            AppendStack(result, context, toRelativePath);
             AppendLocals(result, context.Locals);
 
             return result.ToString();
@@ -139,11 +145,15 @@ namespace LMLocal.Core.Common
         {
             string type = Trimmed(exception.Type);
             string message = BuildMessage(exception.Message);
+            string code = exception.Code.HasValue ? $" [0x{exception.Code.Value:X8}]" : null;
 
-            if (type == null && message == null)
+            if (type == null && message == null && code == null)
                 return null;
 
             string body = type ?? "(unknown type)";
+            if (code != null)
+                body += code;
+
             if (message != null)
                 body += ": " + message;
 
@@ -160,18 +170,69 @@ namespace LMLocal.Core.Common
             return flattened == null ? null : PromptText.Truncate(flattened, MaxMessageLength);
         }
 
-        /// <summary>
-        /// The stack, innermost first. Frames without a PDB keep the name only.
-        /// </summary>
-        private static void AppendFrames(
+        /// <summary>The stack, innermost first, with how it was read: unavailable, empty and truncated are reported differently.</summary>
+        private static void AppendStack(
             StringBuilder result,
-            IReadOnlyList<DebugStackFrameInfo> frames,
+            DebugStopContext context,
             Func<string, string> toRelativePath)
         {
-            if (frames == null)
+            DebugStackAvailability state = context.StackState;
+            IReadOnlyList<DebugStackFrameInfo> frames = context.Frames;
+
+            if (state == DebugStackAvailability.NotCollected && (frames == null || frames.Count == 0))
                 return;
 
+            if (state == DebugStackAvailability.Unavailable)
+            {
+                result.Append("\n\nStack: unavailable");
+                AppendStackNote(result, context.StackNote);
+                return;
+            }
+
+            var lines = BuildFrameLines(frames, toRelativePath);
+            if (lines.Count == 0)
+            {
+                result.Append("\n\nStack: empty (the debugger returned no frames)");
+                return;
+            }
+
+            if (state == DebugStackAvailability.Partial)
+            {
+                result.Append("\n\nStack (incomplete");
+
+                string note = Trimmed(context.StackNote);
+                if (note != null)
+                {
+                    result.Append(": ")
+                        .Append(PromptText.Truncate(DebugStopText.Flatten(note), MaxStackNoteLength));
+                }
+
+                result.Append("):");
+            }
+            else
+            {
+                result.Append("\n\nStack:");
+            }
+
+            foreach (string line in lines)
+                result.Append('\n').Append(line);
+        }
+
+        private static void AppendStackNote(StringBuilder result, string note)
+        {
+            string trimmed = Trimmed(note);
+            if (trimmed == null)
+                return;
+
+            result.Append(" (").Append(PromptText.Truncate(DebugStopText.Flatten(trimmed), MaxStackNoteLength)).Append(')');
+        }
+
+        private static List<string> BuildFrameLines(IReadOnlyList<DebugStackFrameInfo> frames, Func<string, string> toRelativePath)
+        {
             var lines = new List<string>();
+            if (frames == null)
+                return lines;
+
             foreach (DebugStackFrameInfo frame in frames)
             {
                 if (frame == null)
@@ -183,12 +244,7 @@ namespace LMLocal.Core.Common
                 lines.Add($"{lines.Count + 1}. {BuildFrame(frame, toRelativePath)}");
             }
 
-            if (lines.Count == 0)
-                return;
-
-            result.Append("\n\nStack:");
-            foreach (string line in lines)
-                result.Append('\n').Append(line);
+            return lines;
         }
 
         private static string BuildFrame(DebugStackFrameInfo frame, Func<string, string> toRelativePath)
@@ -197,10 +253,24 @@ namespace LMLocal.Core.Common
 
             string file = Trimmed(frame.File);
             if (file == null)
-                return name;
+            {
+                string module = ModuleName(frame.Module);
+                return module == null ? name : $"{name} (module: {module})";
+            }
 
             string path = ToDisplayPath(file, toRelativePath);
             return frame.Line > 0 ? $"{name} at {path}:{frame.Line}" : $"{name} at {path}";
+        }
+
+        /// <summary>The file name of a module path, so that a frame without symbols still says where it comes from.</summary>
+        private static string ModuleName(string module)
+        {
+            string trimmed = Trimmed(module);
+            if (trimmed == null)
+                return null;
+
+            int separator = trimmed.LastIndexOfAny(new[] { '\\', '/' });
+            return separator >= 0 && separator + 1 < trimmed.Length ? trimmed.Substring(separator + 1) : trimmed;
         }
 
         /// <summary>

@@ -27,6 +27,7 @@ import { ConfirmDialog } from '@app/dialogs/confirm.dialog.js';
 import { SettingsDialog } from '@app/dialogs/settings.dialog.js';
 import { InstructionsDialog } from '@app/dialogs/instructions.dialog.js';
 import { McpSettingsDialog } from '@app/dialogs/mcp.settings.dialog.js';
+import { ScriptsSettingsDialog } from '@app/dialogs/scripts.settings.dialog.js';
 import { ProvidersDialog } from '@app/dialogs/providers.dialog.js';
 import { ModelsConfigDialog } from '@app/dialogs/models.config.dialog.js';
 import { ToolsDialog } from '@app/dialogs/tools.dialog.js';
@@ -78,6 +79,7 @@ class AppController {
         this._initialized = true;
 
         this._refreshProjectInstructions();
+        this._refreshSkills();
     }
 
     reset() {
@@ -108,6 +110,20 @@ class AppController {
             console.warn('Project instructions are unavailable:', e);
             statusComponent.setProjectInstructions(null);
         }
+    }
+
+    /** Gives the skills to the status bar tip and to the "/" list; the backend rescans the folders. */
+    async _refreshSkills() {
+        let info = null;
+
+        try {
+            info = await appDataService.getSkillsInfoAsync();
+        } catch (e) {
+            console.warn('Skills are unavailable:', e);
+        }
+
+        statusComponent.setSkillsInfo(info);
+        inputComponent.setSkills(info && Array.isArray(info.skills) ? info.skills : []);
     }
 
     /**
@@ -159,6 +175,10 @@ class AppController {
             if (prev && state.ProjectInstructions !== prev.ProjectInstructions) {
                 this._refreshProjectInstructions();
             }
+
+            if (prev && state.Skills !== prev.Skills) {
+                this._refreshSkills();
+            }
         };
         settingsStore.subscribe(this._settingsStoreListener);
 
@@ -197,7 +217,8 @@ class AppController {
         });
 
         appManager.onUserMessagePending.on((text, images) => {
-            chatController.renderPendingUserMessage(text, images);
+            chatController.renderPendingUserMessage(text, images, inputComponent.resolveSkillName(text));
+            this._refreshSkills();
         });
 
         appManager.onRemoveLastExchange.on((keepUserMessage) => {
@@ -208,6 +229,7 @@ class AppController {
             inputComponent.exitEditMode();
             chatController.renderHistory(messages);
             this._refreshProjectInstructions();
+            this._refreshSkills();
         });
 
         bridgeMessageHandler.onToolRoundStart.on((roundNumber) => {
@@ -222,14 +244,22 @@ class AppController {
             chatController.showToolApproval(approval);
         });
 
+        bridgeMessageHandler.onToolCode.on((toolCall) => {
+            chatController.showToolCode(toolCall);
+        });
+
         bridgeMessageHandler.onReplaceRefused.on(async (refused, errorMessage) => {
             await this._resyncAfterRefusedReplace(refused, errorMessage);
         });
 
-        bridgeMessageHandler.onProjectInstructionsChanged.on(() => this._refreshProjectInstructions());
+        bridgeMessageHandler.onProjectInstructionsChanged.on(() => {
+            this._refreshProjectInstructions();
+            this._refreshSkills();
+        });
 
         bridgeMessageHandler.onSolutionChanged.on(async (opened) => {
             await appManager.onSolutionChanged(opened);
+            this._refreshSkills();
         });
 
         inputComponent.onTabChanged.on(async (tabId) => {
@@ -282,6 +312,8 @@ class AppController {
         inputComponent.onEditModeChanged.on((active) => {
             chatController.setLastExchangeDimmed(active);
         });
+
+        inputComponent.onSkillsRequested.on(() => this._refreshSkills());
 
         menuComponent.onClick.on(async (action) => {
             switch (action) {
@@ -355,6 +387,16 @@ class AppController {
                     });
                     menuComponent.hideMenu();
                     await mcpDialog.show();
+                    return true;
+                case 'scripts-settings':
+                    const scriptsDialog = new ScriptsSettingsDialog();
+                    scriptsDialog.onLoad.on(async () => await appDataService.getScriptsConfigAsync());
+                    scriptsDialog.onSave.on(async (state) => await appDataService.updateScriptsConfigAsync(state));
+                    scriptsDialog.onBrowseFolder.on(async (currentPath) => await appDataService.browseScriptsFolderAsync(currentPath));
+                    scriptsDialog.onCheck.on(async () => await appDataService.checkScriptsSandboxAsync());
+                    scriptsDialog.onReset.on(async () => await appDataService.resetScriptsSandboxAsync());
+                    menuComponent.hideMenu();
+                    await scriptsDialog.show();
                     return true;
                 case 'open-providers':
                     const providersDialog = new ProvidersDialog();
@@ -607,8 +649,10 @@ class AppController {
         chatController.onEditLastPrompt.off();
         chatController.onToolApprovalDecision.off();
         bridgeMessageHandler.onToolApproval.off();
+        bridgeMessageHandler.onToolCode.off();
         bridgeMessageHandler.onReplaceRefused.off();
         inputComponent.onEditModeChanged.off();
+        inputComponent.onSkillsRequested.off();
         menuComponent.onClick.off();
         toolbarComponent.onModelNameClick.off();
         statusComponent.onRetry.off();

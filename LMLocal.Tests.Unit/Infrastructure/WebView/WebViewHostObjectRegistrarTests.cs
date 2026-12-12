@@ -41,6 +41,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             public Mock<IRecentModelsController> RecentModels { get; } = new Mock<IRecentModelsController>();
             public Mock<IFileLinksController> FileLinks { get; } = new Mock<IFileLinksController>();
             public Mock<IUsageController> Usage { get; } = new Mock<IUsageController>();
+            public Mock<IScriptsController> Scripts { get; } = new Mock<IScriptsController>();
 
             public Fixture()
             {
@@ -66,7 +67,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
                     SubAgents.Object,
                     RecentModels.Object,
                     FileLinks.Object,
-                    Usage.Object);
+                    Usage.Object,
+                    Scripts.Object);
             }
         }
 
@@ -86,7 +88,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
                 {
                     "bridge", "host", "instructions", "providers", "tools", "settings",
                     "mcp", "models", "modelsConfig", "autocompletions", "chatSession", "subAgents", "recentModels",
-                    "fileLinks", "usage"
+                    "fileLinks", "usage", "scripts"
                 }));
         }
 
@@ -140,6 +142,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             AssertRegistered(sink, "subAgents", fixture.SubAgents.Object);
             AssertRegistered(sink, "recentModels", fixture.RecentModels.Object);
             AssertRegistered(sink, "usage", fixture.Usage.Object);
+            AssertRegistered(sink, "scripts", fixture.Scripts.Object);
         }
 
         [Test]
@@ -185,7 +188,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
                     fixture.SubAgents.Object,
                     fixture.RecentModels.Object,
                     fixture.FileLinks.Object,
-                    fixture.Usage.Object),
+                    fixture.Usage.Object,
+                    fixture.Scripts.Object),
                 Throws.TypeOf<ArgumentNullException>());
         }
 

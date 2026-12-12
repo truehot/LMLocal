@@ -92,5 +92,18 @@ namespace LMLocal.Tests.Unit
                 Assert.That(DebugStopPolicy.FromEventReasonName("dbgEventReason" + reason),
                     Is.EqualTo(reason), $"the name of {reason} is not mapped");
         }
+
+        [TestCase("C#", DebugRuntimeFamily.Managed)]
+        [TestCase("VB", DebugRuntimeFamily.Managed)]
+        [TestCase("F#", DebugRuntimeFamily.Managed)]
+        [TestCase("Python", DebugRuntimeFamily.Python)]
+        [TestCase("C++", DebugRuntimeFamily.Native)]
+        [TestCase("Unknown", DebugRuntimeFamily.Unknown)]
+        [TestCase("", DebugRuntimeFamily.Unknown)]
+        [TestCase(null, DebugRuntimeFamily.Unknown)]
+        public void FromFrameLanguageName_MapsTheLanguageOfOneFrame(string language, DebugRuntimeFamily expected)
+        {
+            Assert.That(DebugStopPolicy.FromFrameLanguageName(language), Is.EqualTo(expected));
+        }
     }
 }

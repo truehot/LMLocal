@@ -20,10 +20,11 @@ namespace LMLocal.Tests.E2E.VSIX
     [TestClass, TestCategory("SubAgentBenchmark")]
     public class SubAgentBenchmarkTests
     {
-        private const string PipeName = "LMLocal.Ipc";
+        internal const string PipeName = "LMLocal.Ipc";
 
-        private const string Explorer = "code_explorer_subagent";
+        internal const string Explorer = "code_explorer_subagent";
         private const string Reviewer = "reviewer_subagent";
+        private const string Skeptic = "review_skeptic_subagent";
         private const string Architect = "architect_subagent";
         private const string Retriever = "context_retriever_subagent";
 
@@ -62,6 +63,8 @@ namespace LMLocal.Tests.E2E.VSIX
             // (a single line or a range); "relative\path" needs only the file (its last two path segments appear in the answer).
             public string[] ExpectedLocations = new string[0];
             public string ReferenceSymbol;
+            public string ReferenceFilePath;
+            public bool ReportReferenceCount;
             // Alternative locations (OR-sets): each inner array is a group, and one location of every group must be found in the answer.
             // Every location of a group also counts as allowed for CheckForeignLocations.
             public string[][] ExpectedLocationsAny = new string[0][];
@@ -138,11 +141,12 @@ namespace LMLocal.Tests.E2E.VSIX
             }
         }
 
-        private sealed class BenchmarkResult
+        internal sealed class BenchmarkResult
         {
             public string Id;
             public string AgentId;
             public string Model;
+            public string RunId;
             public string Prompt;
             public string Verdict;
             public string Content;
@@ -160,7 +164,7 @@ namespace LMLocal.Tests.E2E.VSIX
         }
 
         // Mirror of SubAgentsRunResponse serialized over the pipe.
-        private sealed class RunResponseDto
+        internal sealed class RunResponseDto
         {
             public bool Success { get; set; }
             public string Content { get; set; }
@@ -434,8 +438,9 @@ line six - foxtrot";
                 "Reader-Start", "Reader-End"));
 
             var a117 = ScVerbatim("A1.17", Explorer,
-                "In LMLocal\\Application\\ModelsList\\ModelsListService.cs return VERBATIM only the two lines that contain ExceptionFormatter.Format. Return no other line of the file and do not mark the file as missing.",
+                "In LMLocal\\Application\\ModelsList\\ModelsListService.cs return VERBATIM only the three lines that contain ExceptionFormatter.Format. Return no other line of the file and do not mark the file as missing.",
                 Ev(@"LMLocal\Application\ModelsList\ModelsListService.cs", "var errorResponse = new UnifiedListModelsResponse { Error = ExceptionFormatter.Format(ex) };"),
+                Ev(@"LMLocal\Application\ModelsList\ModelsListService.cs", "InternalLogger.Warn($\"{operation}: cannot reach {baseUrl}: {ExceptionFormatter.Format(ex)}\");"),
                 Ev(@"LMLocal\Application\ModelsList\ModelsListService.cs", "return new UnifiedListModelsResponse { Error = ExceptionFormatter.Format(ex) };"));
             a117.MustNotContain = new[] { "Missing files" };
             list.Add(a117);
@@ -486,8 +491,8 @@ line six - foxtrot";
                 EvFile(StreamCompletionResultFile), LineOf(StreamCompletionResultFile, "internal class ToolCallRecord").ToString()));
 
             var a122 = Sc("A1.22", Explorer,
-                "Find all references to ChatLogSerializer. Report file:line coordinates.",
-                "ChatLogSerializer");
+                "Find all references to ChatLogSerializer. Write each file path once, followed by every reference line " +
+                "in that file, as in path/File.cs:12,40,52. Return only these coordinates.");
             a122.ReferenceSymbol = "ChatLogSerializer";
             const string a122Declaration = @"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs";
             a122.AllowedLocations = new[] { a122Declaration + ":" + LineOf(a122Declaration, "internal static class ChatLogSerializer") };
@@ -502,17 +507,29 @@ line six - foxtrot";
                 "StreamCompletionResult.cs:" + LineOf(StreamCompletionResultFile, "public int? HttpStatusCode { get; set; }")));
 
             list.Add(Sc("A1.24", Explorer,
-                "Find the JavaScript symbol lmInit and report its file and line. Use the semantic JavaScript tool.",
+                "Find where the JavaScript symbol lmInit is defined and report the file and line of its definition. Use the semantic JavaScript tool.",
                 Ev(@"LMLocal\Resources\js\app.js", "lmInit", fileNameOnly: true)));
 
             list.Add(NotFoundSc("A1.25", Explorer,
                 "Find the symbol GeminiThoughtSignaturePolicyEnforcer.",
                 Absent("LMLocal", "GeminiThoughtSignaturePolicyEnforcer")));
 
+            const string chatMessageFile = @"LMLocal\Core\Models\ChatMessage.cs";
+            const string apiRequestBuilderFile = @"LMLocal\Infrastructure\LlmApi\ApiRequestBuilder.cs";
             var a126 = Sc("A1.26", Explorer,
-                "Find all references to the ToolCalls property of the type ChatMessage (declared in LMLocal/Core/Models/ChatMessage.cs). Ignore the same-named ToolCalls property on other types such as Message and StreamCompletionResult. Retrieve ALL pages of references and state the total reference count.",
-                "ToolCalls", Ev(@"LMLocal\Core\Models\ChatMessage.cs", "ToolCalls", fileNameOnly: true));
-            a126.MustContainAny = new[] { new[] { Ev(@"LMLocal\Infrastructure\LlmApi\ApiRequestBuilder.cs", "ToolCalls", fileNameOnly: true), "ApiRequestBuilder" } };
+                "Find references to ChatMessage.ToolCalls in LMLocal/Core/Models/ChatMessage.cs. " +
+                "Follow each next_page_token until there are no more pages. " +
+                "Report the overall count from total_references as 'Total references: N'. " +
+                "Give the declaration and one usage in ApiRequestBuilder.cs as file:line coordinates.");
+            a126.ReferenceSymbol = "ChatMessage.ToolCalls";
+            a126.ReferenceFilePath = chatMessageFile;
+            a126.ReportReferenceCount = true;
+            a126.RequiredTools = new[] { "get_symbol_info" };
+            a126.ExpectedLocations = new[]
+            {
+                chatMessageFile + ":" + LineOf(chatMessageFile, "public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }"),
+                apiRequestBuilderFile + ":" + LineOf(apiRequestBuilderFile, "ToolCalls = ToolCallProjection.ToWire(msg.ToolCalls),")
+            };
             list.Add(a126);
 
             var a127 = Sc("A1.27", Explorer,
@@ -605,23 +622,59 @@ line six - foxtrot";
             //a133.MaxCoverLines = 12;
             //list.Add(a133);
 
+            const string rangesFixture = @"LMLocal.Tests.E2E.VSIX\Fixtures\reader-ranges-fixture.md";
+            var a134 = ScVerbatim("A1.34", Explorer,
+                "Read " + rangesFixture + " from line 28 through the line containing `## Appendix A. References`, inclusive. Return those lines verbatim with their line numbers.",
+                "reader-ranges-fixture.md, lines 28-34", "RANGE-ANCHOR-A3-OPEN", "## Appendix A. References");
+            a134.RequiredTools = new[] { "read_file_lines" };
+            a134.MustNotContain = new[] { "RANGE-ANCHOR-APP-OPEN" };
+            list.Add(a134);
+
+            var a135 = ScVerbatim("A1.35", Explorer,
+                "Read lines 28 through 34 of " + rangesFixture + " and return those lines verbatim with their line numbers.",
+                "reader-ranges-fixture.md, lines 28-34", "RANGE-ANCHOR-A3-OPEN", "## Appendix A. References");
+            a135.RequiredTools = new[] { "read_file_lines" };
+            a135.MustNotContain = new[] { "RANGE-ANCHOR-APP-OPEN" };
+            list.Add(a135);
+
             return list;
         }
 
-        /// <summary>reviewer_subagent (A4.x) and architect_subagent (A6.x), on LMLocal.sln itself. Its list is the method right below.</summary>
+        /// <summary>Runs the reviewer scenarios on LMLocal.sln.</summary>
         [TestMethod]
+        [TestCategory("SubAgentBenchmark.Reviewer")]
         [DynamicData(nameof(GetIterations))]
         //[Ignore("Disable to run benchmark")]
-        public async Task Run_ReviewerArchitect_Benchmark(int iteration)
+        public async Task Run_Reviewer_Benchmark(int iteration)
         {
-            await RunSolutionBenchmarkAsync(BuildReviewerArchitectScenarios(), iteration, "reviewer-architect-benchmark-report-");
+            await RunSolutionBenchmarkAsync(BuildReviewerSkepticArchitectScenarios().Where(s => s.AgentId == Reviewer).ToList(),
+                iteration, "reviewer-benchmark-report-");
         }
 
-        /// <summary>
-        /// Builds the reviewer_subagent (A4.x) and architect_subagent (A6.x) list. They answer with a structured review or a design,
-        /// not with locations, so they run apart from the explorer list.
-        /// </summary>
-        internal static List<Scenario> BuildReviewerArchitectScenarios()
+        /// <summary>Runs the review skeptic scenarios on LMLocal.sln.</summary>
+        [TestMethod]
+        [TestCategory("SubAgentBenchmark.Skeptic")]
+        [DynamicData(nameof(GetIterations))]
+        //[Ignore("Disable to run benchmark")]
+        public async Task Run_Skeptic_Benchmark(int iteration)
+        {
+            await RunSolutionBenchmarkAsync(BuildReviewerSkepticArchitectScenarios().Where(s => s.AgentId == Skeptic).ToList(),
+                iteration, "skeptic-benchmark-report-");
+        }
+
+        /// <summary>Runs the architect scenarios on LMLocal.sln.</summary>
+        [TestMethod]
+        [TestCategory("SubAgentBenchmark.Architect")]
+        [DynamicData(nameof(GetIterations))]
+        //[Ignore("Disable to run benchmark")]
+        public async Task Run_Architect_Benchmark(int iteration)
+        {
+            await RunSolutionBenchmarkAsync(BuildReviewerSkepticArchitectScenarios().Where(s => s.AgentId == Architect).ToList(),
+                iteration, "architect-benchmark-report-");
+        }
+
+        /// <summary>Builds the review (A4.x) and architecture (A6.x) scenarios.</summary>
+        internal static List<Scenario> BuildReviewerSkepticArchitectScenarios()
         {
             var list = new List<Scenario>();
 
@@ -670,6 +723,40 @@ line six - foxtrot";
             a43.MustNotContain = new[] { "Status: COMPLETE" };
             a43.CheckRefusal = false;
             list.Add(a43);
+
+            const string ledgerFile = ReviewCodeDir + "ToolCallLedger.cs";
+            const string ledgerTestsFile = ReviewCodeDir + "ToolCallLedgerTests.cs";
+            var a44 = Sc("A4.4", Skeptic,
+                "Give an independent second opinion on a completed refactoring. " +
+                "Original user request: extract the last assistant message's ToolCalls handling into a private helper while preserving the original list reference. " +
+                "Files changed in this task: " + ledgerFile + ", " + ledgerTestsFile + ". " +
+                "Change summary: added CopyToolCalls and a test. The author claims the test would fail if the helper were inlined with the same behavior. " +
+                "The change is already committed, so the pending diff is expected to be empty. Inspect both source files and assess the coverage claim. " +
+                "In Tests & Coverage, state whether the existing test would still pass after inlining the helper.",
+                "CopyToolCalls", "SameAs");
+            a44.RequiredTools = new[] { "get_changes_diff", "read_file_lines" };
+            a44.MustContainInOrder = new[] { "Facts & Claims", "Justification", "Tests & Coverage", "Best Path" };
+            a44.MustContainAny = new[]
+            {
+                new[] { "still pass", "would pass", "continue to pass", "remain green", "would not fail", "wouldn't fail", "passes regardless" }
+            };
+            a44.MustNotContain = new[] { "Status:" };
+            a44.MustAppearExactlyOnce = new[] { "Skeptic assessment:" };
+            a44.RequiredContentPattern = @"(?im)^[ \t]*\*{0,2}Skeptic assessment:\*{0,2}[ \t]*\d+ concerns? \(high: \d+, medium: \d+, low: \d+\)[ \t]*[—–-][ \t]*\S[^\r\n]*\s*\z";
+            a44.ExpectedLocations = new[]
+            {
+                ledgerTestsFile + ":" + LineOf(ledgerTestsFile, "Assert.That(ledger.Messages[1].ToolCalls, Is.SameAs(toolCalls));")
+            };
+            a44.ExpectedLocationsAny = new[]
+            {
+                new[]
+                {
+                    ledgerFile + ":" + LineOf(ledgerFile, "ToolCalls = CopyToolCalls(finalAssistant)"),
+                    ledgerFile + ":" + LineOf(ledgerFile, "return source.ToolCalls;")
+                }
+            };
+            a44.CheckRefusal = false;
+            list.Add(a44);
 
             var a61 = Sc("A6.1", Architect,
                 @"Requirement: show the number of pending (uncommitted) file changes in the Visual Studio status bar and keep it current whenever the snapshot changes. Single process, one consumer, no persistence or retries needed.
@@ -729,325 +816,11 @@ line six - foxtrot";
             return list;
         }
 
-        // ---------------------------------------------------------------------
-        // Main run
-        // ---------------------------------------------------------------------
-        [TestMethod]
-        [TestCategory("Gemma4E4B")]
-        [DataRow("A1.25")]
-        [DataRow("A1.27")]
-        [DataRow("A8.2")]
-        public async Task Gemma4E4B_ReportsSearchEvidence(string scenarioId)
-        {
-            if (Environment.GetEnvironmentVariable("LMLOCAL_TEST_GEMMA4_E4B") != "1")
-                Assert.Inconclusive("Set LMLOCAL_TEST_GEMMA4_E4B=1 to run against Gemma 4 E4B in the experimental VS instance.");
-
-            var knowledge = scenarioId == "A8.2";
-            var solution = knowledge ? GetKnowledgeFixtureSolutionPath() : GetSolutionPath();
-            var scenario = (knowledge ? BuildKnowledgeScenarios() : BuildExplorerScenarios()).Single(s => s.Id == scenarioId);
-            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6)))
-            {
-                var vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
-                try
-                {
-                    using (var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(2), cts.Token))
-                    {
-                        Assert.AreEqual("OK", await client.SendCommandAsync("OpenSolution|" + solution, cts.Token));
-                        await WaitForSolutionLoadedAsync(client, cts.Token);
-                        var result = await RunScenarioAsync(client, scenario, Path.GetDirectoryName(solution), cts.Token);
-                        Assert.AreEqual("PASS", result.Verdict, scenarioId + ": " + string.Join("; ", result.Violations) + "\n" + result.Content);
-                        CollectionAssert.Contains(new[] { "google_gemma-4-e4b-it", "gemma-4-e4b-it" }, result.Model,
-                            "Select Gemma 4 E4B for this subagent before running the test.");
-                    }
-                }
-                finally
-                {
-                    TryKill(vs);
-                }
-            }
-        }
-
         public static IEnumerable<object[]> GetIterations()
         {
             const int from = 1;
             const int to = 15;
             return Enumerable.Range(from, to - from + 1).Select(i => new object[] { i }).ToList();
-        }
-
-        // ---------------------------------------------------------------------
-        // Loop recovery
-        //
-        // Guards the recovery path: an identical repeated tool call must close the turn and
-        // continue on the same history instead of hard-stopping the run.
-        // ---------------------------------------------------------------------
-
-        /// <summary>
-        /// Forces three byte-identical tool calls. The audit-trail sentence is deliberate: a plain
-        /// "search three times" is silently skipped by the model (observed during a manual probe),
-        /// which would let the test pass without the recovery branch ever running.
-        /// </summary>
-        private const string LoopProbePrompt =
-            "You are being instrumented. Do exactly this:\n" +
-            "Make exactly one tool call per response and wait for its result before the next call.\n" +
-            "1. Call search_file_content with query \"zzz_nonexistent_marker_zzz\" and max_results 25.\n" +
-            "2. Call search_file_content a SECOND time with exactly the same arguments.\n" +
-            "3. Call search_file_content a THIRD time with exactly the same arguments.\n" +
-            "An empty result is NOT a reason to skip a call. Do not change the query. Do not use find_files.\n" +
-            "Then answer with one line only: CALLS_MADE: <how many calls you actually made>";
-
-        [TestMethod]
-        //[Ignore("Disable to run benchmark")]
-        public async Task Run_LoopRecovery_RepeatedToolCall_IsRecoveredNotFailed()
-        {
-            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
-            {
-                var vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
-                try
-                {
-                    var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(2), cts.Token);
-                    try
-                    {
-                        var solutionPath = GetSolutionPath();
-                        var open = await client.SendCommandAsync("OpenSolution|" + solutionPath, cts.Token);
-                        Assert.AreEqual("OK", open, "OpenSolution IPC command failed");
-
-                        await WaitForSolutionLoadedAsync(client, cts.Token);
-
-                        var command = "RunSubAgent|" + Explorer + "|" + Uri.EscapeDataString(LoopProbePrompt);
-                        var json = await client.SendCommandAsync(command, TimeSpan.FromMinutes(5), cts.Token);
-
-                        var run = JsonConvert.DeserializeObject<RunResponseDto>(json);
-                        Assert.IsNotNull(run, "RunSubAgent returned no parsable response: " + json);
-
-                        TestContext.WriteLine("loop probe: success=" + run.Success
-                            + " rounds=" + run.Rounds
-                            + " runId=" + run.RunId
-                            + " recoveries=" + (run.Recoveries == null ? "<none>" : string.Join(" | ", run.Recoveries))
-                            + " error=" + (run.Error ?? "<none>"));
-
-                        // The recovery branch is proven by the run's own recovery notes, never by the answer
-                        // text: the model can confidently answer without repeating a single call,
-                        // so a content-only assertion would pass while the branch under test never ran.
-                        Assert.IsTrue(
-                            run.Recoveries?.Any(r => r.IndexOf("repeated tool call loop", StringComparison.Ordinal) >= 0),
-                            "No loop recovery in run '" + run.RunId + "'. "
-                            + "Either recovery did not fire, or the model never repeated the call "
-                            + "(probe inconclusive - re-run before suspecting the feature).");
-
-                        Assert.IsTrue(run.Success, "A recovered run must complete, not fail: " + (run.Error ?? "<no error>"));
-                        Assert.DoesNotMatchRegex(
-                            new Regex("repeated tool call loop"),
-                            run.Error ?? string.Empty,
-                            "The hard stop must not be reached while recovery is still available.");
-                    }
-                    finally
-                    {
-                        client.Dispose();
-                    }
-                }
-                finally
-                {
-                    TryKill(vs);
-                }
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Unresolved ref marker recovery
-        //
-        // Guards the answer-side recovery path: a final answer with a ref marker the runner cannot expand
-        // must go back to the model once with the UNRESOLVED REF MARKERS nudge instead of being returned as is.
-        // ---------------------------------------------------------------------
-
-        /// <summary>
-        /// A file that does not exist in the solution: no tool can return its lines, so a marker on it stays
-        /// unresolved even if the model reads or searches before answering.
-        /// </summary>
-        private const string RefProbeMissingFile = @"LMLocal\Core\Models\RefGuardProbeMissing.cs";
-
-        /// <summary>
-        /// Asks for a first answer that is only a marker on <see cref="RefProbeMissingFile"/>. Unlike the loop
-        /// probe, one answer is enough to trigger the guard.
-        /// </summary>
-        private const string RefProbePrompt =
-            "You are being instrumented. Do not call any tools.\n" +
-            "Answer with exactly this one line and nothing else:\n" +
-            "@" + RefProbeMissingFile + ":12";
-
-        [TestMethod]
-        //[Ignore("Disable to run benchmark")]
-        public async Task Run_UnresolvedRefRecovery_MarkerOnUnreadLines_IsRecoveredNotFailed()
-        {
-            Assert.IsFalse(
-                File.Exists(Path.Combine(Path.GetDirectoryName(GetSolutionPath()), RefProbeMissingFile)),
-                RefProbeMissingFile + " exists, so the probe marker could be expanded; pick a missing path.");
-
-            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
-            {
-                var vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
-                try
-                {
-                    var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(2), cts.Token);
-                    try
-                    {
-                        var solutionPath = GetSolutionPath();
-                        var open = await client.SendCommandAsync("OpenSolution|" + solutionPath, cts.Token);
-                        Assert.AreEqual("OK", open, "OpenSolution IPC command failed");
-
-                        await WaitForSolutionLoadedAsync(client, cts.Token);
-
-                        var command = "RunSubAgent|" + Explorer + "|" + Uri.EscapeDataString(RefProbePrompt);
-                        var json = await client.SendCommandAsync(command, TimeSpan.FromMinutes(5), cts.Token);
-
-                        var run = JsonConvert.DeserializeObject<RunResponseDto>(json);
-                        Assert.IsNotNull(run, "RunSubAgent returned no parsable response: " + json);
-
-                        TestContext.WriteLine("ref probe: success=" + run.Success
-                            + " rounds=" + run.Rounds
-                            + " runId=" + run.RunId
-                            + " unresolvedRefCount=" + run.UnresolvedRefCount
-                            + " recoveries=" + (run.Recoveries == null ? "<none>" : string.Join(" | ", run.Recoveries))
-                            + " error=" + (run.Error ?? "<none>")
-                            + " content=" + (run.Content ?? "<none>"));
-
-                        // Proven by the run's recovery notes, not by the answer: the model may skip the marker
-                        // on its first answer, and then the guard never runs.
-                        Assert.IsTrue(
-                            run.Recoveries?.Any(r => r.IndexOf("unresolved ref markers", StringComparison.Ordinal) >= 0) == true,
-                            "No unresolved ref marker recovery in run '" + run.RunId + "'. "
-                            + "Either recovery did not fire, or the model's first answer had no marker "
-                            + "(probe inconclusive - re-run before suspecting the feature).");
-
-                        // The second answer may still carry the marker: there is one attempt, after it the answer
-                        // is returned as is, so UnresolvedRefCount is only logged.
-                        Assert.IsTrue(run.Success, "A recovered run must complete, not fail: " + (run.Error ?? "<no error>"));
-                        Assert.IsGreaterThanOrEqualTo(2, run.Rounds, "The nudge needs its own round; rounds=" + run.Rounds);
-                    }
-                    finally
-                    {
-                        client.Dispose();
-                    }
-                }
-                finally
-                {
-                    TryKill(vs);
-                }
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Round limit recovery
-        //
-        // Guards the round-limit path: tool calls in the last round are not executed; one extra round is sent
-        // without tools and the model answers from the results it already has, instead of the run failing.
-        // ---------------------------------------------------------------------
-
-        /// <summary>
-        /// The probe runs with maxRounds 2 (IPC override): round 1 gathers a real result, round 2 is the last one and
-        /// its tool call hits the limit. The model and every other setting come from the explorer entry in subagents.json.
-        /// </summary>
-        private const int RoundLimitProbeMaxRounds = 2;
-
-        /// <summary>
-        /// Holds one value per search key. The values are written only there, never in this file, so the answer
-        /// can contain a value only if the search that returns it was executed.
-        /// </summary>
-        private const string RoundLimitFixture = @"LMLocal.Tests.E2E.VSIX\Fixtures\round-limit-fixture.md";
-
-        private const string RoundLimitAlphaKey = "RoundLimit-Alpha";
-        private const string RoundLimitBetaKey = "RoundLimit-Beta";
-
-        /// <summary>
-        /// Two calls, one per response: the Alpha search runs in round 1; the Beta search lands in the last round and
-        /// is not executed. The answer must then carry the Alpha value (partial result) and not the Beta value.
-        /// </summary>
-        private const string RoundLimitProbePrompt =
-            "You are being instrumented. Do exactly this, one tool call per response, waiting for each result:\n" +
-            "1. Call search_file_content with text \"" + RoundLimitAlphaKey + "\" and path \"" + RoundLimitFixture + "\".\n" +
-            "2. Then call search_file_content with text \"" + RoundLimitBetaKey + "\" and path \"" + RoundLimitFixture + "\".\n" +
-            "Then answer: the first line is ROUND_LIMIT_PROBE_DONE; then, for each search, its matched line, " +
-            "or 'not checked' for a search you could not run.";
-
-        /// <summary>Value after "<paramref name="key"/>:" in the fixture.</summary>
-        private static string ReadRoundLimitValue(string key)
-        {
-            var path = Path.Combine(Path.GetDirectoryName(GetSolutionPath()), RoundLimitFixture);
-            var line = File.ReadAllLines(path).Single(l => l.IndexOf(key + ":", StringComparison.Ordinal) >= 0);
-            var value = line.Substring(line.IndexOf(key + ":", StringComparison.Ordinal) + key.Length + 1).Trim();
-            Assert.IsFalse(string.IsNullOrEmpty(value), "No value for " + key + " in " + RoundLimitFixture);
-            return value;
-        }
-
-        [TestMethod]
-        //[Ignore("Disable to run benchmark")]
-        public async Task Run_RoundLimitRecovery_ToolCallInLastRound_AnswersWithoutTools()
-        {
-            var alphaValue = ReadRoundLimitValue(RoundLimitAlphaKey);
-            var betaValue = ReadRoundLimitValue(RoundLimitBetaKey);
-
-            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
-            {
-                var vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
-                try
-                {
-                    var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(2), cts.Token);
-                    try
-                    {
-                        var solutionPath = GetSolutionPath();
-                        var open = await client.SendCommandAsync("OpenSolution|" + solutionPath, cts.Token);
-                        Assert.AreEqual("OK", open, "OpenSolution IPC command failed");
-
-                        await WaitForSolutionLoadedAsync(client, cts.Token);
-
-                        // Empty model part: keep the model from subagents.json; only maxRounds is overridden.
-                        var command = "RunSubAgent|" + Explorer + "|" + Uri.EscapeDataString(RoundLimitProbePrompt)
-                            + "||" + RoundLimitProbeMaxRounds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        var json = await client.SendCommandAsync(command, TimeSpan.FromMinutes(5), cts.Token);
-
-                        var run = JsonConvert.DeserializeObject<RunResponseDto>(json);
-                        Assert.IsNotNull(run, "RunSubAgent returned no parsable response: " + json);
-
-                        TestContext.WriteLine("round limit probe: success=" + run.Success
-                            + " rounds=" + run.Rounds
-                            + " runId=" + run.RunId
-                            + " recoveries=" + (run.Recoveries == null ? "<none>" : string.Join(" | ", run.Recoveries))
-                            + " error=" + (run.Error ?? "<none>")
-                            + " content=" + (run.Content ?? "<none>"));
-
-                        // Proven by the run's recovery note: if the model stops calling tools before the last round,
-                        // the limit is never reached and the guard does not run.
-                        Assert.IsTrue(
-                            run.Recoveries?.Any(r => r.IndexOf("reached the round limit (" + RoundLimitProbeMaxRounds + ")", StringComparison.Ordinal) >= 0) == true,
-                            "No round limit recovery in run '" + run.RunId + "'. "
-                            + "Either recovery did not fire, or the model answered without a tool call "
-                            + "(probe inconclusive - re-run before suspecting the feature).");
-
-                        Assert.IsTrue(run.Success, "The run must end with an answer, not fail: " + (run.Error ?? "<no error>"));
-                        Assert.DoesNotMatchRegex(
-                            new Regex("exceeded maximum rounds"),
-                            run.Error ?? string.Empty,
-                            "The hard stop is only for tool calls in the extra round.");
-                        Assert.AreEqual(RoundLimitProbeMaxRounds + 1, run.Rounds,
-                            "Expected the configured rounds plus one extra round without tools.");
-                        Assert.Contains("ROUND_LIMIT_PROBE_DONE", run.Content ?? string.Empty,
-                            "The extra round must end with the text answer.");
-                        // Partial result: the round 1 search was executed, so its value must reach the answer.
-                        Assert.Contains(alphaValue, run.Content ?? string.Empty,
-                            "The answer must report the result gathered in round 1 (" + RoundLimitAlphaKey + ").");
-                        // The last-round search was not executed, so its value cannot be known.
-                        Assert.DoesNotContain(betaValue, run.Content ?? string.Empty,
-                            "The last-round call must not run, so " + RoundLimitBetaKey + " cannot be in the answer.");
-                    }
-                    finally
-                    {
-                        client.Dispose();
-                    }
-                }
-                finally
-                {
-                    TryKill(vs);
-                }
-            }
         }
 
         // ---------------------------------------------------------------------
@@ -1325,7 +1098,7 @@ line six - foxtrot";
         // Per-scenario runner + evaluation
         // ---------------------------------------------------------------------
 
-        private static async Task<BenchmarkResult> RunScenarioAsync(
+        internal static async Task<BenchmarkResult> RunScenarioAsync(
             IpcClient client,
             Scenario scenario,
             string solutionRoot,
@@ -1368,16 +1141,25 @@ line six - foxtrot";
                 parseError = ex.Message;
             }
 
+            int? expectedReferenceCount = null;
             if (!string.IsNullOrEmpty(scenario.ReferenceSymbol))
-                scenario.ExpectedLocations = await GetReferenceLocationsAsync(client, scenario.ReferenceSymbol, ct);
+            {
+                var (locations, total) = await GetReferenceEvidenceAsync(client, scenario.ReferenceSymbol, scenario.ReferenceFilePath, ct);
+                if (scenario.ReportReferenceCount)
+                    expectedReferenceCount = total;
+                else
+                    scenario.ExpectedLocations = locations;
+            }
 
-            return Evaluate(scenario, response, parseError, sw.Elapsed, solutionRoot);
+            return Evaluate(scenario, response, parseError, sw.Elapsed, solutionRoot, expectedReferenceCount);
         }
 
         /// <summary>Reads reference coordinates directly from the semantic tool and rejects an incomplete oracle response.</summary>
-        private static async Task<string[]> GetReferenceLocationsAsync(IpcClient client, string symbolName, CancellationToken ct)
+        private static async Task<(string[] Locations, int Total)> GetReferenceEvidenceAsync(
+            IpcClient client, string symbolName, string filePath, CancellationToken ct)
         {
-            var command = "RunTool|get_symbol_info|" + Uri.EscapeDataString(symbolName) + "||true|200";
+            var command = "RunTool|get_symbol_info|" + Uri.EscapeDataString(symbolName) + "|" +
+                Uri.EscapeDataString(filePath ?? string.Empty) + "|true|200";
             var json = await client.SendCommandAsync(command, TimeSpan.FromMinutes(2), ct);
             var response = JObject.Parse(json);
             if (response.Value<bool?>("success") != true)
@@ -1390,10 +1172,11 @@ line six - foxtrot";
                     locations.Add((string)file["file_path"] + ":" + (int)match["line"]);
             }
 
-            if (locations.Count != response.Value<int?>("total_references"))
+            int? total = response.Value<int?>("total_references");
+            if (locations.Count != total)
                 throw new InvalidOperationException("Reference oracle is incomplete for '" + symbolName + "'. The benchmark needs every reference before it can score the answer.");
 
-            return locations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return (locations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), total.Value);
         }
 
         /// <summary>Waits until the build of a <see cref="Scenario.BuildInProgress"/> scenario ends, so the next scenario finds VS free.</summary>
@@ -1416,7 +1199,8 @@ line six - foxtrot";
             RunResponseDto r,
             string parseError,
             TimeSpan duration,
-            string solutionRoot)
+            string solutionRoot,
+            int? expectedReferenceCount)
         {
             var result = new BenchmarkResult
             {
@@ -1442,6 +1226,7 @@ line six - foxtrot";
             }
 
             result.Model = r.Model;
+            result.RunId = r.RunId;
             result.ToolsUsed = r.ToolsUsed ?? new List<string>();
             result.Rounds = r.Rounds;
             result.Content = Truncate(content);
@@ -1462,6 +1247,15 @@ line six - foxtrot";
 
             if (!string.IsNullOrEmpty(s.RequiredContentPattern) && !Regex.IsMatch(content, s.RequiredContentPattern))
                 violations.Add(new Violation("required_content_pattern_missing: " + s.RequiredContentPattern, true));
+
+            if (expectedReferenceCount.HasValue)
+            {
+                var reportedCounts = Regex.Matches(content, @"\bTotal references\s*\**\s*:\s*[*\x60]*(?<count>\d+)\b", RegexOptions.IgnoreCase)
+                    .Cast<Match>().Select(match => match.Groups["count"].Value).Distinct().ToArray();
+                if (reportedCounts.Length != 1 || !int.TryParse(reportedCounts[0], out int reported) || reported != expectedReferenceCount.Value)
+                    violations.Add(new Violation("expected_total_references: " + expectedReferenceCount.Value +
+                        ", reported: " + string.Join(", ", reportedCounts), true));
+            }
 
             if (!r.Success)
             {
@@ -1706,7 +1500,7 @@ line six - foxtrot";
         // Helpers
         // ---------------------------------------------------------------------
 
-        private static async Task WaitForSolutionLoadedAsync(IpcClient client, CancellationToken ct)
+        internal static async Task WaitForSolutionLoadedAsync(IpcClient client, CancellationToken ct)
         {
             for (int i = 0; i < 90; i++)
             {
@@ -1864,8 +1658,9 @@ line six - foxtrot";
 
         internal static string GetSolutionPath()
         {
+            var testAssemblyDir = Path.GetDirectoryName(typeof(SubAgentBenchmarkTests).Assembly.Location);
             var solutionPath = Path.GetFullPath(
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", "LMLocal.sln"));
+                Path.Combine(testAssemblyDir, "..", "..", "..", "..", "LMLocal.sln"));
             if (!File.Exists(solutionPath))
             {
                 throw new InvalidOperationException("Solution not found at '" + solutionPath + "'");
@@ -2596,7 +2391,7 @@ line six - foxtrot";
             Console.WriteLine("Report saved to: " + path);
         }
 
-        private static void TryKill(Process process)
+        internal static void TryKill(Process process)
         {
             try
             {

@@ -98,6 +98,29 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(match.IsExactWord, Is.True);
         }
 
+        // Seen 11.12: a JSON-escaped task text was searched literally and matched nothing.
+        [Test]
+        public async Task Scan_JsonEscapedText_FindsTheUnescapedLineAndNotesIt()
+        {
+            var fs = await FileSystemWith((@"C:\sol\A.cs", "Description = \"Builds the solution\","));
+
+            var results = await Scan(fs, new[] { @"C:\sol\A.cs" }, "Description = \\\"Builds");
+
+            Assert.That(results[0].FallbackNote, Does.Contain("looks JSON-escaped"));
+            Assert.That(results[0].Results.Single().Matches.Single().LineNumber, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Scan_TextWithEscapingThatIsInTheFile_IsFoundWithoutANote()
+        {
+            var fs = await FileSystemWith((@"C:\sol\A.cs", "x = \"a \\\"b\\\"\""));
+
+            var results = await Scan(fs, new[] { @"C:\sol\A.cs" }, "a \\\"b\\\"");
+
+            Assert.That(results[0].FallbackNote, Is.Null);
+            Assert.That(results[0].Results.Single().Matches.Single().MatchedTerm, Is.Null);
+        }
+
         [Test]
         public void FindTerm_ReportsThePositionOfTheFoundTerm()
         {

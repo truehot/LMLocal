@@ -2,14 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 {
     /// <summary>
-    /// Pure parsing of `dotnet test` / `dotnet vstest` console output: summary statistics and failed-test detail blocks.
+    /// Pure parsing of `dotnet test` / `dotnet vstest` console output: summary statistics, failed-test detail blocks and a
+    /// sampled list of test results for the detailed run output.
     /// </summary>
     internal static class TestOutputParser
     {
+        private const string OutcomePassed = "Passed";
+        private const string OutcomeFailed = "Failed";
+        private const string OutcomeSkipped = "Skipped";
+
         public static (int Total, int Passed, int Failed, int Skipped) ParseStatisticsUniversal(string output)
         {
             int total = 0, passed = 0, failed = 0, skipped = 0;
@@ -41,6 +47,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             @"^\s*(?<outcome>Passed|Failed|Skipped)\s+(?:(?<name>.+?)\s+\[[^\]]*\]|(?<name>\S+))\s*$",
             RegexOptions.Compiled);
 
+        /// <summary>
+        /// Result line of a console logger that marks the outcome instead of spelling it out: "[FAIL] Name",
+        /// "[PASS] Name", "[SKIP] Name".
+        /// </summary>
+        private static readonly Regex ResultMarkerRegex = new Regex(
+            @"^\s*\[(?<outcome>PASS|FAIL|SKIP)\]\s*(?<name>.+?)\s*$",
+            RegexOptions.Compiled);
+
+        /// <summary>
+        /// Bracketed prefix before the test name of a "... Name [FAIL]" line, such as "[xUnit.net 00:00:00.50]".
+        /// </summary>
+        private static readonly Regex MarkerPrefixRegex = new Regex(@"^\s*\[[^\]]*\]", RegexOptions.Compiled);
+
         private static readonly Regex RunSummaryLineRegex = new Regex(
             @"^\s*(?:Test Run (?:Failed|Successful|Aborted)|Total tests:)",
             RegexOptions.Compiled);
@@ -67,35 +86,183 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             if (string.IsNullOrWhiteSpace(fullOutput))
                 return null;
 
-            var lines = fullOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var lines = SplitLines(fullOutput);
             var errorBlocks = new List<string>();
             for (int i = 0; i < lines.Length; i++)
             {
-                string line = lines[i];
-                if (IsFailedTestLine(line))
-                {
-                    var sb = new StringBuilder();
-                    sb.AppendLine(line);
-                    for (int j = i + 1; j < lines.Length; j++)
-                    {
-                        string next = lines[j];
-                        if (IsBlockEnd(next))
-                            break;
+                if (!IsFailedTestLine(lines[i]))
+                    continue;
 
-                        if (string.IsNullOrWhiteSpace(next))
-                        {
-                            if (j + 1 < lines.Length && string.IsNullOrWhiteSpace(lines[j + 1]))
-                                break;
-                            sb.AppendLine();
-                            continue;
-                        }
-                        sb.AppendLine(next);
-                    }
-                    errorBlocks.Add(sb.ToString().TrimEnd());
-                }
+                errorBlocks.Add(CollectBlock(lines, i, out int lastLineIndex));
+                i = lastLineIndex;
             }
 
             return FormatFailedBlocks(errorBlocks, maxChars);
+        }
+
+        /// <summary>
+        /// Sampled results of a run log: failed tests first, then the remaining results in their original order, every
+        /// failed test followed by the message and stack trace the budget allowed. At most
+        /// <paramref name="maxResults"/> result lines and <paramref name="maxChars"/> characters in total, so a huge log
+        /// never turns into a huge tool response.
+        /// </summary>
+        public static TestResultSample ExtractTestResults(string fullOutput, int maxResults, int maxChars)
+        {
+            if (string.IsNullOrWhiteSpace(fullOutput) || maxResults <= 0 || maxChars <= 0)
+                return TestResultSample.Empty;
+
+            var entries = ParseResultEntries(SplitLines(fullOutput));
+            if (entries.Count == 0)
+                return TestResultSample.Empty;
+
+            var ordered = new List<TestResultEntry>(entries.Count);
+            foreach (var entry in entries)
+            {
+                if (entry.IsFailure)
+                    ordered.Add(entry);
+            }
+
+            foreach (var entry in entries)
+            {
+                if (!entry.IsFailure)
+                    ordered.Add(entry);
+            }
+
+            var selected = new List<TestResultEntry>(Math.Min(ordered.Count, maxResults));
+            int selectedLength = 0;
+            foreach (var entry in ordered)
+            {
+                if (selected.Count >= maxResults || selectedLength + entry.Line.Length + 1 > maxChars)
+                    break;
+
+                selected.Add(entry);
+                selectedLength += entry.Line.Length + 1;
+            }
+
+            string text = FormatSelectedResults(selected, selectedLength, maxChars);
+            return new TestResultSample(text, selected.Count, entries.Count);
+        }
+
+        /// <summary>
+        /// Result lines of the selection, each failure followed by its details. Failures share the room the result lines
+        /// left equally, so a huge stack trace never hides the messages of the others; when there are too many, each gets
+        /// at least <see cref="MinCharsPerBlock"/> in order and the rest keep only their result line, so a common cause
+        /// shows in full instead of as many cut copies.
+        /// </summary>
+        private static string FormatSelectedResults(List<TestResultEntry> selected, int selectedLength, int maxChars)
+        {
+            var sb = new StringBuilder();
+            int detailsBudget = Math.Max(0, maxChars - selectedLength);
+            int blocksLeft = 0;
+            foreach (var entry in selected)
+            {
+                if (entry.Details != null)
+                    blocksLeft++;
+            }
+
+            foreach (var entry in selected)
+            {
+                if (sb.Length > 0)
+                    sb.Append('\n');
+                sb.Append(entry.Line);
+
+                if (entry.Details == null)
+                    continue;
+
+                int share = Math.Max(MinCharsPerBlock, (detailsBudget - 1) / blocksLeft);
+                blocksLeft--;
+
+                int room = Math.Min(share, detailsBudget - 1);
+                if (room < Math.Min(MinCharsPerBlock, entry.Details.Length))
+                    continue;
+
+                string details = entry.Details.Length <= room ? entry.Details : ShortenBlock(entry.Details, room);
+                sb.Append('\n').Append(details);
+                detailsBudget -= details.Length + 1;
+            }
+
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Result entries of the log. An xUnit marker ("[FAIL]" and the like) for a test that also has a VSTest result line
+        /// is left out, so the same test is not counted twice; a marker with no VSTest line of its own is kept.
+        /// </summary>
+        private static List<TestResultEntry> ParseResultEntries(string[] lines)
+        {
+            var entries = new List<TestResultEntry>();
+            var vsTestNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (!TryParseResultLine(lines[i], out string outcome, out string name, out bool isMarker))
+                    continue;
+
+                if (!isMarker)
+                    vsTestNames.Add(name);
+
+                string line = lines[i].TrimEnd();
+                string details = null;
+                if (outcome == OutcomeFailed)
+                {
+                    details = CollectDetailLines(lines, i, out int lastLineIndex);
+                    i = lastLineIndex;
+                    if (details.Length == 0)
+                        details = null;
+                }
+
+                entries.Add(new TestResultEntry(outcome, name, line, details, isMarker));
+            }
+
+            entries.RemoveAll(entry => entry.IsMarker && vsTestNames.Contains(entry.Name));
+            return entries;
+        }
+
+        /// <summary>
+        /// Recognizes a test result line and normalizes its outcome to "Passed", "Failed" or "Skipped"; prose such as
+        /// "Failed to load the adapter." is not a result line. <paramref name="isMarker"/> is true for an xUnit marker line.
+        /// </summary>
+        private static bool TryParseResultLine(string line, out string outcome, out string name, out bool isMarker)
+        {
+            isMarker = false;
+            var resultMatch = ResultLineRegex.Match(line);
+            if (resultMatch.Success)
+            {
+                outcome = resultMatch.Groups["outcome"].Value;
+                name = resultMatch.Groups["name"].Value;
+                return true;
+            }
+
+            isMarker = true;
+            var markerMatch = ResultMarkerRegex.Match(line);
+            if (markerMatch.Success)
+            {
+                outcome = NormalizeMarkerOutcome(markerMatch.Groups["outcome"].Value);
+                name = markerMatch.Groups["name"].Value;
+                return true;
+            }
+
+            int failIndex = line.IndexOf("[FAIL]", StringComparison.Ordinal);
+            if (failIndex >= 0)
+            {
+                outcome = OutcomeFailed;
+                name = MarkerPrefixRegex.Replace(line.Substring(0, failIndex), string.Empty).Trim();
+                return true;
+            }
+
+            isMarker = false;
+            outcome = null;
+            name = null;
+            return false;
+        }
+
+        private static string NormalizeMarkerOutcome(string marker)
+        {
+            switch (marker)
+            {
+                case "FAIL": return OutcomeFailed;
+                case "PASS": return OutcomePassed;
+                default: return OutcomeSkipped;
+            }
         }
 
         /// <summary>
@@ -180,15 +347,64 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         }
 
         /// <summary>
-        /// A line that ends a failed block: the next test result, an xUnit marker or a run summary line.
+        /// A line that ends a failed block: the next test result, an xUnit marker, a run summary line or the marker of
+        /// dropped output, after which the lines belong to some other test.
         /// </summary>
         private static bool IsBlockEnd(string line)
         {
+            if (line.TrimStart().StartsWith(HeadTailBuffer.TruncationMarkerPrefix, StringComparison.Ordinal))
+                return true;
+
             if (line.Contains("[FAIL]") || line.Contains("[PASS]") || line.Contains("[SKIP]") ||
                 line.Contains("Passed:") || line.Contains("Failed:") || line.Contains("Skipped:"))
                 return true;
 
             return ResultLineRegex.IsMatch(line) || RunSummaryLineRegex.IsMatch(line);
+        }
+
+        /// <summary>
+        /// Block that starts at <paramref name="startIndex"/> (the failed result line) and carries its details.
+        /// </summary>
+        private static string CollectBlock(string[] lines, int startIndex, out int lastLineIndex)
+        {
+            string details = CollectDetailLines(lines, startIndex, out lastLineIndex);
+            string firstLine = lines[startIndex].TrimEnd();
+            return details.Length == 0 ? firstLine : firstLine + Environment.NewLine + details;
+        }
+
+        /// <summary>
+        /// Lines after <paramref name="startIndex"/> that belong to the same block: up to the next result line, run
+        /// summary or a gap of blank lines; <paramref name="lastLineIndex"/> is the index of the last line taken.
+        /// </summary>
+        private static string CollectDetailLines(string[] lines, int startIndex, out int lastLineIndex)
+        {
+            var sb = new StringBuilder();
+            lastLineIndex = startIndex;
+            for (int j = startIndex + 1; j < lines.Length; j++)
+            {
+                string next = lines[j];
+                if (IsBlockEnd(next))
+                    break;
+
+                if (string.IsNullOrWhiteSpace(next))
+                {
+                    if (j + 1 < lines.Length && string.IsNullOrWhiteSpace(lines[j + 1]))
+                        break;
+                    sb.AppendLine();
+                    lastLineIndex = j;
+                    continue;
+                }
+
+                sb.AppendLine(next);
+                lastLineIndex = j;
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string[] SplitLines(string output)
+        {
+            return output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
         /// <summary>
@@ -270,6 +486,48 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 
             var match = ResultLineRegex.Match(line);
             return match.Success && match.Groups["outcome"].Value == "Failed";
+        }
+
+        /// <summary>
+        /// One result line of a run log together with the detail lines that follow a failed one.
+        /// </summary>
+        private sealed class TestResultEntry
+        {
+            public TestResultEntry(string outcome, string name, string line, string details, bool isMarker)
+            {
+                Outcome = outcome;
+                Name = name;
+                Line = line;
+                Details = details;
+                IsMarker = isMarker;
+            }
+
+            /// <summary>
+            /// Normalized outcome: "Passed", "Failed" or "Skipped".
+            /// </summary>
+            public string Outcome { get; }
+
+            /// <summary>
+            /// Test name as the line gives it; a marker and a VSTest line with the same name are one test.
+            /// </summary>
+            public string Name { get; }
+
+            /// <summary>
+            /// The result line as it appeared in the log, without trailing whitespace.
+            /// </summary>
+            public string Line { get; }
+
+            /// <summary>
+            /// Message and stack trace of a failed test; null for a passed or skipped one.
+            /// </summary>
+            public string Details { get; }
+
+            /// <summary>
+            /// True for an xUnit marker line ("[FAIL] Name", "... Name [FAIL]") rather than a VSTest result line.
+            /// </summary>
+            public bool IsMarker { get; }
+
+            public bool IsFailure => Outcome == OutcomeFailed;
         }
     }
 }

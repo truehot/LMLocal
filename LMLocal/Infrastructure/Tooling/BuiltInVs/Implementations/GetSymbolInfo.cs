@@ -37,6 +37,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly ISearchResultCache _searchCache;
         private readonly IFileSystem _fileSystem;
         private readonly IMissingFileHint _missingFileHint;
+        private readonly IToolPathResolver _toolPathResolver;
         private const int MaxTotalReferences = 5000;
         private const int DefaultPageSize = 50;
         private const int MaxPageSize = 200;
@@ -49,12 +50,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "get_symbol_info";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public GetSymbolInfo(IPathResolver pathResolver, ISearchResultCache searchCache, IFileSystem fileSystem, IMissingFileHint missingFileHint = null)
+        public GetSymbolInfo(IPathResolver pathResolver, ISearchResultCache searchCache, IFileSystem fileSystem, IMissingFileHint missingFileHint = null, IToolPathResolver toolPathResolver = null)
         {
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _missingFileHint = missingFileHint ?? new MissingFileHint(pathResolver, fileSystem);
+            _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem, _missingFileHint);
         }
 
         public ToolDefinition GetToolInfo()
@@ -62,9 +64,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over search_file_content for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. " +
+                Description = "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over a text search for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. " +
                     $"Several symbols whose declarations you need: pass them all in 'symbol_names' (up to {MaxSymbolNames}) in ONE call, not one call per symbol; the response has 'symbols', one block per name in request order with its 'symbol_name' and 'definitions' (or its own success=false and error_message). 'symbol_names' returns definitions only: for usages call again with one 'symbol_name'. " +
-                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, call read_file_lines with exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project, or, with 'file:line' in file_path, the declaration at or nearest to that line (one of several overloads); without file_path, the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name, 'note' says whose references these are and gives the 'file:line' of another one. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
+                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, read exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project, or, with 'file:line' in file_path, the declaration at or nearest to that line (one of several overloads); without file_path, the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name, 'note' says whose references these are and gives the 'file:line' of another one. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -315,7 +317,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 int? requestedLine = null;
                 if (!string.IsNullOrEmpty(filePathParam))
                 {
-                    var (scopePath, fileLine) = SplitFileLine(filePathParam);
+                    var (scopePath, fileLine) = SplitFileLine(ToolPathResolver.Normalize(filePathParam));
                     var namedProject = solutionSnapshot.Projects.FirstOrDefault(p => string.Equals(p.Name, scopePath.Trim(), StringComparison.OrdinalIgnoreCase));
                     if (namedProject != null)
                     {
@@ -324,27 +326,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     }
                     else
                     {
-                        if (!_pathResolver.TryResolveFilePath(scopePath, solutionDir, out string absolutePath))
-                            return Error($"Cannot resolve file path: {scopePath}", symbolName);
-                        if (_fileSystem.FileExists(absolutePath))
+                        ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
+                            scopePath, "file_path", ToolPathKind.Scope, true, solutionDir, cancellationToken).ConfigureAwait(false);
+                        if (!resolved.Success)
+                            return Error(resolved.Error, symbolName);
+
+                        if (resolved.IsFolder)
                         {
-                            targetFilePath = absolutePath;
-                            requestedLine = fileLine;
-                        }
-                        else if (_fileSystem.DirectoryExists(absolutePath))
-                        {
-                            scopeFolder = absolutePath.TrimEnd('\\', '/') + "\\";
+                            scopeFolder = resolved.AbsolutePath.TrimEnd('\\', '/') + "\\";
                             scopeNote = BuildScopeNote(scopePath, false);
                         }
                         else
                         {
-                            var replacement = await _missingFileHint.TryResolveUniqueAsync(scopePath, solutionDir, cancellationToken).ConfigureAwait(false);
-                            if (replacement == null)
-                                return Error(await _missingFileHint.BuildFileNotFoundErrorAsync(scopePath, absolutePath, solutionDir, cancellationToken).ConfigureAwait(false), symbolName);
-
-                            targetFilePath = replacement.AbsolutePath;
-                            scopeNote = replacement.Note;
-                            requestedLine = fileLine;
+                            targetFilePath = resolved.AbsolutePath;
+                            scopeNote = resolved.Note;
+                            requestedLine = fileLine ?? resolved.Line;
                         }
                     }
                 }
@@ -904,8 +900,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return (null, null, true, DefaultPageSize, null, "Parameter 'symbol_name' cannot be empty.");
 
             string filePath = null;
-            if (parameters.TryGetValue("file_path", out object fpObj) && fpObj is string fp && !string.IsNullOrEmpty(fp))
-                filePath = fp;
+            if (parameters.TryGetValue("file_path", out object fpObj) && fpObj != null)
+            {
+                string filePathTypeError = ToolPathResolver.ValidateScalarValue(fpObj, "file_path");
+                if (filePathTypeError != null)
+                    return (null, null, true, DefaultPageSize, null, filePathTypeError);
+
+                if (!string.IsNullOrEmpty(fpObj as string))
+                    filePath = (string)fpObj;
+            }
 
             bool includeReferences = true;
             if (parameters.TryGetValue("include_references", out object includeObj) && includeObj is bool includeBool)
