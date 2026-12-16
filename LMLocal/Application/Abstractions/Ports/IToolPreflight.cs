@@ -18,6 +18,9 @@ namespace LMLocal.Application.Abstractions.Ports
         /// <summary>Code the call runs (a script), shown on the confirmation card and under the call in the chat; null when the tool has none.</summary>
         public string Code { get; set; }
 
+        /// <summary>One line the card shows under the code, such as the file a script call replaces; null when there is nothing to add.</summary>
+        public string CodeNote { get; set; }
+
         public bool IsRejected => RejectedResult != null;
     }
 

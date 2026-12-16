@@ -1,12 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml;
-using System.Xml.Linq;
 using LMLocal.Core.Common;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
@@ -62,105 +59,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 
         /// <summary>
         /// Statistics of the JUnit report pytest writes when asked; empty (no statistics) when the file is missing or broken.
-        /// The document is read with DTD processing prohibited, so a crafted report cannot pull in external resources.
         /// </summary>
         public static PythonTestStatistics ParseJunitXml(string xmlPath, int maxChars = TestOutputBudgets.SummaryMaxChars)
         {
-            var statistics = new PythonTestStatistics();
-            if (string.IsNullOrEmpty(xmlPath) || !File.Exists(xmlPath))
-                return statistics;
-
-            try
+            JunitXmlTestStatistics parsed = JunitXmlTestParser.Parse(xmlPath, maxChars);
+            return new PythonTestStatistics
             {
-                var settings = new XmlReaderSettings
-                {
-                    DtdProcessing = DtdProcessing.Prohibit,
-                    XmlResolver = null,
-                    IgnoreWhitespace = true,
-                    MaxCharactersInDocument = 20L * 1024 * 1024
-                };
-
-                XDocument document;
-                using (var reader = XmlReader.Create(xmlPath, settings))
-                    document = XDocument.Load(reader);
-
-                var details = new List<string>();
-                int budget = Math.Max(0, maxChars);
-
-                foreach (XElement testCase in document.Descendants().Where(e => e.Name.LocalName == "testcase"))
-                {
-                    statistics.Total++;
-
-                    string name = DescribeTestCase(testCase);
-                    bool skipped = false;
-                    bool failed = false;
-                    string failureText = null;
-
-                    foreach (XElement child in testCase.Elements())
-                    {
-                        if (child.Name.LocalName == "skipped")
-                        {
-                            skipped = true;
-                        }
-                        else if (child.Name.LocalName == "failure" || child.Name.LocalName == "error")
-                        {
-                            failed = true;
-                            XAttribute messageAttr = child.Attribute("message");
-                            string messageValue = messageAttr?.Value?.Trim();
-                            string bodyValue = child.Value?.Trim();
-                            bool isCollectionFailure = child.Name.LocalName == "error"
-                                && !string.IsNullOrEmpty(messageValue)
-                                && messageValue.IndexOf("collection failure", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                            string text;
-                            if (isCollectionFailure)
-                            {
-                                text = !string.IsNullOrEmpty(bodyValue) ? bodyValue : messageValue;
-                                if (statistics.CollectionError == null)
-                                    statistics.CollectionError = Limit(name + ": " + text, CollectionErrorMaxChars);
-                            }
-                            else
-                            {
-                                text = !string.IsNullOrEmpty(messageValue) ? messageValue : bodyValue;
-                            }
-
-                            failureText = string.IsNullOrWhiteSpace(text) ? failureText : text;
-                        }
-                    }
-
-                    if (skipped)
-                    {
-                        statistics.Skipped++;
-                        continue;
-                    }
-
-                    if (!failed)
-                    {
-                        statistics.Passed++;
-                        continue;
-                    }
-
-                    statistics.Failed++;
-                    if (budget <= 0)
-                        continue;
-
-                    string block = string.IsNullOrEmpty(failureText) ? name : name + Environment.NewLine + failureText.Trim();
-                    if (block.Length > budget)
-                        block = block.Substring(0, budget);
-
-                    details.Add(block);
-                    budget -= block.Length + Environment.NewLine.Length;
-                }
-
-                statistics.HasStatistics = statistics.Total > 0;
-                statistics.FailureDetails = details.Count == 0 ? null : string.Join(Environment.NewLine, details);
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn($"PythonTestOutputParser: cannot read the JUnit report '{xmlPath}'", ex);
-            }
-
-            return statistics;
+                Total = parsed.Total,
+                Passed = parsed.Passed,
+                Failed = parsed.Failed,
+                Skipped = parsed.Skipped,
+                HasStatistics = parsed.HasStatistics,
+                FailureDetails = parsed.FailureDetails,
+                CollectionError = parsed.CollectionError
+            };
         }
 
         /// <summary>
@@ -287,14 +199,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             }
 
             return count;
-        }
-
-        private static string DescribeTestCase(XElement testCase)
-        {
-            string className = (string)testCase.Attribute("classname");
-            string name = (string)testCase.Attribute("name") ?? "test";
-
-            return string.IsNullOrEmpty(className) ? name : className + "::" + name;
         }
 
         /// <summary>Collection failure of a pytest run, with the framework's own wording; null when the tests were collected.</summary>

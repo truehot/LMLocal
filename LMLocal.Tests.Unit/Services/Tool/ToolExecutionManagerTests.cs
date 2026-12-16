@@ -371,5 +371,57 @@ namespace LMLocal.Tests.Unit.Services.Tool
 
             Assert.That(res.UiData, Is.Null);
         }
+
+        [Test]
+        public void ParseArguments_DateShapedString_StaysTheSentText()
+        {
+            const string date = "2026-12-15T12:00:00Z";
+
+            var parameters = ToolExecutionManager.ParseArguments("{\"expected_line\":\"" + date + "\",\"inserts\":[{\"expected_line\":\"" + date + "\"}]}");
+
+            Assert.That(parameters["expected_line"], Is.TypeOf<string>());
+            Assert.That(parameters["expected_line"], Is.EqualTo(date));
+            var nested = (Newtonsoft.Json.Linq.JValue)((Newtonsoft.Json.Linq.JArray)parameters["inserts"])[0]["expected_line"];
+            Assert.That(nested.Type, Is.EqualTo(Newtonsoft.Json.Linq.JTokenType.String));
+            Assert.That(nested.Value, Is.EqualTo(date));
+        }
+
+        [Test]
+        public void ParseArguments_ReadsScalarsLikeJObjectParse()
+        {
+            var parameters = ToolExecutionManager.ParseArguments("{\"n\": 5, \"f\": 1.5, \"b\": true, \"s\": \"x\", \"z\": null} /* note */");
+
+            Assert.That(parameters["n"], Is.EqualTo(5L));
+            Assert.That(parameters["f"], Is.EqualTo(1.5));
+            Assert.That(parameters["b"], Is.EqualTo(true));
+            Assert.That(parameters["s"], Is.EqualTo("x"));
+            Assert.That(parameters["z"], Is.Null);
+        }
+
+        [TestCase("{\"a\": 1} x")]
+        [TestCase("{\"a\": 1} {}")]
+        [TestCase("[1, 2]")]
+        [TestCase("{\"a\": ")]
+        public void ParseArguments_NotOneObject_Throws(string json)
+        {
+            Assert.Throws(Is.InstanceOf<Newtonsoft.Json.JsonException>(), () => ToolExecutionManager.ParseArguments(json));
+        }
+
+        [Test]
+        public async Task Execute_DateShapedArgument_ReachesTheToolAsAString()
+        {
+            Dictionary<string, object> received = null;
+            AllowToolsInMainQueue("insert_file_lines");
+            _toolRouterMock
+                .Setup(f => f.ExecuteAsync("insert_file_lines", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
+                .Callback<string, Dictionary<string, object>, CancellationToken, IProgress<ToolActivityEvent>, ToolExecutionBudget, LMLocal.Application.Usage.UsageCallContext>((_, p, __, ___, ____, _____) => received = p)
+                .ReturnsAsync("ok");
+
+            var call = new ToolCallRecord { CallId = "id-date", FunctionName = "insert_file_lines", ArgumentsJson = "{\"expected_line\":\"2026-12-15T12:00:00Z\"}" };
+            await CreateManager().ExecuteToolAsync(call, CancellationToken.None, (IProgress<ToolActivityEvent>)null);
+
+            Assert.That(received, Is.Not.Null);
+            Assert.That(received["expected_line"], Is.EqualTo("2026-12-15T12:00:00Z"));
+        }
     }
 }

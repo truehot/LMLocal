@@ -89,6 +89,33 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public void BuildFilePageResponse_MatchDeclarationKind_IsNotSerializedToJson()
+        {
+            var all = new List<SearchResult>
+            {
+                new SearchResult
+                {
+                    FilePath = "a.cs",
+                    Matches = new List<SearchMatch>
+                    {
+                        new SearchMatch
+                        {
+                            LineNumber = 22,
+                            LineText = "internal const string PrunedKey = ToolHistoryPruner.PrunedKey;",
+                            IsExactWord = false,
+                            DeclarationKind = "Field"
+                        }
+                    },
+                    MatchCount = 1
+                }
+            };
+
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(SearchFileContent.BuildFilePageResponse(all, 0, 25, null));
+
+            Assert.That(json, Does.Not.Contain("declaration_kind").And.Not.Contain("DeclarationKind"));
+        }
+
+        [Test]
         public void BuildFilePageResponse_WithCacheId_NextTokenIsACursorAndWarningIsKept()
         {
             var all = new List<SearchResult> { File("a.cs", 1, 2), File("b.cs", 3, 4, 5) };

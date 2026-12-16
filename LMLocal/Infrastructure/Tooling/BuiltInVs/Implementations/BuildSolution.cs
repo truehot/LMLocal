@@ -812,6 +812,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             @"(?<message>.*)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        /// <summary>Markers that follow the <c>file:line[:column]</c> location of a GCC/Clang diagnostic.</summary>
+        private static readonly string[] _compilerDiagnosticMarkers = { ": error: ", ": fatal error: ", ": warning: ", ": note: " };
+
+        /// <summary>Errors of the build log, each with the project MSBuild reported it for.</summary>
         internal static List<BuildMessage> ParseBuildOutput(string output)
         {
             var messages = new List<BuildMessage>();
@@ -819,26 +823,214 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                var m = _buildErrorRegex.Match(line);
-                if (!m.Success) continue;
-                if (!string.Equals(m.Groups["kind"].Value, "error", StringComparison.OrdinalIgnoreCase))
+                string project = TakeProjectSuffix(line.TrimEnd(), out string text);
+                var m = _buildErrorRegex.Match(text);
+                if (m.Success)
+                {
+                    if (!string.Equals(m.Groups["kind"].Value, "error", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string message = StripProjectSuffix(m.Groups["message"].Value.Trim());
+                    if (message.Length == 0) continue;
+
+                    string code = m.Groups["code"].Value.Trim();
+
+                    messages.Add(new BuildMessage
+                    {
+                        Code = code.Length == 0 ? null : code,
+                        File = m.Groups["file"].Value.Trim(),
+                        Line = int.TryParse(m.Groups["line"].Value, out int l) ? l : 0,
+                        Column = int.TryParse(m.Groups["col"].Value, out int c) ? c : 0,
+                        Message = message,
+                        SourceProject = project
+                    });
+                    continue;
+                }
+
+                if (TryParseCompilerDiagnostic(text, out BuildMessage compilerMessage))
+                {
+                    compilerMessage.SourceProject = project;
+                    messages.Add(compilerMessage);
+                }
+            }
+
+            return DeduplicateDiagnostics(messages);
+        }
+
+        /// <summary>Parses the GCC/Clang form <c>file:line[:column]: error: message</c>; a tool error without location keeps the tool name in the message.</summary>
+        private static bool TryParseCompilerDiagnostic(string line, out BuildMessage message)
+        {
+            message = null;
+
+            string text = StripProjectPrefix(line);
+            if (text.Length == 0)
+                return false;
+
+            if (TryParseBareCompilerError(text, out message))
+                return true;
+
+            int markerIndex = -1;
+            int markerLength = 0;
+            bool isError = false;
+            foreach (string marker in _compilerDiagnosticMarkers)
+            {
+                int index = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (index < 0 || (markerIndex >= 0 && index >= markerIndex))
                     continue;
 
-                string message = StripProjectSuffix(m.Groups["message"].Value.Trim());
-                if (message.Length == 0) continue;
-
-                string code = m.Groups["code"].Value.Trim();
-
-                messages.Add(new BuildMessage
-                {
-                    Code = code.Length == 0 ? null : code,
-                    File = m.Groups["file"].Value.Trim(),
-                    Line = int.TryParse(m.Groups["line"].Value, out int l) ? l : 0,
-                    Column = int.TryParse(m.Groups["col"].Value, out int c) ? c : 0,
-                    Message = message
-                });
+                markerIndex = index;
+                markerLength = marker.Length;
+                isError = marker.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0;
             }
-            return messages;
+
+            if (markerIndex <= 0 || !isError)
+                return false;
+
+            string location = text.Substring(0, markerIndex).Trim();
+            string rest = StripProjectSuffix(text.Substring(markerIndex + markerLength).Trim());
+            if (location.Length == 0 || rest.Length == 0)
+                return false;
+
+            string file;
+            int lineNumber;
+            int column;
+            if (TrySplitLocation(location, out file, out lineNumber, out column))
+            {
+                message = new BuildMessage
+                {
+                    File = file,
+                    Line = lineNumber,
+                    Column = column,
+                    Message = rest
+                };
+                return true;
+            }
+
+            message = LooksLikePath(location)
+                ? new BuildMessage { File = location, Message = rest }
+                : new BuildMessage { File = string.Empty, Message = location + ": " + rest };
+            return true;
+        }
+
+        /// <summary>Compiler error without any location (<c>error: unknown argument: '-foo'</c>).</summary>
+        private static bool TryParseBareCompilerError(string text, out BuildMessage message)
+        {
+            message = null;
+
+            const string ErrorPrefix = "error: ";
+            const string FatalErrorPrefix = "fatal error: ";
+            string prefix = text.StartsWith(FatalErrorPrefix, StringComparison.OrdinalIgnoreCase)
+                ? FatalErrorPrefix
+                : text.StartsWith(ErrorPrefix, StringComparison.OrdinalIgnoreCase) ? ErrorPrefix : null;
+            if (prefix == null)
+                return false;
+
+            string rest = StripProjectSuffix(text.Substring(prefix.Length).Trim());
+            if (rest.Length == 0)
+                return false;
+
+            message = new BuildMessage { File = string.Empty, Message = rest };
+            return true;
+        }
+
+        /// <summary>True when a location without coordinates names a source file rather than a build tool such as <c>collect2</c>.</summary>
+        private static bool LooksLikePath(string location)
+        {
+            return location.IndexOf('\\') >= 0 || location.IndexOf('/') >= 0 || Path.HasExtension(location);
+        }
+
+        /// <summary>Removes the <c>1&gt;</c> prefix MSBuild puts in front of a project's output line.</summary>
+        private static string StripProjectPrefix(string line)
+        {
+            string text = line.TrimStart();
+            int index = 0;
+            while (index < text.Length && char.IsDigit(text[index]))
+                index++;
+
+            if (index > 0 && index < text.Length && text[index] == '>')
+                return text.Substring(index + 1);
+
+            return text;
+        }
+
+        /// <summary>Splits <c>path:line[:column]</c> from the right, so a drive letter does not shift the coordinates.</summary>
+        private static bool TrySplitLocation(string location, out string file, out int lineNumber, out int column)
+        {
+            file = null;
+            lineNumber = 0;
+            column = 0;
+
+            string text = location.Trim();
+            if (text.Length == 0)
+                return false;
+
+            int lastSeparator = text.LastIndexOf(':');
+            if (lastSeparator <= 0)
+                return false;
+
+            int last;
+            if (!int.TryParse(text.Substring(lastSeparator + 1), out last))
+                return false;
+
+            string head = text.Substring(0, lastSeparator);
+            int previousSeparator = head.LastIndexOf(':');
+            int previous;
+            if (previousSeparator > 0 && int.TryParse(head.Substring(previousSeparator + 1), out previous))
+            {
+                file = head.Substring(0, previousSeparator);
+                lineNumber = previous;
+                column = last;
+            }
+            else
+            {
+                file = head;
+                lineNumber = last;
+            }
+
+            return !string.IsNullOrWhiteSpace(file);
+        }
+
+        /// <summary>Drops repeated diagnostics in output order; a relative or missing path is compared together with its project.</summary>
+        internal static List<BuildMessage> DeduplicateDiagnostics(List<BuildMessage> messages)
+        {
+            if (messages == null || messages.Count < 2)
+                return messages;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var result = new List<BuildMessage>(messages.Count);
+            foreach (BuildMessage message in messages)
+            {
+                if (seen.Add(DeduplicationKey(message)))
+                    result.Add(message);
+            }
+
+            return result;
+        }
+
+        /// <summary>Identity of a diagnostic; the project is part of it when the path is relative or missing.</summary>
+        private static string DeduplicationKey(BuildMessage message)
+        {
+            string file = message.File == null ? string.Empty : message.File.Replace('/', '\\').Trim();
+            string key = file.ToLowerInvariant() + "|" + message.Line + "|" + message.Column + "|" +
+                         (message.Code ?? string.Empty) + "|" + (message.Message ?? string.Empty);
+
+            bool identifiedByPath = !string.IsNullOrEmpty(file) && IsRootedFile(file);
+            if (identifiedByPath || string.IsNullOrEmpty(message.SourceProject))
+                return key;
+
+            return key + "|" + message.SourceProject.Replace('/', '\\').Trim().ToLowerInvariant();
+        }
+
+        private static bool IsRootedFile(string file)
+        {
+            try
+            {
+                return Path.IsPathRooted(file);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -857,6 +1049,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return message;
 
             return message.Substring(0, bracket).Trim();
+        }
+
+        /// <summary>Splits the trailing project suffix off a line and returns the project it names.</summary>
+        private static string TakeProjectSuffix(string line, out string text)
+        {
+            text = line;
+
+            string stripped = StripProjectSuffix(line);
+            if (string.Equals(stripped, line, StringComparison.Ordinal))
+                return null;
+
+            int bracket = line.LastIndexOf(" [", StringComparison.Ordinal);
+            if (bracket < 0)
+                return null;
+
+            text = stripped;
+            return line.Substring(bracket + 2, line.Length - bracket - 3).Trim();
         }
 
         /// <summary>
@@ -1153,7 +1362,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
+                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. A C/C++ project (.vcxproj) is built by MSBuild like a .NET one, and the compiler and linker diagnostics (MSVC, Clang, GCC, lld-link) are reported with file/line/column details. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -1225,6 +1434,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         [JsonProperty("project")]
         public string Project { get; set; }
+
+        /// <summary>Project from the suffix of the diagnostic line; read only by the deduplication.</summary>
+        internal string SourceProject { get; set; }
 
         [JsonProperty("file")]
         public string File { get; set; }

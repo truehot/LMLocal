@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using LMLocal.Core.Models;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.ScriptHost.Api;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -205,6 +209,85 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.DoesNotThrow(() => Bench.Compare(
                 ("first", () => sum++),
                 ("second", () => sum += 2)));
+        }
+
+        [Test]
+        public void Reference_EveryDocumentedSignatureExistsOnTheHost()
+        {
+            foreach (ScriptApiMember member in ScriptApiHelp.Members)
+            {
+                Type type = typeof(Solution).Assembly.GetType("LMLocal.ScriptHost.Api." + member.Type, throwOnError: false);
+                Assert.That(type, Is.Not.Null, member.Type + " is documented but is not in LMLocal.ScriptHost.Api");
+
+                MethodInfo[] overloads = type
+                    .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .Where(method => method.Name == member.MethodName)
+                    .ToArray();
+
+                Assert.That(overloads, Is.Not.Empty, member.Type + "." + member.Member + " is documented but does not exist");
+                Assert.That(
+                    overloads.Any(method => method.GetParameters().Length == member.ParameterList.Count),
+                    Is.True,
+                    member.Line + " has no overload with " + member.ParameterList.Count + " parameters");
+            }
+        }
+
+        [Test]
+        public void Reference_TextListsEveryDocumentedSignature()
+        {
+            string all = string.Join("\n", ScriptApiHelp.Sections.Select(section => ScriptApiHelp.Get(section, ScriptsConfigFile.CreateDefault())));
+
+            foreach (ScriptApiMember member in ScriptApiHelp.Members)
+                Assert.That(all, Does.Contain(member.Line), "the section text must show " + member.Line);
+        }
+
+        [Test]
+        public void Reference_AuthoringTemplate_HasAValidHeaderCompilesAndIsAllowed()
+        {
+            string code = string.Join("\n", ScriptApiHelp.AuthoringTemplateLines);
+
+            ScriptHeader header = ScriptMetadataParser.Read(code);
+            Assert.That(header.Error, Is.Null, "line " + header.ErrorLine);
+            Assert.That(header.HasMetadata, Is.True);
+            Assert.That(header.Metadata.Examples, Is.Not.Empty, "the template shows a ready call");
+
+            ScriptCompilationResult compilation = new ScriptCompiler().Compile(code);
+            Assert.That(compilation.Success, Is.True, string.Join("\n", (compilation.Errors ?? new ScriptDiagnostic[0]).Select(d => d.Line + ": " + d.Message)));
+            Assert.That(new ScriptAllowListChecker().Check(compilation), Is.Empty);
+
+            Assert.That(ScriptApiHelp.Get(ScriptApiHelp.AuthoringSection, ScriptsConfigFile.CreateDefault()), Does.Contain(ScriptApiHelp.AuthoringTemplateLines[0]));
+        }
+
+        [TestCase(ScriptApiHelp.BenchMeasureExample, TestName = "Reference_BenchMeasureExample_CompilesAndIsAllowed")]
+        [TestCase(ScriptApiHelp.BenchCompareExample, TestName = "Reference_BenchCompareExample_CompilesAndIsAllowed")]
+        public void Reference_BenchExample_CompilesAndIsAllowed(string code)
+        {
+            string help = ScriptApiHelp.Get(ScriptApiHelp.BenchSection, ScriptsConfigFile.CreateDefault());
+            Assert.That(help, Does.Contain(code));
+
+            ScriptCompilationResult compilation = new ScriptCompiler().Compile(code);
+            Assert.That(compilation.Success, Is.True, string.Join("\n", (compilation.Errors ?? new ScriptDiagnostic[0]).Select(d => d.Line + ": " + d.Message)));
+            Assert.That(new ScriptAllowListChecker().Check(compilation), Is.Empty);
+        }
+
+        [Test]
+        public void Reference_JsonDepth_MatchesTheHost()
+        {
+            Assert.That(ScriptApiHelp.JsonMaxDepth, Is.EqualTo(Json.MaxDepth));
+            Assert.That(ScriptApiHelp.Get(ScriptApiHelp.DataSection, ScriptsConfigFile.CreateDefault()), Does.Contain("depth up to " + Json.MaxDepth));
+        }
+
+        [Test]
+        public void Reference_LimitsFollowTheBrokerDefaults()
+        {
+            var limits = new ScriptBrokerOptions();
+            string text = ScriptApiHelp.Get(ScriptApiHelp.LimitsSection, ScriptsConfigFile.CreateDefault());
+
+            Assert.That(text, Does.Contain(limits.MaxFileBytes / (1024 * 1024) + " MB per file"));
+            Assert.That(text, Does.Contain(limits.MaxTransferBytes / (1024 * 1024) + " MB per run"));
+            Assert.That(text, Does.Contain(limits.MaxFoundFiles + " files per FindFiles"));
+            Assert.That(text, Does.Contain(limits.MaxLineChars + " characters"));
+            Assert.That(text, Does.Contain(limits.MaxScratchFiles + " files."));
         }
 
         /// <summary>Item with a key that may be null, so the .NET 6 rules of MinBy and MaxBy can be checked.</summary>

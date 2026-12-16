@@ -270,6 +270,10 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CanonicalWindowCache.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CharacterMap.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CommandLineEscaper.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppProcessRunner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppToolchainLocator.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\VcxprojMetadataReader.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileBatchResponse.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileLinkResolver.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\GitArguments.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\GitErrors.cs" />
@@ -292,7 +296,12 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitLogParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitStatusParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\HeadTailBuffer.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\IToolFilesOpenResult.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\MissingFileHint.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\FilePathList.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\LiteralListParameter.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ParameterStatus.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ToolParameter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ProcessTreeKiller.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectFileKind.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectReloader.cs" />
@@ -304,12 +313,14 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonProcessRunner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowListChecker.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptApiHelp.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptCompiler.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\SandboxNative.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\BoundedLineReader.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptBroker.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptHostProtocol.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptLibrary.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptMetadata.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptPreparer.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptSandbox.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptScratch.cs" />
@@ -319,6 +330,12 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryPathMatcher.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistoryToolFiles.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgeQuery.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestArgumentsBuilder.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestFrameworkDetector.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestOutputParser.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestRunner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestTarget.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\JunitXmlTestParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\PythonTestArgumentsBuilder.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\PythonTestOutputParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\PythonTestRunner.cs" />
@@ -481,7 +498,6 @@
     <Compile Include="Infrastructure\Syntax\CSharpSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Syntax\VisualBasicSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\DocumentSyncGuard.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FilePathList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\JsonEscapes.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\LineMatcher.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectFinder.cs" />
@@ -492,7 +508,6 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\ChatHistory\ChatHistorySearchModels.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\ContentSearchMatcher.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\ContentTermScanner.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\LiteralListParameter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\SearchQueryFallback.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\FileContent\DeclarationMatcher.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Search\Knowledge\KnowledgeSearchModels.cs" />

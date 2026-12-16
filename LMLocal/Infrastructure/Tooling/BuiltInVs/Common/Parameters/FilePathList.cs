@@ -1,10 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
-namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
+namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters
 {
     /// <summary>
     /// Reads the file list of a tool that accepts several files in one call: <c>file_path</c> as one path or comma-separated paths,
@@ -32,10 +30,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
             if (parameters != null)
             {
-                if (parameters.TryGetValue(SingleParameter, out object single))
-                    AddAll(single, paths, seen, isExistingFile);
-                if (parameters.TryGetValue(ArrayParameter, out object many))
-                    AddAll(many, paths, seen, isExistingFile);
+                parameters.TryGetValue(SingleParameter, out object single);
+                parameters.TryGetValue(ArrayParameter, out object many);
+
+                error = ToolPathResolver.ValidateListValue(single, SingleParameter) ?? ToolPathResolver.ValidateListValue(many, ArrayParameter);
+                if (error != null)
+                    return false;
+
+                AddAll(single, paths, seen, isExistingFile);
+                AddAll(many, paths, seen, isExistingFile);
             }
 
             if (paths.Count == 0)
@@ -56,11 +59,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
         private static void AddAll(object value, List<string> paths, HashSet<string> seen, Func<string, bool> isExistingFile)
         {
+            value = ToolParameter.Unwrap(value);
             if (value == null)
                 return;
-
-            if (value is JValue scalar)
-                value = scalar.Value;
 
             if (value is string text)
             {
@@ -73,10 +74,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             {
                 foreach (string item in ToolPathResolver.SplitList(items, null))
                     AddOne(item, paths, seen);
-                return;
             }
-
-            AddOne(Convert.ToString(value), paths, seen);
         }
 
         private static void AddOne(string raw, List<string> paths, HashSet<string> seen)
@@ -103,33 +101,5 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 return false;
             }
         }
-    }
-
-    /// <summary>
-    /// Response of a tool call that processed several files: one entry per file, in request order.
-    /// </summary>
-    public class FileBatchResponse<T>
-    {
-        /// <summary>
-        /// False only when no file could be processed; per-file outcomes are in <see cref="Files"/>.
-        /// </summary>
-        [JsonProperty("success")]
-        public bool Success { get; set; }
-
-        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
-        public string ErrorMessage { get; set; }
-
-        /// <summary>One note for the whole call (not repeated per file).</summary>
-        [JsonProperty("warning", NullValueHandling = NullValueHandling.Ignore)]
-        public string Warning { get; set; }
-
-        [JsonProperty("total_files")]
-        public int TotalFiles { get; set; }
-
-        [JsonProperty("succeeded")]
-        public int Succeeded { get; set; }
-
-        [JsonProperty("files")]
-        public List<T> Files { get; set; } = new List<T>();
     }
 }

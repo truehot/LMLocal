@@ -11,6 +11,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -95,7 +96,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             object namesObj = null;
             parameters?.TryGetValue(SymbolNamesParameter, out namesObj);
-            if (!LiteralListParameter.IsMissing(namesObj))
+            if (!ToolParameter.IsMissing(namesObj))
                 return await ExecuteManyAsync(parameters, namesObj, cancellationToken);
 
             try
@@ -184,12 +185,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
-        /// <summary>max_references as the page size (default and bounds as in <see cref="ExtractAndValidateParameters"/>).</summary>
+        /// <summary>max_references as the page size, clamped to 1..MaxPageSize; the single source for the request and the cached page.</summary>
         private static int ReadPageSize(Dictionary<string, object> parameters)
         {
-            if (parameters != null && parameters.TryGetValue("max_references", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                return Math.Min(Math.Max(maxVal, 1), MaxPageSize);
-            return DefaultPageSize;
+            return ToolParameter.GetClampedInt(parameters, "max_references", DefaultPageSize, 1, MaxPageSize);
         }
 
         /// <summary>'symbol_names': definitions of each name, one block per name in request order; no references.</summary>
@@ -199,7 +198,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (error != null)
                 return new SymbolInfoMultiResponse { Success = false, ErrorMessage = error, Symbols = new List<SymbolDefinitionsBlock>() };
 
-            string filePath = parameters.TryGetValue("file_path", out object fpObj) && fpObj is string fp && !string.IsNullOrEmpty(fp) ? fp : null;
+            string filePathError = ReadFilePath(parameters, out string filePath);
+            if (filePathError != null)
+                return new SymbolInfoMultiResponse { Success = false, ErrorMessage = filePathError, Symbols = new List<SymbolDefinitionsBlock>() };
 
             try
             {
@@ -781,8 +782,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters == null)
                 return null;
 
-            bool askedForReferences = (parameters.TryGetValue("include_references", out object includeObj) && includeObj is bool include && include)
-                || (parameters.TryGetValue("max_references", out object maxObj) && maxObj != null);
+            bool askedForReferences = (ToolParameter.ReadBool(parameters, "include_references", out bool include) == ParameterStatus.Valid && include)
+                || (parameters.TryGetValue("max_references", out object maxObj) && !ToolParameter.IsMissing(maxObj));
             if (!askedForReferences)
                 return null;
 
@@ -887,7 +888,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return $"{symbolName}||{filePath ?? ""}||{includeReferences}";
         }
 
-        private (string symbolName, string filePath, bool includeReferences, int pageSize, string pageToken, string error) ExtractAndValidateParameters(
+        /// <summary>The optional file_path filter: null when absent or empty, the ToolPathResolver type error when it is not a string.</summary>
+        private static string ReadFilePath(Dictionary<string, object> parameters, out string filePath)
+        {
+            filePath = null;
+            if (!parameters.TryGetValue("file_path", out object fpObj) || fpObj == null)
+                return null;
+
+            string typeError = ToolPathResolver.ValidateScalarValue(fpObj, "file_path");
+            if (typeError != null)
+                return typeError;
+
+            if (ToolParameter.Unwrap(fpObj) is string text && text.Length > 0)
+                filePath = text;
+            return null;
+        }
+
+        internal static (string symbolName, string filePath, bool includeReferences, int pageSize, string pageToken, string error) ExtractAndValidateParameters(
             Dictionary<string, object> parameters)
         {
             if (parameters == null)
@@ -899,24 +916,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (string.IsNullOrWhiteSpace(symbolName))
                 return (null, null, true, DefaultPageSize, null, "Parameter 'symbol_name' cannot be empty.");
 
-            string filePath = null;
-            if (parameters.TryGetValue("file_path", out object fpObj) && fpObj != null)
-            {
-                string filePathTypeError = ToolPathResolver.ValidateScalarValue(fpObj, "file_path");
-                if (filePathTypeError != null)
-                    return (null, null, true, DefaultPageSize, null, filePathTypeError);
+            string filePathTypeError = ReadFilePath(parameters, out string filePath);
+            if (filePathTypeError != null)
+                return (null, null, true, DefaultPageSize, null, filePathTypeError);
 
-                if (!string.IsNullOrEmpty(fpObj as string))
-                    filePath = (string)fpObj;
-            }
+            ParameterStatus includeStatus = ToolParameter.ReadBool(parameters, "include_references", out bool includeReferences);
+            if (includeStatus != ParameterStatus.Valid)
+                includeReferences = true;
 
-            bool includeReferences = true;
-            if (parameters.TryGetValue("include_references", out object includeObj) && includeObj is bool includeBool)
-                includeReferences = includeBool;
-
-            int pageSize = DefaultPageSize;
-            if (parameters.TryGetValue("max_references", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                pageSize = Math.Min(Math.Max(maxVal, 1), MaxPageSize);
+            int pageSize = ReadPageSize(parameters);
 
             string pageToken = ToolPagination.ReadToken(parameters);
 
@@ -927,7 +935,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             object namesObj = null;
             parameters?.TryGetValue(SymbolNamesParameter, out namesObj);
-            if (!LiteralListParameter.IsMissing(namesObj))
+            if (!ToolParameter.IsMissing(namesObj))
             {
                 var (names, _) = ExtractSymbolNames(parameters, namesObj);
                 if (names != null && names.Count > 0)

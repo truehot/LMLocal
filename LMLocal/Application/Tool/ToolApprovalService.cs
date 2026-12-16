@@ -34,13 +34,14 @@ namespace LMLocal.Application.Tool
 
         /// <summary>
         /// The same as <see cref="RequestAsync(string, string, string, Func{SessionMessage, Task}, CancellationToken)"/>, with
-        /// the text the card shows instead of the raw arguments, such as the code of a script.
+        /// the text the card shows instead of the raw arguments, such as the code of a script, and an optional line under it.
         /// </summary>
         Task<bool> RequestAsync(
             string callId,
             string toolName,
             string argumentsJson,
             string approvalCode,
+            string approvalNote,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct);
 
@@ -83,7 +84,7 @@ namespace LMLocal.Application.Tool
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
-            return RequestAsync(callId, toolName, argumentsJson, null, onMessage, ct);
+            return RequestAsync(callId, toolName, argumentsJson, null, null, onMessage, ct);
         }
 
         public async Task<bool> RequestAsync(
@@ -91,6 +92,7 @@ namespace LMLocal.Application.Tool
             string toolName,
             string argumentsJson,
             string approvalCode,
+            string approvalNote,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
@@ -121,7 +123,7 @@ namespace LMLocal.Application.Tool
                 return true;
             }
 
-            return await AskAsync(callId, requirement, argumentsJson, approvalCode, chatSessionId, onMessage, ct).ConfigureAwait(false);
+            return await AskAsync(callId, requirement, argumentsJson, approvalCode, approvalNote, chatSessionId, onMessage, ct).ConfigureAwait(false);
         }
 
         public bool Resolve(string callId, ToolApprovalDecision decision)
@@ -148,6 +150,7 @@ namespace LMLocal.Application.Tool
             ToolApprovalRequirement requirement,
             string argumentsJson,
             string approvalCode,
+            string approvalNote,
             Guid? chatSessionId,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
@@ -175,7 +178,8 @@ namespace LMLocal.Application.Tool
                         ServerName = requirement.ServerName,
                         ToolName = requirement.ToolName,
                         ArgumentsJson = argumentsJson,
-                        Code = approvalCode
+                        Code = approvalCode,
+                        CodeNote = approvalNote
                     }).ConfigureAwait(false);
 
                     decision = await card.Task.ConfigureAwait(false);

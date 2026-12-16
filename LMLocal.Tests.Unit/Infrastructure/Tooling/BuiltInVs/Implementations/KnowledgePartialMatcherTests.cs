@@ -149,6 +149,36 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public void BuildDetails_NameWordsAlsoInBody_UsesBodySnippet()
+        {
+            const string content = "# Project conventions\n\n## Code\n\nThree layers.\n";
+            var terms = new[] { "project", "conventions", "chat", "export" };
+            var match = KnowledgePartialMatcher.Analyze("project-conventions.md", content, terms);
+
+            var details = KnowledgePartialMatcher.BuildDetails(content, match, terms, 150);
+
+            Assert.That(details.CenterIndex, Is.EqualTo(content.IndexOf("Project", System.StringComparison.Ordinal)));
+            Assert.That(details.Line, Is.EqualTo(1));
+            Assert.That(details.Heading, Is.EqualTo("Project conventions"));
+            Assert.That(details.MatchedTerms, Is.EqualTo(new[] { "project", "conventions" }));
+        }
+
+        [Test]
+        public void BuildDetails_NameWordsAlsoInLaterSection_PicksSectionWithDenserWindow()
+        {
+            const string content = "# Intro\n\nnothing here\n\n# Details\n\nalpha and beta rules\n";
+            var terms = new[] { "alpha", "beta", "gamma", "delta" };
+            var match = KnowledgePartialMatcher.Analyze("alpha-beta.md", content, terms);
+
+            var details = KnowledgePartialMatcher.BuildDetails(content, match, terms, 150);
+
+            Assert.That(details.CenterIndex, Is.EqualTo(content.IndexOf("alpha", System.StringComparison.Ordinal)));
+            Assert.That(details.Line, Is.EqualTo(7));
+            Assert.That(details.Heading, Is.EqualTo("Details"));
+            Assert.That(details.MatchedTerms, Is.EqualTo(new[] { "alpha", "beta" }));
+        }
+
+        [Test]
         public void BuildNote_ListsWordsFoundNowhere()
         {
             var note = KnowledgePartialMatcher.BuildNote(new[] { "subagent", "guardrails" }, new[] { true, false });

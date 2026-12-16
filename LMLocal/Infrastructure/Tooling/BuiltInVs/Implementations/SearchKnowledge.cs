@@ -11,6 +11,7 @@ using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using static LMLocal.Core.Common.Pluralizer;
 
@@ -443,9 +444,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (string.IsNullOrEmpty(queryStr))
                 return (null, DefaultMaxResults, "Parameter 'query' must be a non-empty string.");
 
-            int maxResults = DefaultMaxResults;
-            if (parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int max))
-                maxResults = Math.Min(Math.Max(max, 1), MaxMaxResults);
+            int maxResults = ToolParameter.GetClampedInt(parameters, "max_results", DefaultMaxResults, 1, MaxMaxResults);
 
             return (queryStr, maxResults, null);
         }

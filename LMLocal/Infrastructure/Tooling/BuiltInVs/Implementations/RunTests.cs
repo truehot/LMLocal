@@ -12,6 +12,8 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
@@ -35,6 +37,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IToolPathResolver _toolPathResolver;
         private readonly IPythonExecutableLocator _pythonLocator;
         private readonly PythonTestRunner _pythonTestRunner;
+        private readonly CppTestRunner _cppTestRunner;
 
         private static readonly TimeSpan TestRunTimeout = TimeSpan.FromMinutes(10);
 
@@ -42,6 +45,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// .NET project files that <c>dotnet test</c> / <c>dotnet vstest</c> run the same way regardless of language.
         /// </summary>
         private static readonly string[] SupportedProjectExtensions = { ".csproj", ".vbproj", ".fsproj" };
+
+        private const string CppProjectExtension = ".vcxproj";
 
         private const int MaxSummaryOutputChars = TestOutputBudgets.SummaryMaxChars;
         private const int CompletionErrorMaxChars = 200;
@@ -83,7 +88,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IToolPathResolver toolPathResolver = null,
             IPythonExecutableLocator pythonLocator = null,
             IPythonProcessRunner pythonRunner = null,
-            IPythonTestRunnerDetector pythonTestRunnerDetector = null)
+            IPythonTestRunnerDetector pythonTestRunnerDetector = null,
+            ICppToolchainLocator cppToolchainLocator = null,
+            ICppProcessRunner cppProcessRunner = null,
+            ICppTestFrameworkDetector cppTestFrameworkDetector = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
@@ -94,6 +102,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             _pythonLocator = pythonLocator ?? (pythonRunner == null ? PythonExecutableLocator.Shared : new PythonExecutableLocator(runner));
             IPythonTestRunnerDetector detector = pythonTestRunnerDetector ?? new PythonTestRunnerDetector(runner);
             _pythonTestRunner = new PythonTestRunner(_pythonLocator, runner, detector);
+            _cppTestRunner = new CppTestRunner(cppToolchainLocator, cppProcessRunner, cppTestFrameworkDetector);
         }
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -115,11 +124,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse("DTE service not available.");
 
             if (parameters?.TryGetValue("project_path", out var pp) != true || !(pp is string projectPathParam) || string.IsNullOrEmpty(projectPathParam))
-                return ErrorResponse("Parameter 'project_path' is required (path to a .csproj, .vbproj, .fsproj, .pyproj, pyproject.toml, pytest.ini, Python test folder or .py test file).");
+                return ErrorResponse("Parameter 'project_path' is required (path to a .csproj, .vbproj, .fsproj, .vcxproj, .pyproj, pyproject.toml, pytest.ini, Python test folder or .py test file).");
 
-            bool requestedFullOutput = false;
-            if (parameters?.TryGetValue("include_full_output", out var fullOutObj) == true && fullOutObj is bool fullOut)
-                requestedFullOutput = fullOut;
+            bool requestedFullOutput = ToolParameter.ReadBool(parameters, "include_full_output", out bool fullOut) == ParameterStatus.Valid && fullOut;
 
             string rawFilter = null;
             if (parameters?.TryGetValue("filter", out var filterObj) == true && filterObj is string filterStr && !string.IsNullOrWhiteSpace(filterStr))
@@ -127,7 +134,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             string solutionDir = _vsDependencies.GetSolutionDirectory();
 
-            if (!IsSupportedProjectFile(projectPathParam.Trim().Trim('"')))
+            string requestedPath = projectPathParam.Trim().Trim('"');
+            if (!IsSupportedProjectFile(requestedPath) && !IsCppProjectFile(requestedPath))
             {
                 await TaskScheduler.Default;
 
@@ -155,8 +163,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             string absoluteProjectPath = resolved.AbsolutePath;
 
-            if (!IsSupportedProjectFile(absoluteProjectPath))
-                return ErrorResponse($"Specified file is not a .NET project file (.csproj, .vbproj, .fsproj) nor a Python test target: {absoluteProjectPath}");
+            bool isCppProject = IsCppProjectFile(absoluteProjectPath);
+            if (!IsSupportedProjectFile(absoluteProjectPath) && !isCppProject)
+                return ErrorResponse($"Specified file is not a project file (.csproj, .vbproj, .fsproj, .vcxproj) nor a Python test target: {absoluteProjectPath}");
+
+            // Path resolution continues on a background thread; the DTE calls below need the UI thread.
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
             Project buildProject = null;
             try
@@ -181,6 +193,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             // The note is prepended after the run, so the detailed output leaves room for it within the overall limit.
             int fullOutputMaxChars = FullOutputMaxChars - (configurationNote?.Length ?? 0);
+
+            if (isCppProject)
+            {
+                return await RunCppTestsAsync(
+                    absoluteProjectPath,
+                    solutionDir,
+                    buildConfiguration,
+                    configurationProblem,
+                    configurationNote,
+                    rawFilter,
+                    requestedFullOutput,
+                    appliedTimeoutSeconds,
+                    customTimeout,
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             bool isSdk = await SdkProjectDetector.IsSdkStyleAsync(_fileSystem, absoluteProjectPath, cancellationToken).ConfigureAwait(false);
 
@@ -825,6 +852,91 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return value.Substring(0, maxChars) + "...";
         }
 
+        /// <summary>Runs the built test binary of a C++ project; a missing binary lists the paths checked.</summary>
+        private async Task<object> RunCppTestsAsync(
+            string projectPath,
+            string solutionDir,
+            ProjectBuildConfiguration buildConfiguration,
+            string configurationProblem,
+            string configurationNote,
+            string rawFilter,
+            bool requestedFullOutput,
+            int appliedTimeoutSeconds,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            await TaskScheduler.Default;
+
+            string filter = rawFilter != null ? CppTestArgumentsBuilder.NormalizeFilter(rawFilter) : null;
+            if (rawFilter != null && filter == null)
+                return ErrorResponse(UnusableCppFilterMessage(rawFilter), buildConfiguration);
+
+            bool fullOutputIgnored = requestedFullOutput && string.IsNullOrEmpty(filter);
+            bool includeFullOutput = requestedFullOutput && !fullOutputIgnored;
+
+            VcxprojMetadata metadata = VcxprojMetadataReader.Read(
+                projectPath, solutionDir, buildConfiguration.ProjectConfigurationName, buildConfiguration.ProjectPlatformName);
+
+            List<string> candidates = VcxprojMetadataReader.ResolveBinaryCandidates(metadata, projectPath, solutionDir);
+            string testBinary = null;
+            foreach (string candidate in candidates)
+            {
+                if (!_fileSystem.FileExists(candidate))
+                    continue;
+
+                testBinary = candidate;
+                break;
+            }
+
+            if (testBinary == null)
+                return ErrorResponse(MissingCppBinaryMessage(buildConfiguration, configurationProblem, candidates), buildConfiguration);
+
+            var target = new CppTestTarget(
+                projectPath,
+                ToDisplayPath(projectPath, solutionDir),
+                solutionDir,
+                metadata.Configuration,
+                metadata.Platform,
+                metadata,
+                testBinary);
+
+            CppTestRunSummary summary = await _cppTestRunner
+                .RunAsync(target, filter, includeFullOutput, timeout, cancellationToken, configurationNote?.Length ?? 0)
+                .ConfigureAwait(false);
+
+            string output = summary.Output;
+            if (configurationNote != null)
+                output = configurationNote + output;
+
+            if (fullOutputIgnored)
+                output = "[NOTE] include_full_output was ignored because 'filter' is not set; summary returned. To get the full log, rerun with 'filter' matching the tests to diagnose.\n" + output;
+
+            string errorMessage = summary.ErrorText;
+            if (!summary.Success && errorMessage == null)
+            {
+                errorMessage = summary.Total == 0
+                    ? "No tests were executed."
+                    : $"Tests failed. Passed: {summary.Passed}, Failed: {summary.Failed}, Skipped: {summary.Skipped}.";
+            }
+
+            return new RunProjectTestsResponse
+            {
+                Success = summary.Success,
+                TestRunOutput = output,
+                ErrorMessage = errorMessage,
+                TimeoutSecondsApplied = appliedTimeoutSeconds,
+                Filter = CppTestArgumentsBuilder.DescribeFilter(filter),
+                Configuration = metadata.Configuration,
+                Platform = metadata.Platform,
+                TestAssembly = testBinary,
+                TestAssemblyModified = GetAssemblyWriteTime(testBinary),
+                TotalTests = summary.Total,
+                PassedTests = summary.Passed,
+                FailedTests = summary.Failed,
+                SkippedTests = summary.Skipped
+            };
+        }
+
         /// <summary>
         /// True for a C#, VB or F# project file.
         /// </summary>
@@ -840,6 +952,42 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
 
             return false;
+        }
+
+        /// <summary>True for a C++ project file.</summary>
+        internal static bool IsCppProjectFile(string path)
+        {
+            return !string.IsNullOrEmpty(path) && path.EndsWith(CppProjectExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Failure detail for a filter with no usable character, so the whole project is not run by mistake.</summary>
+        internal static string UnusableCppFilterMessage(string rawFilter)
+        {
+            return $"Filter '{rawFilter}' has no usable characters; no tests were run. " +
+                   "Use test name substrings of letters, digits and . _ : - /, separated by spaces.";
+        }
+
+        /// <summary>Failure detail for a missing C++ test binary: the expected configuration and every path checked.</summary>
+        private static string MissingCppBinaryMessage(ProjectBuildConfiguration configuration, string configurationProblem, List<string> candidates)
+        {
+            var sb = new StringBuilder();
+            sb.Append("Test binary not found. run_tests does not build: run build_solution first.");
+
+            if (!string.IsNullOrEmpty(configuration.ProjectConfigurationName))
+            {
+                sb.Append($" Expected project configuration: {configuration.ProjectConfigurationName}");
+                if (!string.IsNullOrEmpty(configuration.ProjectPlatformName))
+                    sb.Append($", platform: {configuration.ProjectPlatformName}");
+                sb.Append('.');
+            }
+
+            if (candidates != null && candidates.Count > 0)
+                sb.Append("\nLooked for: " + string.Join(", ", candidates));
+            else
+                sb.Append("\nBuild output directory is unknown: " +
+                          (configurationProblem ?? "the project file has no OutDir for this configuration") + ".");
+
+            return sb.ToString();
         }
 
         /// <summary>
@@ -900,9 +1048,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string GetProcessingMessage(Dictionary<string, object> parameters)
         {
             var proj = parameters?.TryGetValue("project_path", out var p) == true ? p?.ToString() : "project";
-            var fullOutput = false;
-            if (parameters?.TryGetValue("include_full_output", out var fullObj) == true && fullObj is bool full)
-                fullOutput = full;
+            bool fullOutput = ToolParameter.ReadBool(parameters, "include_full_output", out bool full) == ParameterStatus.Valid && full;
             var filter = parameters?.TryGetValue("filter", out var f) == true ? f?.ToString() : null;
 
             var msg = $"Running tests for '{proj}'";
@@ -950,7 +1096,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Runs the pre-built test assembly of a .NET project in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. A Python target (.pyproj, pyproject.toml, pytest.ini or a folder/file with Python tests) runs pytest, or unittest when pytest is not installed, and needs no build_solution. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
+                Description = "Runs the pre-built tests of a .NET or C++ project in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. A C++ project (.vcxproj) runs its built test binary: a Native Unit Test through Visual Studio's vstest.console.exe, or a GoogleTest, Catch2, doctest or Boost.Test executable through its own runner; a project without test framework metadata is refused and nothing is started. A Python target (.pyproj, pyproject.toml, pytest.ini or a folder/file with Python tests) runs pytest, or unittest when pytest is not installed, and needs no build_solution. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -959,7 +1105,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["project_path"] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Relative or absolute path to the test target: a .NET project file (.csproj, .vbproj, .fsproj), a Python project file (.pyproj), pyproject.toml, pytest.ini, or a folder or .py file with Python tests."
+                            Description = "Relative or absolute path to the test target: a .NET project file (.csproj, .vbproj, .fsproj), a C++ project file (.vcxproj), a Python project file (.pyproj), pyproject.toml, pytest.ini, or a folder or .py file with Python tests."
                         },
                         ["filter"] = new ToolDetails
                         {
@@ -969,7 +1115,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["include_full_output"] = new ToolDetails
                         {
                             Type = "boolean",
-                            Description = "Defaults to false. Works only together with 'filter': if true, returns the console log of the filtered run instead of just summary/failures. Without 'filter' it is ignored and the summary is returned. The log is returned only when the filter selects at most 100 tests; otherwise the summary is returned with a note."
+                            Description = "Defaults to false. Works only together with 'filter': if true, returns the console log of the filtered run instead of just summary/failures. Without 'filter' it is ignored and the summary is returned. The log is returned only when the filter selects at most 100 tests; otherwise the summary is returned with a note. For a C++ project the detailed report comes from the JUnit XML the test binary writes and from the console output it printed, and it is labelled as such."
                         }
                     },
                     Required = new List<string> { "project_path" }

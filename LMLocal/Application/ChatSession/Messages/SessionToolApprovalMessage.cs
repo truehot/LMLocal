@@ -17,5 +17,8 @@ namespace LMLocal.Application.ChatSession.Messages
 
         /// <summary>Text the card shows as a code block instead of the raw arguments, such as a script; null for other tools.</summary>
         public string Code { get; set; }
+
+        /// <summary>One line the card shows under <see cref="Code"/>, such as the file a script call replaces; null when there is nothing to add.</summary>
+        public string CodeNote { get; set; }
     }
 }

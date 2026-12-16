@@ -195,7 +195,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
         private static bool NeedsMapping(char c) => IsDeleted(c) || Table.ContainsKey(c);
 
-        private static string MapChars(string input)
+        /// <summary>
+        /// The deletions and table mappings of <see cref="Canonicalize"/> without NFC, with the index in <paramref name="input"/> of the character every output character came from.
+        /// </summary>
+        public static string MapWithOrigins(string input, out int[] origins)
+        {
+            var list = new List<int>(input?.Length ?? 0);
+            string mapped = string.IsNullOrEmpty(input) ? string.Empty : MapChars(input, list);
+            origins = list.ToArray();
+            return mapped;
+        }
+
+        private static string MapChars(string input, List<int> origins = null)
         {
             var builder = new StringBuilder(input.Length);
 
@@ -209,6 +220,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                     {
                         builder.Append(c);
                         builder.Append(input[i + 1]);
+                        origins?.Add(i);
+                        origins?.Add(i);
                     }
                     i++;
                     continue;
@@ -217,7 +230,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 if (IsDeleted(c))
                     continue;
 
-                builder.Append(Table.TryGetValue(c, out string replacement) ? replacement : c.ToString());
+                if (Table.TryGetValue(c, out string replacement))
+                {
+                    builder.Append(replacement);
+                    for (int k = 0; k < replacement.Length; k++)
+                        origins?.Add(i);
+                }
+                else
+                {
+                    builder.Append(c);
+                    origins?.Add(i);
+                }
             }
 
             return builder.ToString();

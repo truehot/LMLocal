@@ -161,5 +161,24 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(json, Does.Not.Contain("WroteFile").And.Not.Contain("FileToOpen"));
         }
+
+        [Test]
+        public async Task SuccessfulInsertBatch_OpensEveryWrittenFile()
+        {
+            var batch = new InsertLinesBatchResponse
+            {
+                Success = false,
+                PartialSuccess = true,
+                Files = new List<InsertFileResult>
+                {
+                    new InsertFileResult { FilePath = "A.cs", Success = true, Status = InsertFileResult.StatusWritten },
+                    new InsertFileResult { FilePath = "B.cs", Success = false, Status = InsertFileResult.StatusNotAttempted }
+                }
+            };
+
+            await _opener.TryOpenEditedFileAsync("insert_file_lines", batch);
+
+            Assert.That(_opened, Is.EqualTo(new[] { Abs("A.cs") }), "a file that was not written is not opened");
+        }
     }
 }

@@ -542,6 +542,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.ErrorMessage, Does.Contain("differs at column 6: the file has U+00E9, old_lines has 'e' (U+0065)."));
         }
 
+        [Test]
+        public async Task FirstLineFound_BlockMismatch_ColumnIsNotShiftedByAnEllipsisBeforeIt()
+        {
+            SetupFileContent("x\ny = \"a…b\"");
+            var result = await _tool.ExecuteAsync(CreateParams(startLine: 1, oldLines: "x\ny = \"a...c\"", newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ErrorMessage, Does.Contain("differs at column 8: the file has 'b' (U+0062), old_lines has 'c' (U+0063)."),
+                "the ellipsis compares as three dots but takes one column of the file");
+        }
+
+        [Test]
+        public async Task FirstLineFound_BlockMismatch_SurrogatePairIsShownAsOneCodePoint()
+        {
+            SetupFileContent("x\ny = \"\U0001F603\"");
+            var result = await _tool.ExecuteAsync(CreateParams(startLine: 1, oldLines: "x\ny = \"\U0001F601\"", newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ErrorMessage, Does.Contain("differs at column 6: the file has U+1F603, old_lines has U+1F601."));
+        }
+
         // ── Several matches, one at start_line: taken, the others named in note (5920dad5) ──
 
         [Test]
@@ -1652,6 +1673,152 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(resp.Success, Is.False);
             Assert.That(resp.OldLinesJsonEscaped, Is.Null, "an ambiguous unescaped match is not diagnosed");
+            VerifyNothingWritten();
+        }
+
+        // ── JSON-escaped old_lines that matches only partly: diagnosed with the column ──
+
+        [Test]
+        public async Task ExecuteAsync_JsonEscapedWithSlashError_ReportsLineColumnAndCandidate()
+        {
+            // Session 7cb7af08 (14.12): the model escaped a long line but got one pair of slashes wrong.
+            SetupFileContent("header\nmid\n    \"p\": \"a\\b\", \"q\": \"z\"");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 3,
+                oldLines: "    \\\"p\\\": \\\"a\\\\\\\\b\\\", \\\"q\\\": \\\"z\\\"",
+                newLines: "    \"p\": \"a\\b\""));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain("looks JSON-escaped"));
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "the block at line 3 matches the file up to line 3 column 13, where the file has 'b' (U+0062) and old_lines has '\\' (U+005C)"));
+            Assert.That(resp.ErrorMessage, Does.Contain("Nothing was written"));
+            Assert.That(resp.Candidates, Has.Count.EqualTo(1));
+            Assert.That(resp.Candidates[0].StartLine, Is.EqualTo(3));
+            Assert.That(resp.Candidates[0].Text, Does.Contain("    \"p\": \"a\\b\", \"q\": \"z\""));
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_JsonEscapedBlock_ReportsTheDifferingBlockLineAndColumn()
+        {
+            SetupFileContent("  call(\"a\")\n  call(\"b\")\n      call(\"c\");");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "  call(\\\"a\\\")\n  call(\\\"b\\\")\n      call(\\\"c\\\"!",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "the block at line 1 matches the file up to line 3 column 15, where the file has ')' (U+0029) and old_lines has '!' (U+0021)"),
+                "line 3 of the block is compared with its own indentation, not with the indentation of line 1");
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_JsonEscapedWithoutTheFilesIndent_ColumnCountsTheFilesIndent()
+        {
+            SetupFileContent("    var s = \"abcdef\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "var s = \\\"abcXdef\\\";",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "line 1 column 17, where the file has 'd' (U+0064) and old_lines has 'X' (U+0058)"));
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_JsonEscapedWithNormalizedCharacter_IsNotBrokenByIt()
+        {
+            SetupFileContent("    x = \"ab\u00A0cd\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "x = \\\"ab cdX\\\"",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "line 1 column 15, where the file has '\"' (U+0022) and old_lines has 'X' (U+0058)"));
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_JsonEscapedShorterThanTheFile_ReportsEndOfLine()
+        {
+            SetupFileContent("    x = \"abcdef\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "    x = \\\"abc",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "line 1 column 13, where the file has 'd' (U+0064) and old_lines has end of line"));
+            Assert.That(resp.ErrorMessage, Does.Not.Contain("U+000A"), "the differing line, not a glued newline, is described");
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_LegitEscapedQuotesWithTypo_IsNotDiagnosedAsJsonEscaped()
+        {
+            // The file and old_lines hold the same real \" sequences: as sent it matches further than unescaped.
+            SetupFileContent("    Arguments = \"{\\\"flight\\\":\\\"AA100\\\"}\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "    Arguments = \"{\\\"flight\\\":\\\"AA999\\\"}\";",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.OldLinesJsonEscaped, Is.Null);
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_EscapedQuoteMeetingTheFilesClosingQuote_IsNotDiagnosed()
+        {
+            // Removing the escape wins one character (the closing quote) and then differs at once: below the margin.
+            SetupFileContent("var s = \"a\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "var s = \"a\\\"b\";",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.OldLinesJsonEscaped, Is.Null);
+            VerifyNothingWritten();
+        }
+
+        [Test]
+        public async Task ExecuteAsync_LegitBackslashEscapeWithTypo_IsNotDiagnosedAsJsonEscaped()
+        {
+            SetupFileContent("    var p = TrimStart('\\\\', '/');");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                startLine: 1,
+                oldLines: "    var p = TrimStart('\\\\', '/')",
+                newLines: "n"));
+            var resp = result as ReplaceLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.OldLinesJsonEscaped, Is.Null);
             VerifyNothingWritten();
         }
 

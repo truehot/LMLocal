@@ -13,6 +13,8 @@ namespace LMLocal.Core.Common
         {
             // Build / runtime outputs
             "bin", "obj", ".vs", "dist", "build", "out", "artifacts", "TestResults", "CopilotBaseline",
+            // C++ build caches and package restores
+            "ipch", "CMakeFiles", "vcpkg_installed", ".cache",
             // Version control
             ".git", ".svn", ".hg",
             // Package managers / dependencies
@@ -29,6 +31,8 @@ namespace LMLocal.Core.Common
         {
             ".dll", ".exe", ".pdb", ".obj", ".o", ".lib", ".a", ".dylib", ".so",
             ".pch", ".ilk", ".exp", ".nupkg", ".snupkg", ".cache", ".pyc", ".pyo",
+            // Visual C++ intermediate files that are neither sources nor build settings
+            ".ipch", ".iobj", ".ipdb", ".tlog", ".idb", ".res", ".sbr", ".bsc",
             ".class", ".jar", ".war", ".dex", ".apk", ".msi", ".msp", ".cab",
             ".deps.json", ".runtimeconfig.json", ".rsp", ".suo", ".user",
             ".snk", ".pfx", ".cer", ".p12", ".key", ".pem"

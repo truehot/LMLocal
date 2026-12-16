@@ -100,6 +100,7 @@ export const UIText = Object.freeze({
     TOOL_APPROVAL_DENY: 'Deny',
     TOOL_APPROVAL_DENY_TOOLTIP: 'Do not run this call.',
     TOOL_APPROVAL_SCRIPT_TITLE: 'Run this C# script?',
+    TOOL_APPROVAL_SCRIPT_SAVE_TITLE: 'Save this C# script without running it?',
     TOOL_APPROVAL_SCRIPT_SESSION_TOOLTIP: 'Run every script in this chat without asking.',
     TOOL_APPROVAL_SCRIPT_ALWAYS_TOOLTIP: 'Run every script without asking: sets "Script runs" to "Allow all" in the C# Scripts settings, which also lets sub-agents run scripts.',
     TOOL_APPROVAL_WAITING: 'Waiting for the extension…',

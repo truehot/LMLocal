@@ -397,19 +397,21 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `get_symbol_info` | Finds declarations and references to a symbol (class, method, etc.) across the solution, with line numbers and context. | C# only | Uses Roslyn |
 | `get_symbol_info_js` | Finds declarations and references to a symbol (class, method, etc.) across the solution, with line numbers and context. | JS only | only .js, .mjs, .cjs |
 | `inspect_type` | Inspects a fully qualified type from the open solution (source or referenced assemblies) and returns its full metadata. | C# only | Uses Roslyn. |
-| `build_solution` | Builds the currently open solution, including all its projects, or a specific project. | Any (MSBuild), Python | Uses the active solution configuration (VS toolbar). Python projects are checked for errors instead of built; ruff findings are added when ruff is installed in the project environment. |
-| `run_tests` | Runs the tests of a specific project and shows live output. | .NET (C#, VB, F#), Python (pytest, unittest) | Uses the active solution configuration (VS toolbar). .NET projects need the .NET SDK. Python tests run with pytest when it is installed, otherwise with `unittest`. |
+| `build_solution` | Builds the currently open solution, including all its projects, or a specific project. | Any (MSBuild), C++, Python | Uses the active solution configuration (VS toolbar). C++ projects are built by MSBuild like .NET ones, and MSVC, Clang, GCC and linker errors are reported with file/line/column details. Python projects are checked for errors instead of built; ruff findings are added when ruff is installed in the project environment. |
+| `run_tests` | Runs the tests of a specific project and shows live output. | .NET (C#, VB, F#), C++ (Native Unit Test, GoogleTest, Catch2, doctest, Boost.Test), Python (pytest, unittest) | Uses the active solution configuration (VS toolbar). .NET projects need the .NET SDK. A C++ project needs a previous `build_solution` and Visual Studio's test tools: a Native Unit Test runs through `vstest.console.exe`, a GoogleTest/Catch2/doctest/Boost.Test executable through its own runner and JUnit report. Python tests run with pytest when it is installed, otherwise with `unittest`. |
 | `get_changes_diff` | Lists pending file changes with added/removed counts and optionally returns unified diffs for selected files. | Any | Mirrors the Changes panel |
 | `todo_write` | Keeps the step list of a multi-step request; shown in the chat as the task panel. | Any | – |
 | `git_read` | Read-only git inspection: status, diff, log, show, blame and file_at_revision for the repository containing the solution. | Any (git 2.24+) | Uses git from PATH, or the git shipped with Visual Studio. |
-| `run_csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output. | C# (.NET Framework 4.8) | **Beta.** Off by default; see **C# scripts** below. Needs write/modify tools. |
-| `script_files` | Lists and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | **Beta.** Available together with `run_csharp_script`. |
+| `csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output, or saves a script without running it. | C# (.NET Framework 4.8) | **Beta.** Off by default; see **C# scripts** below. Needs write/modify tools. Replaces `run_csharp_script`. |
+| `script_files` | Lists, describes and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | **Beta.** Available together with `csharp_script`. |
 
 `*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.py`/`.pyw`/`.pyi`, C/C++ (`.c`, `.cpp`, `.cc`, `.cxx`, `.c++`, `.ixx`, `.cppm`, `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tpp`, `.txx`), `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.vcxproj`/`.filters`/`.xaml`/`.props`/`.targets`/`.config`, `.json` and `.yaml`/`.yml`.
 
 > **Project files:** When a write tool edits a project file of the open solution (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`, `.pyproj`), the project is reloaded in Visual Studio right away, so the next build uses the edit. If the project had unsaved changes in Visual Studio, the reload discards them and the tool says so, as `set_file_project_status` does. An edit of the `.sln` file takes effect only after you reload the solution.
 
 > **Python support:** Requires Python 3.8+ (auto-detected from `.venv`, `.pyproj`, `PATH`, or standard installation folders; `ruff` and `pytest` are used automatically when installed). If Python is not installed, syntax checks on `.py` files are skipped.
+
+> **C++ support:** A `.vcxproj` of the open solution is built by MSBuild; run `build_solution` before `run_tests`, which tests the last build. Native Unit Test projects run through Visual Studio's test tools; GoogleTest, Catch2, doctest and Boost.Test projects are recognized from their references. A project without a test framework reference is never started. Syntax checks on C/C++ files are structural and need no compiler.
 
 
 ### Changes panel – see what was changed and revert if needed
@@ -465,8 +467,10 @@ What a script can and cannot do:
 - It reads the open solution and the read-only folders, and writes only its own results of the current chat session (kept for 7 days).
 - It has no network, cannot start programs and cannot change your files; only a script itself can be saved, to the saved scripts folder.
 - Long output is cut in the chat, and the full text is kept with the results, where the AI can read it.
-- Each run shows in the chat which script runs (inline code or the saved file, its arguments and where it is saved); **Code** under the run opens the exact code that ran.
-- Every run is saved to `%LOCALAPPDATA%\LMLocalChat\Approvals\yyyyMM_script-approvals.jsonl` with its arguments and the SHA-256 of its code, even when **Save chat history & stats** is off.
+- Each call shows in the chat which action it takes (run, run and save, or save only), which script or destination it uses and its arguments; a call that saves also says whether it creates a new file or replaces an existing one. **Code** under the call opens the exact code that ran or was saved.
+- A saved script starts with a `///` header: a `<summary>` line that says what it does, one `<param>` per argument (its type and default), and optional `<returns>` and `<example>` lines. **Saving a script now requires the header**; older scripts without one still run. A call with wrong arguments is returned to the AI before you are asked to confirm it.
+- A script can be **saved without running it**, for example before the file it needs exists.
+- Every call is saved to `%LOCALAPPDATA%\LMLocalChat\Approvals\yyyyMM_script-approvals.jsonl` with its arguments and the SHA-256 of its code, even when **Save chat history & stats** is off.
 
 > Scripts in a solution folder come from the repository: turn the saved scripts folder on only for code you trust. If isolation is not available on this computer, the AI does not get the script tools.
 

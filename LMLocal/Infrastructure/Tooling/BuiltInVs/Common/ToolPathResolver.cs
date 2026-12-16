@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
@@ -244,7 +245,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         {
             try
             {
-                array = JArray.Parse(text);
+                array = ToolParameter.ParseJsonArray(text);
                 return true;
             }
             catch (Exception)
@@ -598,7 +599,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         /// <summary>
         /// Type error of a list of places: the value is a string or an array of strings (also serialized into a string); null when it is.
         /// </summary>
-        private static string ValidateListValue(object value, string parameterName)
+        internal static string ValidateListValue(object value, string parameterName)
         {
             if (value is JValue scalar)
                 value = scalar.Value;

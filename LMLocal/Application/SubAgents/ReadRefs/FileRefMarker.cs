@@ -9,33 +9,38 @@ namespace LMLocal.Application.SubAgents.ReadRefs
     ///
     /// Grammar:
     /// <code>
-    /// marker      ::= "@" ( quoted-path | bare-path ) ":" ranges
+    /// marker      ::= "@" ( quoted-path | bare-path ) ":" ( ranges | tail )
     /// quoted-path ::= '"' path-no-quote '"'
     /// bare-path   ::= [ drive ] [^":\s]+     (drive ::= LETTER ":" followed by '\' or '/')
     /// ranges      ::= range ("," range)*
     /// range       ::= NUMBER | NUMBER "-" NUMBER
+    /// tail        ::= "-" NUMBER             (the last N lines of the file)
     /// </code>
     /// A marker may be wrapped in emphasis (surrounding backticks or <c>**</c>); the parser consumes it.
     /// </summary>
     internal sealed class FileRefMarker
     {
-        public FileRefMarker(string path, IReadOnlyList<LineRange> ranges)
-            : this(path, ranges, 0, 0)
+        public FileRefMarker(string path, IReadOnlyList<LineRange> ranges, int tailLines = 0)
+            : this(path, ranges, 0, 0, tailLines)
         {
         }
 
-        public FileRefMarker(string path, IReadOnlyList<LineRange> ranges, int startIndex, int length)
+        public FileRefMarker(string path, IReadOnlyList<LineRange> ranges, int startIndex, int length, int tailLines = 0)
         {
             Path = path ?? string.Empty;
             Ranges = ranges ?? Array.Empty<LineRange>();
             StartIndex = startIndex;
             Length = length;
+            TailLines = tailLines;
         }
 
         /// <summary>Solution-relative file path exactly as returned by read_file_lines.</summary>
         public string Path { get; }
 
         public IReadOnlyList<LineRange> Ranges { get; }
+
+        /// <summary>For a tail marker (<c>@path:-N</c>) the last N lines of the file; 0 when <see cref="Ranges"/> holds the ranges.</summary>
+        public int TailLines { get; }
 
         /// <summary>Start index of the marker span inside the source text (includes a consumed leading backtick).</summary>
         public int StartIndex { get; }
@@ -44,7 +49,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         public int Length { get; }
 
         /// <summary>
-        /// Canonical textual form: <c>@path:1-120</c> or <c>@"path with spaces.cs":10-20</c>.
+        /// Canonical textual form: <c>@path:1-120</c>, <c>@"path with spaces.cs":10-20</c>, or <c>@path:-10</c> for the last lines.
         /// </summary>
         public string Format()
         {
@@ -62,6 +67,12 @@ namespace LMLocal.Application.SubAgents.ReadRefs
 
 
             sb.Append(':');
+            if (TailLines > 0)
+            {
+                sb.Append('-').Append(TailLines);
+                return sb.ToString();
+            }
+
             for (int i = 0; i < Ranges.Count; i++)
             {
                 if (i > 0)
@@ -165,21 +176,36 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                 p++;
 
             var ranges = new List<LineRange>();
-            if (!TryParseRange(text, ref p, out var first))
-                return false;
-
-            ranges.Add(first);
-
-            while (p < text.Length && text[p] == ',')
+            int tailLines = 0;
+            if (p + 1 < text.Length && text[p] == '-' && text[p + 1] >= '0' && text[p + 1] <= '9')
             {
                 p++;
-                while (p < text.Length && (text[p] == ' ' || text[p] == '\t'))
-                    p++;
-
-                if (!TryParseRange(text, ref p, out var next))
+                if (!TryParseNumber(text, ref p, out tailLines, out _) || tailLines <= 0)
                     return false;
 
-                ranges.Add(next);
+                // The tail is a single value: a range or a list after it is not a marker.
+                if (p < text.Length && (text[p] == '-' || text[p] == ','))
+                    return false;
+            }
+            else if (!TryParseRange(text, ref p, out var first))
+            {
+                return false;
+            }
+            else
+            {
+                ranges.Add(first);
+
+                while (p < text.Length && text[p] == ',')
+                {
+                    p++;
+                    while (p < text.Length && (text[p] == ' ' || text[p] == '\t'))
+                        p++;
+
+                    if (!TryParseRange(text, ref p, out var next))
+                        return false;
+
+                    ranges.Add(next);
+                }
             }
 
             int spanEnd = p;
@@ -201,7 +227,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             }
 
             int spanLength = spanEnd - spanStart;
-            marker = new FileRefMarker(path, ranges, spanStart, spanLength);
+            marker = new FileRefMarker(path, ranges, spanStart, spanLength, tailLines);
             return true;
         }
 
@@ -224,6 +250,9 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                 {
                     int k = j + 1;
                     while (k < end && (text[k] == ' ' || text[k] == '\t'))
+                        k++;
+
+                    if (k < end && text[k] == '-')
                         k++;
 
                     return k < end && text[k] >= '0' && text[k] <= '9';

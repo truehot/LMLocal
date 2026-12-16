@@ -498,5 +498,40 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             return await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
         }
+
+        [Test]
+        public async Task Expand_TailMarkerAfterTailRead_ExpandsTheLastLines()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 58);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 49, 58, AbsolutePath, totalLines: 58, reachedEnd: true));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:-10", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 49-58"));
+            Assert.That(result.Content, Does.Contain("line 58\n````"));
+            Assert.That(result.Content, Does.Not.Contain("line 48\n"));
+        }
+
+        [Test]
+        public async Task Expand_TailMarkerOfFileNeverRead_StaysUnresolved()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 58);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 58, AbsolutePath, totalLines: 58, reachedEnd: true));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Other.cs:-10", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(0));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefs, Is.EqualTo(new[] { "@src\\Other.cs:-10" }));
+            Assert.That(result.Content, Is.EqualTo("@src\\Other.cs:-10"));
+        }
     }
 }

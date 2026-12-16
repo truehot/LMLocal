@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
@@ -132,13 +134,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (fileLine > lines.Count)
                 return (best, $"{head} is past the end of the file ({lines.Count} lines).");
 
-            string fileText = CharacterMap.Canonicalize(lines[fileLine - 1]).TrimEnd();
-            string oldText = CharacterMap.Canonicalize(oldLines[bestPrefix]).TrimEnd();
-            int column = 0;
-            while (column < fileText.Length && column < oldText.Length && fileText[column] == oldText[column])
-                column++;
+            LineDifference diff = FindFirstDifference(lines[fileLine - 1], oldLines[bestPrefix], ignoreIndent: false);
+            if (diff.Equal)
+                return (best, $"{head} differs only in how its characters are composed (Unicode normalization).");
 
-            return (best, $"{head} differs at column {column + 1}: the file has {DescribeChar(fileText, column)}, old_lines has {DescribeChar(oldText, column)}.");
+            return (best, $"{head} differs at column {diff.Column}: the file has {diff.FileChar}, old_lines has {diff.TextChar}.");
         }
 
         /// <summary>
@@ -153,6 +153,156 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 : text[index];
             return code >= 0x21 && code <= 0x7E ? $"'{(char)code}' (U+{code:X4})" : $"U+{code:X4}";
         }
+
+        /// <summary>
+        /// First difference of two lines compared canonically, trailing whitespace ignored and leading whitespace too when <paramref name="ignoreIndent"/>. Column and characters refer to the lines as given, not to their canonical form, so a character that canonicalization lengthens or deletes does not shift the column and a surrogate pair is described as one code point.
+        /// </summary>
+        public static LineDifference FindFirstDifference(string fileLine, string textLine, bool ignoreIndent)
+        {
+            CanonicalLine file = CanonicalLine.Build(fileLine, ignoreIndent);
+            CanonicalLine text = CanonicalLine.Build(textLine, ignoreIndent);
+
+            int common = 0;
+            while (common < file.Text.Length && common < text.Text.Length && file.Text[common] == text.Text[common])
+                common++;
+
+            if (common == file.Text.Length && common == text.Text.Length)
+                return new LineDifference { Equal = true, Common = common };
+
+            return new LineDifference
+            {
+                Common = Math.Min(file.ElementStartAt(common), text.ElementStartAt(common)),
+                Column = file.ColumnAt(common),
+                FileChar = file.DescribeAt(common),
+                TextChar = text.DescribeAt(common)
+            };
+        }
+
+        /// <summary>
+        /// A line in canonical form with, for every canonical character, the span of the original line its text element (a code point with its combining marks) came from.
+        /// </summary>
+        private sealed class CanonicalLine
+        {
+            private string _original;
+            private int[] _starts;
+            private int[] _ends;
+            private int _offset;
+            private int _end;
+
+            public string Text { get; private set; }
+
+            /// <summary>Deletes and maps characters first, then applies NFC element by element, so every canonical character maps back to an original span; printable ASCII maps one to one.</summary>
+            public static CanonicalLine Build(string line, bool ignoreIndent)
+            {
+                line = line ?? string.Empty;
+                if (IsPlainAscii(line))
+                {
+                    string trimmed = line.TrimEnd();
+                    int start = ignoreIndent ? trimmed.Length - trimmed.TrimStart().Length : 0;
+                    return new CanonicalLine { _original = line, _offset = start, _end = trimmed.Length, Text = trimmed.Substring(start) };
+                }
+
+                string mapped = CharacterMap.MapWithOrigins(line, out int[] mappedOrigins);
+                var starts = new List<int>();
+                var ends = new List<int>();
+                var canonicals = new List<string>();
+                TextElementEnumerator elements = StringInfo.GetTextElementEnumerator(mapped);
+                while (elements.MoveNext())
+                {
+                    string element = elements.GetTextElement();
+                    int lastOrigin = mappedOrigins[elements.ElementIndex + element.Length - 1];
+                    starts.Add(mappedOrigins[elements.ElementIndex]);
+                    ends.Add(lastOrigin + (char.IsSurrogatePair(line, lastOrigin) ? 2 : 1));
+                    canonicals.Add(CharacterMap.Canonicalize(element));
+                }
+
+                int last = canonicals.Count - 1;
+                while (last >= 0 && string.IsNullOrWhiteSpace(canonicals[last]))
+                    last--;
+
+                int first = 0;
+                if (ignoreIndent)
+                {
+                    while (first <= last && string.IsNullOrWhiteSpace(canonicals[first]))
+                        first++;
+                }
+
+                var sb = new StringBuilder();
+                var charStarts = new List<int>();
+                var charEnds = new List<int>();
+                for (int i = first; i <= last; i++)
+                {
+                    sb.Append(canonicals[i]);
+                    for (int k = 0; k < canonicals[i].Length; k++)
+                    {
+                        charStarts.Add(starts[i]);
+                        charEnds.Add(ends[i]);
+                    }
+                }
+
+                int end = last >= 0 ? ends[last] : 0;
+                return new CanonicalLine { _original = line, _starts = charStarts.ToArray(), _ends = charEnds.ToArray(), _end = end, Text = sb.ToString() };
+            }
+
+            /// <summary>1-based column in the original line of the span the canonical character at <paramref name="index"/> came from; past the end, the column after the last kept span.</summary>
+            public int ColumnAt(int index) => (index < Text.Length ? StartOf(index) : _end) + 1;
+
+            /// <summary>Index of the first canonical character that comes from the same original span as the one at <paramref name="index"/>, so a partly matched span is not counted.</summary>
+            public int ElementStartAt(int index)
+            {
+                if (index >= Text.Length)
+                    return index;
+
+                while (index > 0 && StartOf(index - 1) == StartOf(index))
+                    index--;
+                return index;
+            }
+
+            /// <summary>Every code point of the original span behind the canonical character at <paramref name="index"/>, or "end of line".</summary>
+            public string DescribeAt(int index)
+            {
+                if (index >= Text.Length)
+                    return "end of line";
+
+                int start = StartOf(index);
+                string span = _original.Substring(start, EndOf(index) - start);
+                var parts = new List<string>();
+                for (int i = 0; i < span.Length; i += char.IsSurrogatePair(span, i) ? 2 : 1)
+                    parts.Add(DescribeChar(span, i));
+                return string.Join(" ", parts);
+            }
+
+            private int StartOf(int index) => _starts == null ? _offset + index : _starts[index];
+
+            private int EndOf(int index) => _ends == null ? _offset + index + 1 : _ends[index];
+
+            private static bool IsPlainAscii(string line)
+            {
+                foreach (char c in line)
+                {
+                    if ((c < 0x20 && c != '\t') || c > 0x7E)
+                        return false;
+                }
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Outcome of <see cref="LineMatcher.FindFirstDifference"/>: whether the lines are canonically equal, how many canonical characters coincide and, when not equal, where they first differ.
+    /// </summary>
+    internal struct LineDifference
+    {
+        public bool Equal;
+
+        /// <summary>Canonical characters that coincide before the difference.</summary>
+        public int Common;
+
+        /// <summary>1-based column of the difference in the file line as given.</summary>
+        public int Column;
+
+        public string FileChar;
+        public string TextChar;
     }
 
     /// <summary>

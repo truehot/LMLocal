@@ -9,7 +9,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 namespace LMLocal.Infrastructure.Tooling.Scripts
 {
     /// <summary>
-    /// Approval rules of <c>run_csharp_script</c>: the mode of <c>scripts.json</c> decides; "always allow" switches the mode to allow.
+    /// Approval rules of <c>csharp_script</c>: the mode of <c>scripts.json</c> decides; "always allow" switches the mode to allow.
     /// </summary>
     internal sealed class ScriptToolApprovalRules : IToolApprovalRules
     {

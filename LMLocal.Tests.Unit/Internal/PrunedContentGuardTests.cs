@@ -119,5 +119,26 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(PrunedContentGuard.Validate(parameters), Is.Null);
         }
+
+        [Test]
+        public void ValidateValue_PrunedFlagInsideASerializedArray_IsRejected()
+        {
+            var parsed = Newtonsoft.Json.Linq.JArray.Parse(
+                "[{\"file_path\":\"src/A.cs\",\"position\":3,\"new_lines\":\"x\",\"_pruned\":true}]");
+
+            Assert.That(PrunedContentGuard.ValidateValue(parsed), Is.Not.Null);
+        }
+
+        [Test]
+        public void InsertInserts_SerializedArrayWithPrunedFlag_IsRejected()
+        {
+            string serialized = "[{\"file_path\":\"src/A.cs\",\"position\":3,\"new_lines\":\"x\",\"_pruned\":true}]";
+            var parameters = new Dictionary<string, object> { { "inserts", serialized } };
+
+            var extracted = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.InsertFileLines
+                .ExtractInserts(parameters, serialized);
+
+            Assert.That(extracted.Error, Is.Not.Null);
+        }
     }
 }

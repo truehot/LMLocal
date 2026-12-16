@@ -235,7 +235,7 @@ namespace LMLocal.Application.ChatSession
             }
             // The approval wait sits before the timeout starts, so a user who takes a minute to answer does not eat the
             // time the tool itself is allowed to run.
-            else if (await RequestApprovalAsync(uiCallId, toolCall, preflight?.Code, onMessage, ct).ConfigureAwait(false))
+            else if (await RequestApprovalAsync(uiCallId, toolCall, preflight, onMessage, ct).ConfigureAwait(false))
             {
                 toolResult = await ExecuteApprovedToolAsync(toolCall, uiCallId, onMessage, ct, usageContext).ConfigureAwait(false);
             }
@@ -265,11 +265,11 @@ namespace LMLocal.Application.ChatSession
             return toolResult;
         }
 
-        private Task<bool> RequestApprovalAsync(string uiCallId, ToolCallRecord toolCall, string code, Func<SessionMessage, Task> onMessage, CancellationToken ct)
+        private Task<bool> RequestApprovalAsync(string uiCallId, ToolCallRecord toolCall, ToolPreflightResult preflight, Func<SessionMessage, Task> onMessage, CancellationToken ct)
         {
-            return code == null
+            return preflight?.Code == null
                 ? _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, onMessage, ct)
-                : _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, code, onMessage, ct);
+                : _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, preflight.Code, preflight.CodeNote, onMessage, ct);
         }
 
         /// <summary>

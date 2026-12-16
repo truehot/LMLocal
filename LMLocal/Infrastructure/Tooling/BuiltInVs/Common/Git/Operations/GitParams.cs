@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
@@ -14,11 +15,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
     {
         public static string GetString(Dictionary<string, object> parameters, string name)
         {
-            object value = Get(parameters, name);
+            object value = ToolParameter.Unwrap(Get(parameters, name));
             if (value == null)
-                return null;
-
-            if (value is JValue jValue && jValue.Type == JTokenType.Null)
                 return null;
 
             string text = Convert.ToString(value, CultureInfo.InvariantCulture);
@@ -32,11 +30,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
         public static string GetSearchText(Dictionary<string, object> parameters, string name, out string error)
         {
             error = null;
-            object value = Get(parameters, name);
-            if (value == null || (value is JValue jNull && jNull.Type == JTokenType.Null))
+            object value = ToolParameter.Unwrap(Get(parameters, name));
+            if (value == null)
                 return null;
 
-            string text = Convert.ToString(value is JValue jValue ? jValue.Value : value, CultureInfo.InvariantCulture);
+            string text = Convert.ToString(value, CultureInfo.InvariantCulture);
             if (string.IsNullOrEmpty(text))
                 return null;
 
@@ -53,7 +51,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
         {
             error = null;
             object value = Get(parameters, name);
-            if (value == null || (value is JValue jNull && jNull.Type == JTokenType.Null))
+            if (ToolParameter.IsMissing(value))
                 return defaultValue;
 
             if (value is bool flag)
@@ -73,20 +71,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
         public static int GetInt(Dictionary<string, object> parameters, string name, int defaultValue, int min, int max, out string error)
         {
             error = null;
-            object value = Get(parameters, name);
-            if (value == null || (value is JValue jNull && jNull.Type == JTokenType.Null))
+            ParameterStatus status = ToolParameter.ReadInt(parameters, name, out int parsed, min, max);
+            if (status == ParameterStatus.Missing)
                 return defaultValue;
-
-            int parsed;
-            if (value is JValue jNumber && jNumber.Type == JTokenType.Integer)
-                parsed = Convert.ToInt32(jNumber.Value, CultureInfo.InvariantCulture);
-            else if (!int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            if (status == ParameterStatus.InvalidType)
             {
                 error = $"Parameter '{name}' must be an integer.";
                 return defaultValue;
             }
-
-            if (parsed < min || parsed > max)
+            if (status == ParameterStatus.OutOfRange)
             {
                 error = $"Parameter '{name}' must be between {min} and {max}.";
                 return defaultValue;
@@ -112,33 +105,47 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
             return defaultValue;
         }
 
-        public static List<string> GetStringArray(Dictionary<string, object> parameters, string name, out string error)
+        /// <summary>Trimmed non-blank strings of an array, nulls skipped; <paramref name="scalarsAsText"/> also takes numbers and booleans as their text.</summary>
+        public static List<string> GetStringArray(Dictionary<string, object> parameters, string name, out string error, bool scalarsAsText = false)
         {
             error = null;
             object value = Get(parameters, name);
-            if (value == null || (value is JValue jNull && jNull.Type == JTokenType.Null))
+            if (ToolParameter.IsMissing(value))
                 return new List<string>();
 
-            if (value is string || (value is JValue jString && jString.Type == JTokenType.String))
+            if (ToolParameter.Unwrap(value) is string)
             {
                 error = $"Parameter '{name}' must be an array of strings, not a single string.";
                 return new List<string>();
             }
 
-            IEnumerable items = value as IEnumerable;
-            if (items == null)
+            if (!ToolParameter.IsArray(value))
             {
                 error = $"Parameter '{name}' must be an array of strings.";
                 return new List<string>();
             }
 
             var result = new List<string>();
-            foreach (object item in items)
+            int index = 0;
+            foreach (object item in (IEnumerable)value)
             {
-                if (item == null || (item is JValue jItemNull && jItemNull.Type == JTokenType.Null))
+                index++;
+                if (ToolParameter.IsMissing(item))
                     continue;
 
-                string text = Convert.ToString(item is JValue jItem ? jItem.Value : item, CultureInfo.InvariantCulture);
+                object element = ToolParameter.Unwrap(item);
+                string text = element as string;
+                if (text == null)
+                {
+                    if (!scalarsAsText || element is IEnumerable)
+                    {
+                        error = $"Item {index} of '{name}' must be a string.";
+                        return new List<string>();
+                    }
+
+                    text = Convert.ToString(element, CultureInfo.InvariantCulture);
+                }
+
                 if (!string.IsNullOrWhiteSpace(text))
                     result.Add(text.Trim());
             }

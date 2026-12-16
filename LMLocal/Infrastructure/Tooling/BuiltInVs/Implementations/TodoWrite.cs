@@ -8,7 +8,7 @@ using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -228,7 +228,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             array = null;
             error = null;
 
-            if (LiteralListParameter.IsMissing(value))
+            if (ToolParameter.IsMissing(value))
             {
                 error = "items is required: an array of {text, status} objects.";
                 return false;
@@ -254,7 +254,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 try
                 {
-                    array = JArray.Parse(trimmed);
+                    array = ToolParameter.ParseJsonArray(trimmed);
                     return true;
                 }
                 catch (JsonException ex)

@@ -17,7 +17,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
         [JsonProperty("is_exact_word")]
         public bool IsExactWord { get; set; }
 
-        [JsonProperty("declaration_kind", NullValueHandling = NullValueHandling.Ignore)]
+        /// <summary>Internal declaration classification. Not part of the response.</summary>
+        [JsonIgnore]
         public string DeclarationKind { get; set; }
 
         /// <summary>

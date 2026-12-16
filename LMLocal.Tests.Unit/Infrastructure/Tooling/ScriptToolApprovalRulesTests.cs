@@ -15,7 +15,7 @@ using NUnit.Framework;
 namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 {
     /// <summary>
-    /// Tests of the confirmation rules of <c>run_csharp_script</c>, of their combination with the MCP rules, and of the
+    /// Tests of the confirmation rules of <c>csharp_script</c>, of their combination with the MCP rules, and of the
     /// read-folder lines of the Scripts dialog.
     /// </summary>
     [TestFixture]

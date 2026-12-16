@@ -280,6 +280,69 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         // ---------------------------------------------------------------------
+        // Tail marker (-N last lines)
+        // ---------------------------------------------------------------------
+
+        [Test]
+        public void Parse_TailMarker_HasTailLinesAndNoRanges()
+        {
+            var markers = FileRefMarker.ParseAll("@a.md:-10");
+
+            Assert.That(markers.Count, Is.EqualTo(1));
+            Assert.That(markers[0].Path, Is.EqualTo("a.md"));
+            Assert.That(markers[0].TailLines, Is.EqualTo(10));
+            Assert.That(markers[0].Ranges.Count, Is.EqualTo(0));
+            Assert.That(markers[0].Format(), Is.EqualTo("@a.md:-10"));
+        }
+
+        [TestCase("`@a.md:-10`")]
+        [TestCase("**@a.md:-10**")]
+        [TestCase("@\"dir with spaces/a.md\":-10")]
+        [TestCase("@a.md: -10")]
+        public void Parse_TailMarker_InWrapperQuotedPathOrAfterSpace(string text)
+        {
+            var markers = FileRefMarker.ParseAll(text);
+
+            Assert.That(markers.Count, Is.EqualTo(1));
+            Assert.That(markers[0].TailLines, Is.EqualTo(10));
+        }
+
+        [TestCase("`@a.md:-10`")]
+        [TestCase("**@a.md:-10**")]
+        public void Parse_TailMarker_InWrapper_IsConsumedWhole(string text)
+        {
+            var markers = FileRefMarker.ParseAll(text);
+
+            Assert.That(markers[0].StartIndex, Is.EqualTo(0));
+            Assert.That(markers[0].Length, Is.EqualTo(text.Length));
+        }
+
+        [TestCase("@a.md:-0")]
+        [TestCase("@a.md:-10-5")]
+        [TestCase("@a.md:-10,20")]
+        [TestCase("@a.md:-99999999999")]
+        public void Parse_InvalidTail_IsRejected(string text)
+        {
+            Assert.That(FileRefMarker.ParseAll(text).Count, Is.EqualTo(0));
+        }
+
+        [TestCase("@a.md:-10-5")]
+        [TestCase("@a.md:-10,20")]
+        public void Malformed_CountsInvalidTailMarkers(string text)
+        {
+            Assert.That(MalformedCount(text), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Parse_TailWithoutAt_IsNotAMarker()
+        {
+            const string text = "range: -10 and x:-10";
+
+            Assert.That(FileRefMarker.ParseAll(text).Count, Is.EqualTo(0));
+            Assert.That(MalformedCount(text), Is.EqualTo(0));
+        }
+
+        // ---------------------------------------------------------------------
         // Round-trip
         // ---------------------------------------------------------------------
 
@@ -287,6 +350,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         [TestCase(@"@dir\file.cs:1-120")]
         [TestCase("@\"dir with spaces/file.cs\":10-20")]
         [TestCase("@a.cs:11-15,30-39")]
+        [TestCase("@a.md:-10")]
         public void RoundTrip_FormatThenParse_IsStable(string marker)
         {
             var parsed = FileRefMarker.ParseAll(marker);
@@ -297,6 +361,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             Assert.That(reparsed.Count, Is.EqualTo(1));
             Assert.That(reparsed[0].Path, Is.EqualTo(parsed[0].Path));
+            Assert.That(reparsed[0].TailLines, Is.EqualTo(parsed[0].TailLines));
             Assert.That(reparsed[0].Ranges.SequenceEqual(parsed[0].Ranges), Is.True);
         }
     }

@@ -19,5 +19,8 @@ namespace LMLocal.Infrastructure.WebView
 
         /// <summary>Code the card shows as a block instead of the arguments, such as a script; null for other tools.</summary>
         public string Code { get; set; }
+
+        /// <summary>One line the card shows under the code, such as the file a script call replaces; null when there is nothing to add.</summary>
+        public string CodeNote { get; set; }
     }
 }

@@ -119,14 +119,24 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         {
             string absolutePath = null;
             string headerPath = null;
-            var ranges = new List<LineRange>(marker.Ranges.Count);
-            for (int i = 0; i < marker.Ranges.Count; i++)
+            IReadOnlyList<LineRange> requested = marker.Ranges;
+            if (marker.TailLines > 0)
             {
-                if (!_ledger.TryResolve(marker.Path, marker.Ranges[i], out var record, out var resolved, out var rule, maxUnreadLines) || string.IsNullOrEmpty(record.AbsolutePath))
+                if (!_ledger.TryGetTailRange(marker.Path, marker.TailLines, out var tailRange))
+                    return null;
+
+                InternalLogger.Info($"ReadRefExpander: tail '{marker.Path}:-{marker.TailLines}' -> {tailRange}");
+                requested = new[] { tailRange };
+            }
+
+            var ranges = new List<LineRange>(requested.Count);
+            for (int i = 0; i < requested.Count; i++)
+            {
+                if (!_ledger.TryResolve(marker.Path, requested[i], out var record, out var resolved, out var rule, maxUnreadLines) || string.IsNullOrEmpty(record.AbsolutePath))
                     return null;
 
                 if (rule != ReadResolveRule.Covered)
-                    InternalLogger.Info($"ReadRefExpander: {rule} '{marker.Path}:{marker.Ranges[i]}' -> {resolved}");
+                    InternalLogger.Info($"ReadRefExpander: {rule} '{marker.Path}:{requested[i]}' -> {resolved}");
 
                 ranges.Add(resolved);
                 if (absolutePath == null)
@@ -168,6 +178,9 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         private string TryRenderSearch(FileRefMarker marker, string content)
         {
             if (_searchLedger == null || _searchLedger.Count == 0)
+                return null;
+
+            if (marker.TailLines > 0)
                 return null;
 
             var lines = new List<SearchRecord>();

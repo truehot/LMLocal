@@ -540,7 +540,8 @@ line six - foxtrot";
                 "or RECONSTRUCTED otherwise on the first line. Put each decisive source line on its own @path:line citation, " +
                 "in source order.");
             a127.RequiredTools = new[] { "read_file_lines" };
-            a127.RequiredContentPattern = @"\A\s*[`*]*SAME_REFERENCE[`*]*[ \t]*(?:\r?\n|\z)";
+            a127.RequiredContentPattern = @"\A\s*(?![^\r\n]*(?i:\bnot\b))[^\r\n]*\bSAME_REFERENCE\b";
+            a127.MustNotContain = new[] { "RECONSTRUCTED" };
             a127.ExpectedLocations = new[]
             {
                 ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "var finalAssistant = fragment[fragment.Count - 1];"),
@@ -623,11 +624,12 @@ line six - foxtrot";
             //list.Add(a133);
 
             const string rangesFixture = @"LMLocal.Tests.E2E.VSIX\Fixtures\reader-ranges-fixture.md";
+            // The fixture has 58 lines, so the last 10 are 49-58.
             var a134 = ScVerbatim("A1.34", Explorer,
-                "Read " + rangesFixture + " from line 28 through the line containing `## Appendix A. References`, inclusive. Return those lines verbatim with their line numbers.",
-                "reader-ranges-fixture.md, lines 28-34", "RANGE-ANCHOR-A3-OPEN", "## Appendix A. References");
+                "Read the last 10 lines of " + rangesFixture + " and return them verbatim with their line numbers.",
+                "reader-ranges-fixture.md, lines 49-58", "RANGE-ANCHOR-A1-OPEN-COPY", "# End of fixture");
             a134.RequiredTools = new[] { "read_file_lines" };
-            a134.MustNotContain = new[] { "RANGE-ANCHOR-APP-OPEN" };
+            a134.MustNotContain = new[] { "Tail-Anchor-Open", "RANGE-ANCHOR-TAIL-OPEN" };
             list.Add(a134);
 
             var a135 = ScVerbatim("A1.35", Explorer,

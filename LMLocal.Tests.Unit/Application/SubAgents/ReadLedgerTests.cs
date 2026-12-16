@@ -284,5 +284,80 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(rule, Is.EqualTo(ReadResolveRule.ExtendedWithinFile));
             Assert.That(resolved, Is.EqualTo(new LineRange(1, 748)));
         }
+
+        [Test]
+        public void TryGetTailRange_AfterTailRead_ResolvesTheLastLines()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Fixture.md", 49, 58, totalLines: 58, reachedEnd: true));
+
+            Assert.That(ledger.TryGetTailRange("src/Fixture.md", 10, out var range), Is.True);
+            Assert.That(range, Is.EqualTo(new LineRange(49, 58)));
+            Assert.That(ledger.TryResolve("src/Fixture.md", range, out var record, out var resolved, out var rule), Is.True);
+            Assert.That(resolved, Is.EqualTo(new LineRange(49, 58)));
+            Assert.That(rule, Is.EqualTo(ReadResolveRule.Covered));
+            Assert.That(record.EndLine, Is.EqualTo(58));
+        }
+
+        [Test]
+        public void TryGetTailRange_TailLongerThanFile_ClampsToTheFirstLine()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Fixture.md", 1, 58, totalLines: 58, reachedEnd: true));
+
+            Assert.That(ledger.TryGetTailRange("src/Fixture.md", 60, out var range), Is.True);
+            Assert.That(range, Is.EqualTo(new LineRange(1, 58)));
+        }
+
+        [Test]
+        public void TryGetTailRange_UsesTheLatestTotalLinesAndAnyPathForm()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Fixture.md", 1, 50, totalLines: 50));
+            ledger.Add(new ReadRecord(@"src\Fixture.md", 49, 58, totalLines: 58, reachedEnd: true));
+
+            Assert.That(ledger.TryGetTailRange("src//Fixture.md", 10, out var range), Is.True);
+            Assert.That(range, Is.EqualTo(new LineRange(49, 58)));
+        }
+
+        [TestCase(0)]
+        [TestCase(-10)]
+        public void TryGetTailRange_NonPositiveCount_IsNotResolved(int tailLines)
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Fixture.md", 49, 58, totalLines: 58, reachedEnd: true));
+
+            Assert.That(ledger.TryGetTailRange("src/Fixture.md", tailLines, out _), Is.False);
+        }
+
+        [Test]
+        public void TryGetTailRange_UnknownPath_IsNotResolved()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Fixture.md", 49, 58, totalLines: 58));
+
+            Assert.That(ledger.TryGetTailRange("src/Other.md", 10, out _), Is.False);
+        }
+
+        [Test]
+        public void TryGetTailRange_WithoutTotalLines_IsNotResolved()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 200));
+
+            Assert.That(ledger.TryGetTailRange("src/Big.cs", 10, out _), Is.False);
+        }
+
+        [Test]
+        public void TryGetTailRange_OnlyTheHeadWasRead_RangeIsNotResolved()
+        {
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord("src/Big.cs", 1, 20, totalLines: 58));
+
+            Assert.That(ledger.TryGetTailRange("src/Big.cs", 10, out var range), Is.True);
+            Assert.That(range, Is.EqualTo(new LineRange(49, 58)));
+            Assert.That(ledger.TryResolve("src/Big.cs", range, out _, out _, out _, ReadLedger.MaxUnreadLines), Is.False);
+            Assert.That(ledger.TryResolve("src/Big.cs", range, out _, out _, out _, int.MaxValue), Is.False);
+        }
     }
 }

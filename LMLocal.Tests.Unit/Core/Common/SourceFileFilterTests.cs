@@ -19,6 +19,12 @@ namespace LMLocal.Tests.Unit.Core.Common
         [TestCase(@"C:\sol\src\binaries\x.cs", false)]
         [TestCase(@"C:\sol\src\objects.cs", false)]
         [TestCase(@"C:\sol\src\outbox.cs", false)]
+        [TestCase(@"C:\sol\ipch\app-db1c2d3e.ipch", true)]
+        [TestCase(@"C:\sol\CMakeFiles\app.dir\x.obj", true)]
+        [TestCase(@"C:\sol\vcpkg_installed\x64-windows\include\gtest\gtest.h", true)]
+        [TestCase(@"C:\sol\.cache\clangd\index", true)]
+        [TestCase(@"C:\sol\src\include\app.h", false)]
+        [TestCase(@"C:\sol\x64\Debug\app.exe", false)]
         [TestCase(@"C:\sol\src\x.cs", false)]
         [TestCase(@"C:\sol\src\out", true)]
         [TestCase(@"C:\sol\Bower_Components\x.js", true)]
@@ -40,6 +46,23 @@ namespace LMLocal.Tests.Unit.Core.Common
             Assert.That(SourceFileFilter.ShouldExclude(@"C:\sol\src\logo.png"), Is.True);
             Assert.That(SourceFileFilter.ShouldExclude(@"C:\sol\src\app.min.js"), Is.True);
             Assert.That(SourceFileFilter.ShouldExclude(@"C:\sol\src\Program.cs"), Is.False);
+        }
+
+        [TestCase("app.ipch", true)]
+        [TestCase("app.iobj", true)]
+        [TestCase("app.ipdb", true)]
+        [TestCase("app.tlog", true)]
+        [TestCase("app.idb", true)]
+        [TestCase("app.res", true)]
+        [TestCase("app.sbr", true)]
+        [TestCase("app.bsc", true)]
+        [TestCase("app.cpp", false)]
+        [TestCase("app.h", false)]
+        [TestCase("app.vcxproj", false)]
+        [TestCase("app.filters", false)]
+        public void IsExcludedFile_CppIntermediateFilesOnly(string fileName, bool expected)
+        {
+            Assert.That(SourceFileFilter.IsExcludedFile(fileName), Is.EqualTo(expected));
         }
     }
 }

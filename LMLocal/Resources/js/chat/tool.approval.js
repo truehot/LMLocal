@@ -28,7 +28,7 @@ const BUTTONS = [
 
 /**
  * Builds the approval card of a tool call: an MCP tool with its arguments, or a C# script with its code, and the answer
- * buttons. Returns null without a call id.
+ * buttons. A script card names its action, so a call that only saves the code says so. Returns null without a call id.
  */
 export function createToolApproval(approval) {
     const callId = approval?.CallId || '';
@@ -40,9 +40,11 @@ export function createToolApproval(approval) {
 
     const title = document.createElement('div');
     title.className = 'tool-approval-title';
+    const parsed = parseArguments(approval.ArgumentsJson);
     const isScript = Boolean(approval.Code);
+    const isSaveOnly = isScript && parsed.action === 'save';
     title.textContent = isScript
-        ? UIText.TOOL_APPROVAL_SCRIPT_TITLE
+        ? (isSaveOnly ? UIText.TOOL_APPROVAL_SCRIPT_SAVE_TITLE : UIText.TOOL_APPROVAL_SCRIPT_TITLE)
         : UIText.TOOL_APPROVAL_TITLE
             .replace('{tool}', approval.ToolName || '')
             .replace('{server}', approval.ServerName || 'MCP');
@@ -54,12 +56,19 @@ export function createToolApproval(approval) {
         code.textContent = approval.Code;
         card.appendChild(code);
 
-        const details = formatCodeDetails(approval.ArgumentsJson);
+        const details = formatCodeDetails(parsed);
         if (details) {
             const line = document.createElement('div');
             line.className = 'tool-approval-code-details';
             line.textContent = details;
             card.appendChild(line);
+        }
+
+        if (typeof approval.CodeNote === 'string' && approval.CodeNote) {
+            const note = document.createElement('div');
+            note.className = 'tool-approval-code-note';
+            note.textContent = approval.CodeNote;
+            card.appendChild(note);
         }
     } else {
         const args = document.createElement('pre');
@@ -140,19 +149,24 @@ export function removeToolApproval(host, callId) {
     });
 }
 
-/** "path: …   args: a, b" of a script call; empty when the call has neither. */
-function formatCodeDetails(argumentsJson) {
-    let parsed;
+/** Parsed arguments of a call, or an empty object when they are not JSON. */
+function parseArguments(argumentsJson) {
     try {
-        parsed = JSON.parse((argumentsJson || '').trim() || '{}');
+        return JSON.parse((argumentsJson || '').trim() || '{}') || {};
     } catch (err) {
-        return '';
+        return {};
     }
+}
 
+/** "action: run   path: …   args: a, b" of a script call; empty when the call has nothing to show. */
+function formatCodeDetails(parsed) {
+    const action = typeof parsed.action === 'string' ? parsed.action : '';
+    const path = typeof parsed.path === 'string' ? parsed.path : '';
     const parts = [];
-    if (typeof parsed?.path === 'string' && parsed.path) parts.push(`path: ${parsed.path}`);
-    if (Array.isArray(parsed?.args) && parsed.args.length) parts.push(`args: ${parsed.args.map(String).join(', ')}`);
-    if (typeof parsed?.save_as === 'string' && parsed.save_as) parts.push(`save as: ${parsed.save_as}`);
+    if (action) parts.push(`action: ${action}`);
+    if (path) parts.push(`${action === 'run_and_save' || action === 'save' ? 'save to' : 'path'}: ${path}`);
+    if (Array.isArray(parsed.args) && parsed.args.length) parts.push(`args: ${parsed.args.map(String).join(', ')}`);
+    if (!action && typeof parsed.save_as === 'string' && parsed.save_as) parts.push(`save as: ${parsed.save_as}`);
     return parts.join('   ');
 }
 

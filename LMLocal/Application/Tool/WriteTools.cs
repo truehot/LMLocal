@@ -26,7 +26,8 @@ namespace LMLocal.Application.Tool
         private static readonly Dictionary<string, Dictionary<string, string[]>> NestedContentArguments =
             new Dictionary<string, Dictionary<string, string[]>>(StringComparer.OrdinalIgnoreCase)
             {
-                { "replace_file_lines", new Dictionary<string, string[]> { { "edits", new[] { "old_lines", "new_lines" } } } }
+                { "replace_file_lines", new Dictionary<string, string[]> { { "edits", new[] { "old_lines", "new_lines" } } } },
+                { "insert_file_lines", new Dictionary<string, string[]> { { "inserts", new[] { "new_lines" } } } }
             };
 
         private static readonly IReadOnlyDictionary<string, string[]> NoNestedArguments = new Dictionary<string, string[]>();

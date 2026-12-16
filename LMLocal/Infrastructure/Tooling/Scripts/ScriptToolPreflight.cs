@@ -10,8 +10,8 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 namespace LMLocal.Infrastructure.Tooling.Scripts
 {
     /// <summary>
-    /// Compiles and checks a <c>run_csharp_script</c> call before the card: a script that cannot run goes back to the model
-    /// without asking the user, and the card shows the code itself. The compilation is cached for the run.
+    /// Checks a <c>csharp_script</c> call before the card: its action, header and arguments are checked and the code compiled, so a script that
+    /// cannot run goes back to the model without asking the user, and the card shows the code itself. The compilation is cached for the call.
     /// </summary>
     internal sealed class ScriptToolPreflight : IToolPreflight
     {
@@ -39,15 +39,26 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             PreparedScript script = await Task.Run(() => _preparer.PrepareForApproval(argumentsJson, config, solutionDirectory), cancellationToken).ConfigureAwait(false);
 
             if (script.IsRunnable)
-                return new ToolPreflightResult { Code = script.Code };
+                return new ToolPreflightResult { Code = script.Code, CodeNote = DescribeSave(script) };
 
             RunCSharpScriptResponse response = script.ToFailureResponse();
             return new ToolPreflightResult
             {
                 RejectedResult = response,
-                RejectedMessage = "Script not run: " + (response.ErrorMessage ?? "it cannot run"),
+                RejectedMessage = (script.SaveOnly ? "Script not saved: " : "Script not run: ") + (response.ErrorMessage ?? "it cannot run"),
                 Code = script.Code
             };
+        }
+
+        /// <summary>Whether a call that writes creates its file or replaces one, so the user sees a replacement before approving it.</summary>
+        internal static string DescribeSave(PreparedScript script)
+        {
+            if (script.SaveAs == null)
+                return null;
+
+            return script.SaveAsExists
+                ? $"Replaces the existing file '{script.SaveAs}'."
+                : $"Creates the new file '{script.SaveAs}'.";
         }
     }
 }

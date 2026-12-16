@@ -148,20 +148,20 @@ namespace LMLocal.Tests.Unit.Application.Tool
         {
             RequireApproval(mode: ToolApprovalModes.Allow);
 
-            await _service.RequestAsync(CallId, ToolName, "{\"code\":\"abc\",\"args\":[\"abc\"],\"save_as\":\"x.cs\"}", "abc", _ => Task.CompletedTask, CancellationToken.None);
+            await _service.RequestAsync(CallId, ToolName, "{\"action\":\"run_and_save\",\"code\":\"abc\",\"args\":[\"abc\"],\"path\":\"x.cs\"}", "abc", "Creates the new file 'x.cs'.", _ => Task.CompletedTask, CancellationToken.None);
 
             ToolApprovalJournalEntry entry = _entries.Single();
             Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));
-            Assert.That(entry.ArgumentsJson, Is.EqualTo("{\"args\":[\"abc\"],\"save_as\":\"x.cs\"}"), "only the top-level code string is dropped");
+            Assert.That(entry.ArgumentsJson, Is.EqualTo("{\"action\":\"run_and_save\",\"args\":[\"abc\"],\"path\":\"x.cs\"}"), "only the top-level code string is dropped; the action and the destination stay");
         }
 
         [Test]
         public async Task SavedScript_JournalKeepsTheHashOfTheCodeShown()
         {
             RequireApproval(mode: ToolApprovalModes.Allow);
-            const string Arguments = "{\"path\":\"count-errors.cs\"}";
+            const string Arguments = "{\"action\":\"run\",\"path\":\"count-errors.cs\"}";
 
-            await _service.RequestAsync(CallId, ToolName, Arguments, "abc", _ => Task.CompletedTask, CancellationToken.None);
+            await _service.RequestAsync(CallId, ToolName, Arguments, "abc", null, _ => Task.CompletedTask, CancellationToken.None);
 
             ToolApprovalJournalEntry entry = _entries.Single();
             Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));

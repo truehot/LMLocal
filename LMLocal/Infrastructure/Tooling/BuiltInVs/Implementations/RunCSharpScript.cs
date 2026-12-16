@@ -20,12 +20,12 @@ using Newtonsoft.Json;
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 {
     /// <summary>
-    /// Runs model-written C# (top-level statements) in the AppContainer sandbox: reads go through the broker, the script writes only to
-    /// the session's scratch folder; with <c>save_as</c> the tool itself saves the code to the scripts folder after a successful run.
+    /// Runs model-written C# (top-level statements) in the AppContainer sandbox, or only checks and saves it: reads go through the broker,
+    /// the script writes only to the session's scratch folder, and a script is saved only after a successful run.
     /// </summary>
     internal sealed class RunCSharpScript : IBuiltInTool, IBuiltInToolAppliedTimeout, IBuiltInToolAvailability
     {
-        internal const string Name = "run_csharp_script";
+        internal const string Name = "csharp_script";
 
         /// <summary>Output the model receives in the answer; the rest goes to <c>scratch:output-&lt;runId&gt;.txt</c>.</summary>
         internal const int MaxResponseOutputChars = 16 * 1024;
@@ -71,7 +71,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>Scripts are switched on and the sandbox check of this Visual Studio session has not failed.</summary>
         public bool IsAvailable => _config.Current.EnableScripts && _sandbox.Status.State != ScriptSandboxState.Failed;
 
-        /// <summary>In the ask and session modes a run waits for a card, which a SubAgent cannot show.</summary>
+        /// <summary>In the ask and session modes a call waits for a card, which a SubAgent cannot show.</summary>
         public bool RequiresConfirmation => !string.Equals(_config.Current.ApprovalMode, ToolApprovalModes.Allow, StringComparison.Ordinal);
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -86,6 +86,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
 
             PreparedScript script = _preparer.PrepareForRun(parameters ?? new Dictionary<string, object>(), config, solutionDirectory);
+
+            if (script.SaveOnly)
+            {
+                return script.IsRunnable
+                    ? await SaveWithoutRunAsync(script, solutionDirectory, cancellationToken).ConfigureAwait(false)
+                    : script.ToFailureResponse();
+            }
+
             if (!script.IsRunnable)
                 return script.ToFailureResponse();
 
@@ -116,6 +124,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     cancellationToken).ConfigureAwait(false);
 
                 RunCSharpScriptResponse response = BuildResponse(run, broker, scratchFolder, appliedTimeout);
+                response.Action = script.Action;
+                response.Executed = true;
 
                 if (response.Success && script.SaveAs != null)
                     await SaveScriptAsync(script, solutionDirectory, response, cancellationToken).ConfigureAwait(false);
@@ -124,7 +134,26 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
-        /// <summary>Saves the code that just ran; a script in the solution gets a snapshot first, so the Changes panel can roll it back.</summary>
+        /// <summary>Writes the checked code without a sandbox, a broker or a script process: the only thing created is the file itself.</summary>
+        private async Task<RunCSharpScriptResponse> SaveWithoutRunAsync(PreparedScript script, string solutionDirectory, CancellationToken cancellationToken)
+        {
+            var response = new RunCSharpScriptResponse { Action = script.Action, Executed = false };
+            await SaveScriptAsync(script, solutionDirectory, response, cancellationToken).ConfigureAwait(false);
+
+            if (response.SaveError != null)
+            {
+                response.Success = false;
+                response.ErrorMessage = response.SaveError;
+            }
+            else
+            {
+                response.Success = true;
+            }
+
+            return response;
+        }
+
+        /// <summary>Saves the checked code; a script in the solution gets a snapshot first, so the Changes panel can roll it back.</summary>
         private async Task SaveScriptAsync(PreparedScript script, string solutionDirectory, RunCSharpScriptResponse response, CancellationToken cancellationToken)
         {
             string fullPath = script.SaveAsFullPath;
@@ -153,7 +182,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
             {
                 InternalLogger.Warn("The script could not be saved: " + ex.Message);
-                response.SaveError = $"The script ran, but '{script.SaveAs}' could not be saved: {ex.Message}";
+                response.SaveError = script.SaveOnly
+                    ? $"'{script.SaveAs}' could not be saved: {ex.Message}"
+                    : $"The script ran, but '{script.SaveAs}' could not be saved: {ex.Message}";
             }
         }
 
@@ -229,15 +260,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static RunCSharpScriptResponse Failure(string message) => new RunCSharpScriptResponse { Success = false, ErrorMessage = message };
 
-        /// <summary>"Running 'count-errors.cs' (args: a, b) → saves as 'x.cs'... " or "Running inline C# script (42 lines)... ".</summary>
+        /// <summary>"Running 'count-errors.cs' (args: a, b)... ", "Running inline C# script (42 lines) → saves as 'x.cs'... " or "Saving 'x.cs' without running it... ".</summary>
         public string GetProcessingMessage(Dictionary<string, object> parameters)
         {
-            string path = ParameterText(parameters, "path");
-            string code = ParameterText(parameters, "code");
-            string saveAs = ParameterText(parameters, "save_as");
+            string action = ParameterText(parameters, ScriptPreparer.ActionParameter);
+            string path = ParameterText(parameters, ScriptPreparer.PathParameter);
+            string code = ParameterText(parameters, ScriptPreparer.CodeParameter);
+
+            if (string.Equals(action, ScriptPreparer.SaveAction, StringComparison.OrdinalIgnoreCase))
+                return string.IsNullOrWhiteSpace(path) ? "Saving C# script... " : $"Saving '{path.Trim()}' without running it... ";
 
             var text = new StringBuilder("Running ");
-            if (!string.IsNullOrWhiteSpace(path))
+            if (!string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(code))
             {
                 text.Append('\'').Append(path.Trim()).Append('\'');
             }
@@ -255,8 +289,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (args != null)
                 text.Append(" (args: ").Append(args).Append(')');
 
-            if (!string.IsNullOrWhiteSpace(saveAs))
-                text.Append(" → saves as '").Append(saveAs.Trim()).Append('\'');
+            if (string.Equals(action, ScriptPreparer.RunAndSaveAction, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(path))
+                text.Append(" → saves as '").Append(path.Trim()).Append('\'');
 
             return text.Append("... ").ToString();
         }
@@ -270,7 +304,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static string FormatArgs(Dictionary<string, object> parameters)
         {
-            if (parameters == null || !parameters.TryGetValue("args", out object value) || value is string || !(value is System.Collections.IEnumerable items))
+            if (parameters == null || !parameters.TryGetValue(ScriptPreparer.ArgsParameter, out object value) || value is string || !(value is System.Collections.IEnumerable items))
                 return null;
 
             string joined = string.Join(", ", items.Cast<object>().Select(item => item?.ToString() ?? string.Empty));
@@ -286,6 +320,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (response == null)
                 return "Finished.";
 
+            if (!response.Executed)
+            {
+                return response.Success
+                    ? $"Saved '{response.SavedAs}' without running it."
+                    : "Saving failed: " + Shorten(response.ErrorMessage);
+            }
+
             if (response.Success)
             {
                 string written = response.ScratchWritten == null ? string.Empty : $", wrote {string.Join(", ", response.ScratchWritten)}";
@@ -293,8 +334,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return $"Finished in {response.DurationMs} ms{written}{saved}.";
             }
 
-            string error = response.ErrorMessage ?? "failed";
-            return "Failed: " + (error.Length > CompletionErrorMaxChars ? error.Substring(0, CompletionErrorMaxChars) + "..." : error);
+            return "Failed: " + Shorten(response.ErrorMessage);
+        }
+
+        private static string Shorten(string error)
+        {
+            string text = error ?? "failed";
+            return text.Length > CompletionErrorMaxChars ? text.Substring(0, CompletionErrorMaxChars) + "..." : text;
         }
 
         public ToolDefinition GetToolInfo()
@@ -303,63 +349,59 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 Name = ToolName,
                 Description =
-                    "Runs a C# script (top-level statements, no class or Main needed) in a sandbox and returns what it printed. Use it to count, group, compare or " +
-                    "transform data mechanically instead of reading files into the conversation: the script reads the files itself, writes full results to " +
-                    "scratch and prints a short summary. The code runs on .NET Framework 4.8 (C# latest with polyfills for ranges, records, MaxBy/MinBy/DistinctBy/Chunk); " +
-                    "speed measured with Bench relates to that runtime. The sandbox has no network, no file system and no processes: files are reached only through this API:\n" +
-                    "- Solution.ReadAllText/ReadAllLines/ReadLines(path) (ReadLines streams large files), ReadTailLines(path, count), Exists, GetInfo, FindFiles(glob): files of the open solution; " +
-                    "a glob without '/' matches file names anywhere ('*.cs'), '**' crosses folders ('src/**/*Tests.cs'); bin, obj, .git and the like are skipped.\n" +
-                    "- Files.* with the same methods: read-only folders from the settings, path \"alias:relative/path\", Files.FindFiles(\"alias:*.jsonl\"); " +
-                    "script_files action 'list_folders' shows the folders and what is in them.\n" +
-                    "- Scratch.WriteAllText/AppendAllText(name, text), ReadAllText, ReadLines, Delete, ListFiles: the session's scratch folder, plain file names; " +
-                    "read results later with script_files (action 'list_scratch' or 'read_scratch') or in the next script.\n" +
-                    "- Json.Parse(text) -> JToken, Json.ParseLines(text) for JSONL; navigate with indexers, Value<T>(), Children(), Properties(), SelectToken. Csv.Parse(text, ',') -> List<string[]>. " +
-                    "XDocument.Parse / XElement.Parse with LINQ to XML.\n" +
-                    "- Bench.Measure(name, action) / Bench.Measure(name, () => value) / Bench.Compare((\"a\", () => ...), (\"b\", () => ...)): timing and allocations, printed as a table.\n" +
-                    "Allowed: System, collections, LINQ, Regex, StringBuilder, Math, DateTime, Stopwatch, Random, string helpers of Path, Console.Write/WriteLine. " +
-                    "Not allowed: System.IO.File/Directory/streams, reflection, Type/GetType, dynamic, threads/tasks, Process, network, Environment (except NewLine), unsafe/extern. " +
-                    "A forbidden member or a compile error is reported with its line before anything runs. " +
-                    "'args' are passed to the script as 'args'. Printed output over 16 KB is cut and saved whole to 'output_file'. " +
-                    "Pass either 'code' or 'path' (a .cs file in the saved scripts folder; script_files lists them with 'list_scripts' and reads one with 'get_script'). " +
-                    "Add 'save_as' with 'code' to keep a script worth reusing: after a successful run the code is saved there (an existing file is replaced), and later runs pass it as 'path'.",
+                    "Run or save sandboxed C# scripts (.NET Framework 4.8) for data analysis, transformations and benchmarks.\n" +
+                    "- 'run': execute inline code or a saved script.\n" +
+                    "- 'run_and_save': run code and save on success.\n" +
+                    "- 'save': validate and save without running.\n" +
+                    "API: Solution, Files, Scratch, Json, Csv, Bench. No direct filesystem access, network or processes.\n" +
+                    "Use script_files: 'describe_script' for arguments, 'list_folders' for aliases. Before writing code, " +
+                    "use 'get_api' for examples and rules ('authoring' for saved script headers, 'bench' for benchmarks).",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
                     Properties = new Dictionary<string, ToolDetails>
                     {
-                        ["code"] = new ToolDetails
+                        [ScriptPreparer.ActionParameter] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "C# top-level statements; local functions, records and classes may follow the statements. Up to 100 000 characters."
+                            Description = "Required, one of: 'run' (run 'code' or 'path'), 'run_and_save' (run 'code' and save it to 'path' after a successful run), 'save' (check 'code' and write it to 'path' without running)."
                         },
-                        ["path"] = new ToolDetails
+                        [ScriptPreparer.CodeParameter] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Instead of 'code': path of a saved .cs script inside the saved scripts folder configured in C# Scripts settings, such as 'count-errors.cs'; script_files lists what is there."
+                            Description = "C# top-level statements; local functions, records and classes may follow the statements. Up to 100 000 characters. Required for 'run_and_save' and 'save', and for 'run' instead of 'path'."
                         },
-                        ["args"] = new ToolDetails
+                        [ScriptPreparer.PathParameter] = new ToolDetails
+                        {
+                            Type = "string",
+                            Description = "A .cs path inside the saved scripts folder, such as 'count-errors.cs': the source for 'run', the destination for 'run_and_save' and 'save'. script_files lists what is there."
+                        },
+                        [ScriptPreparer.ArgsParameter] = new ToolDetails
                         {
                             Type = "array",
                             Items = new ToolDetails { Type = "string" },
-                            Description = "Optional strings passed to the script as 'args' (up to 32), so one saved script runs over different dates, folders or filters."
-                        },
-                        ["save_as"] = new ToolDetails
-                        {
-                            Type = "string",
-                            Description = "Optional, with 'code' only: a .cs path inside the saved scripts folder, such as 'count-errors.cs'. The code is saved there only when the run succeeds; an existing file is updated."
+                            Description = "Optional strings passed to the script as 'args' (up to 32), so one saved script runs over different dates, folders or filters; checked against the header of the script."
                         }
                     },
-                    Required = new List<string>()
+                    Required = new List<string> { ScriptPreparer.ActionParameter }
                 }
             };
         }
     }
 
-    /// <summary>Answer of <c>run_csharp_script</c>.</summary>
+    /// <summary>Answer of <c>csharp_script</c>.</summary>
     public sealed class RunCSharpScriptResponse
     {
         [JsonProperty("success")]
         public bool Success { get; set; }
+
+        /// <summary>The action of the call: <c>run</c>, <c>run_and_save</c> or <c>save</c>.</summary>
+        [JsonProperty("action", NullValueHandling = NullValueHandling.Ignore)]
+        public string Action { get; set; }
+
+        /// <summary>False when the code was only saved and nothing ran.</summary>
+        [JsonProperty("executed")]
+        public bool Executed { get; set; }
 
         [JsonProperty("output", NullValueHandling = NullValueHandling.Ignore)]
         public string Output { get; set; }
@@ -374,7 +416,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         [JsonProperty("scratch_written", NullValueHandling = NullValueHandling.Ignore)]
         public List<string> ScratchWritten { get; set; }
 
-        /// <summary>The <c>save_as</c> path the code was saved to after the run.</summary>
+        /// <summary>The path the code was saved to.</summary>
         [JsonProperty("saved_as", NullValueHandling = NullValueHandling.Ignore)]
         public string SavedAs { get; set; }
 
@@ -382,7 +424,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         [JsonProperty("saved", NullValueHandling = NullValueHandling.Ignore)]
         public string Saved { get; set; }
 
-        /// <summary>The run succeeded but the code could not be saved.</summary>
+        /// <summary>The code could not be saved: the run succeeded but nothing was written, or a save-only call wrote nothing.</summary>
         [JsonProperty("save_error", NullValueHandling = NullValueHandling.Ignore)]
         public string SaveError { get; set; }
 

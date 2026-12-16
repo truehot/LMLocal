@@ -10,6 +10,7 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json.Linq;
 using static LMLocal.Core.Common.Pluralizer;
@@ -195,10 +196,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string GetProcessingMessage(Dictionary<string, object> parameters)
         {
-            bool includeDiff = parameters != null
-                && parameters.TryGetValue("include_diff", out object value)
-                && value is bool flag
-                && flag;
+            bool includeDiff = ToolParameter.ReadBool(parameters, "include_diff", out bool includeFlag) == ParameterStatus.Valid && includeFlag;
 
             return includeDiff ? "Collecting pending changes with diff... " : "Collecting pending changes... ";
         }
@@ -300,15 +298,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters == null)
                 return (includeDiff, files, maxFiles, maxLines, null);
 
-            if (parameters.TryGetValue("include_diff", out object includeObj) && includeObj != null)
-            {
-                if (!(includeObj is bool includeFlag))
-                    return (false, null, DefaultMaxFiles, DefaultMaxLines, "Parameter 'include_diff' must be a boolean (true or false).");
-
+            ParameterStatus includeStatus = ToolParameter.ReadBool(parameters, "include_diff", out bool includeFlag);
+            if (includeStatus == ParameterStatus.InvalidType)
+                return (false, null, DefaultMaxFiles, DefaultMaxLines, "Parameter 'include_diff' must be a boolean (true or false).");
+            if (includeStatus == ParameterStatus.Valid)
                 includeDiff = includeFlag;
-            }
 
-            if (parameters.TryGetValue("files", out object filesObj) && filesObj != null)
+            if (parameters.TryGetValue("files", out object filesObj) && !ToolParameter.IsMissing(filesObj))
             {
                 if (!TryParseStringArray(filesObj, out files, out string filesError))
                     return (false, null, DefaultMaxFiles, DefaultMaxLines, filesError);
@@ -323,11 +319,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     files = null;
             }
 
-            if (TryGetInt(parameters, "max_files", out int requestedMaxFiles))
-                maxFiles = Math.Min(Math.Max(requestedMaxFiles, 1), MaxMaxFiles);
-
-            if (TryGetInt(parameters, "max_lines", out int requestedMaxLines))
-                maxLines = Math.Min(Math.Max(requestedMaxLines, MinMaxLines), MaxMaxLines);
+            maxFiles = ToolParameter.GetClampedInt(parameters, "max_files", DefaultMaxFiles, 1, MaxMaxFiles);
+            maxLines = ToolParameter.GetClampedInt(parameters, "max_lines", DefaultMaxLines, MinMaxLines, MaxMaxLines);
 
             return (includeDiff, files, maxFiles, maxLines, null);
         }
@@ -346,7 +339,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return false;
             }
 
-            if (!(value is IEnumerable enumerable))
+            if (!ToolParameter.IsArray(value) || !(value is IEnumerable enumerable))
             {
                 error = "Parameter 'files' must be an array of strings.";
                 return false;
@@ -380,14 +373,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             result = items;
             return true;
-        }
-
-        private static bool TryGetInt(Dictionary<string, object> parameters, string name, out int value)
-        {
-            value = 0;
-            return parameters.TryGetValue(name, out object raw)
-                   && raw != null
-                   && int.TryParse(raw.ToString(), out value);
         }
 
         private static ChangesResult Failure(string message)

@@ -426,7 +426,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             for (int i = 0; i < ScriptLibrary.MaxScripts; i++)
                 File.WriteAllText(Path.Combine(_scriptFolder, "s" + i + ".cs"), "");
 
-            var scripts = ScriptLibrary.ListScripts(_scriptFolder, System.Threading.CancellationToken.None, out bool truncated);
+            var scripts = ScriptLibrary.ListScriptPaths(_scriptFolder, System.Threading.CancellationToken.None, out bool truncated);
 
             Assert.That(scripts.Count, Is.EqualTo(ScriptLibrary.MaxScripts));
             Assert.That(truncated, Is.False);
@@ -438,7 +438,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             for (int i = 0; i <= ScriptLibrary.MaxScannedEntries; i++)
                 File.WriteAllText(Path.Combine(_scriptFolder, "note" + i + ".txt"), "");
 
-            ScriptLibrary.ListScripts(_scriptFolder, System.Threading.CancellationToken.None, out bool truncated);
+            ScriptLibrary.ListScriptPaths(_scriptFolder, System.Threading.CancellationToken.None, out bool truncated);
 
             Assert.That(truncated, Is.True);
         }

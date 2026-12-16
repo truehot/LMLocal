@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.InspectTypes;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.VisualStudio.ComponentModelHost;
@@ -97,7 +97,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             object namesObj = null;
             parameters?.TryGetValue(TypeNamesParameter, out namesObj);
-            if (!LiteralListParameter.IsMissing(namesObj))
+            if (!ToolParameter.IsMissing(namesObj))
                 return await ExecuteManyAsync(parameters, namesObj, cancellationToken);
 
             try
@@ -797,9 +797,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters.TryGetValue("assembly_name", out object asmObj) && asmObj is string asmStr && !string.IsNullOrWhiteSpace(asmStr))
                 assemblyFilter = asmStr.Trim();
 
-            bool searchMode = false;
-            if (parameters.TryGetValue("search_mode", out object searchObj) && searchObj is bool searchBool)
-                searchMode = searchBool;
+            bool searchMode = ToolParameter.ReadBool(parameters, "search_mode", out bool searchFlag) == ParameterStatus.Valid && searchFlag;
 
             return (projectName, nsFilter, assemblyFilter, searchMode);
         }
@@ -839,14 +837,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string GetProcessingMessage(Dictionary<string, object> parameters)
         {
             var typeName = parameters?.TryGetValue(TypeNameParameter, out var s) == true ? s?.ToString() : "";
-            var searchMode = parameters?.TryGetValue("search_mode", out var m) == true && m is bool searchBool && searchBool;
+            bool searchMode = ToolParameter.ReadBool(parameters, "search_mode", out bool searchFlag) == ParameterStatus.Valid && searchFlag;
             var nsFilter = parameters?.TryGetValue("namespace", out var n) == true ? n?.ToString() : null;
             var assemblyFilter = parameters?.TryGetValue("assembly_name", out var a) == true ? a?.ToString() : null;
 
             List<string> names = null;
             object namesObj = null;
             parameters?.TryGetValue(TypeNamesParameter, out namesObj);
-            if (!LiteralListParameter.IsMissing(namesObj))
+            if (!ToolParameter.IsMissing(namesObj))
                 names = ExtractTypeNames(parameters, namesObj).names;
 
             string message;

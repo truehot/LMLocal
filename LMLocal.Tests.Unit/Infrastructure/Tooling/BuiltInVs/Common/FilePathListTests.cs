@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
@@ -148,6 +148,31 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(FilePathList.TryParse(parameters, out var paths, out var error), Is.False);
             Assert.That(paths, Is.Empty);
             Assert.That(error, Does.Contain("file_path"));
+        }
+
+        [TestCase("{\"file_path\": 123}", "file_path")]
+        [TestCase("{\"file_path\": true}", "file_path")]
+        [TestCase("{\"file_path\": {\"a\": 1}}", "file_path")]
+        [TestCase("{\"file_paths\": [\"a.cs\", false, 123]}", "file_paths")]
+        [TestCase("{\"file_paths\": [\"a.cs\", {\"p\": \"b.cs\"}]}", "file_paths")]
+        [TestCase("{\"file_path\": \"[\\\"a.cs\\\", 5]\"}", "file_path")]
+        [TestCase("{\"file_path\": \"a.cs\", \"file_paths\": [1]}", "file_paths")]
+        public void NonStringPath_RejectsTheWholeCall(string json, string parameter)
+        {
+            var parameters = JObject.Parse(json).ToObject<Dictionary<string, object>>();
+
+            Assert.That(FilePathList.TryParse(parameters, out var paths, out var error), Is.False);
+            Assert.That(paths, Is.Empty);
+            Assert.That(error, Does.Contain($"'{parameter}'"));
+        }
+
+        [Test]
+        public void NullItemsAndNullValues_AreStillSkipped()
+        {
+            var parameters = JObject.Parse("{\"file_path\": null, \"file_paths\": [\"a.cs\", null]}").ToObject<Dictionary<string, object>>();
+
+            Assert.That(FilePathList.TryParse(parameters, out var paths, out var error), Is.True, error);
+            Assert.That(paths, Is.EqualTo(new[] { "a.cs" }));
         }
 
         [Test]

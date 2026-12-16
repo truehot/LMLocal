@@ -63,7 +63,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                     {
                         content = File.ReadAllText(actualPath, Encoding.UTF8);
                         targetFramework = ExtractTargetFrameworkFromContent(content);
-                        isNativeTestProject = ExtractIsNativeUnitTestFromContent(content);
+                        isNativeTestProject = ExtractIsNativeTestProjectFromContent(content);
                     }
                 }
                 catch (Exception ex)
@@ -167,14 +167,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             return null;
         }
 
-        /// <summary>
-        /// Returns true when the project file contains <UseNativeUnitTest>true</UseNativeUnitTest>.
-        /// </summary>
-        private static bool ExtractIsNativeUnitTestFromContent(string content)
+        /// <summary>Returns true for a Native Unit Test project or a project that references a C++ test framework.</summary>
+        private static bool ExtractIsNativeTestProjectFromContent(string content)
         {
             if (string.IsNullOrEmpty(content)) return false;
 
-            int idx = content.IndexOf("<UseNativeUnitTest", StringComparison.OrdinalIgnoreCase);
+            if (HasElementValue(content, "ProjectSubType", "NativeUnitTestProject")) return true;
+            if (HasElementValue(content, "UseNativeUnitTest", "true")) return true;
+
+            return content.IndexOf("Microsoft.googletest", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("CppUnitTestFramework", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("catch2", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Returns true when the first element of the given name in the project file has the expected value.</summary>
+        private static bool HasElementValue(string content, string elementName, string expectedValue)
+        {
+            int idx = content.IndexOf("<" + elementName, StringComparison.OrdinalIgnoreCase);
             if (idx < 0) return false;
 
             int gt = content.IndexOf('>', idx);
@@ -184,7 +193,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (lt < 0) return false;
 
             string rawValue = content.Substring(gt + 1, lt - gt - 1).Trim();
-            return string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(rawValue, expectedValue, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string DetectLanguageFromContent(string content)

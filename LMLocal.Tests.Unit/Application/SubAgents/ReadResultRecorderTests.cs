@@ -1,6 +1,11 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using LMLocal.Application.SubAgents.ReadRefs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Infrastructure;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Application.SubAgents
@@ -146,19 +151,27 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
-        public void TryRecord_ReadUntilMatchBeforeEnd_AllowsMarkerToExtendPastMatch()
+        public async Task TryRecord_TailRead_ReachesEndAndExpands()
         {
-            const string path = "src/Program.cs";
+            const string path = @"src\Big.cs";
             var ledger = new ReadLedger();
-            var response = BuildResponse(path, 28, 7);
-            response.MatchedLine = 34;
-            response.TotalLines = 50;
+            var response = BuildResponse(path, 1666, 60);
+            response.TotalLines = 1725;
 
             Assert.That(ReadResultRecorder.TryRecord(ledger, response), Is.True);
-            Assert.That(ledger.Records[0].ReachedEnd, Is.False);
-            Assert.That(ledger.TryResolve(path, new LineRange(28, 40), out _, out var resolved, out var rule), Is.True);
-            Assert.That(resolved.End, Is.EqualTo(40));
-            Assert.That(rule, Is.EqualTo(ReadResolveRule.ExtendedWithinFile));
+            Assert.That(ledger.Records[0].ReachedEnd, Is.True);
+
+            var fileSystem = new InMemoryFileSystem();
+            var text = string.Join("\n", Enumerable.Range(1, 1725).Select(i => "line " + i));
+            await fileSystem.WriteAllBytesAsync(response.AbsolutePath, Encoding.UTF8.GetBytes(text));
+            var expander = new ReadRefExpander(ledger, fileSystem);
+
+            var result = await expander.ExpandAsync("Answer\n@" + path + ":1666-1725", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain("File: src\\Big.cs, lines 1666-1725"));
+            Assert.That(result.Content, Does.Contain("line 1725"));
         }
 
         [Test]

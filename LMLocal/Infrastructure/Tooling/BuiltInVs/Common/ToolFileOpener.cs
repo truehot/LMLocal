@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
@@ -60,32 +61,43 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         {
             try
             {
-                if (!(result is IToolFileOpenResult openResult) || !openResult.WroteFile)
-                    return;
-
-                string filePath = openResult.FileToOpen;
-                if (string.IsNullOrEmpty(filePath))
-                    return;
-
-                if (!IsOpenInEditorEnabled())
+                IReadOnlyList<string> files = FilesToOpen(result);
+                if (files.Count == 0 || !IsOpenInEditorEnabled())
                     return;
 
                 string solutionDir = _vsDependencies.GetSolutionDirectory();
                 if (string.IsNullOrEmpty(solutionDir))
                     return;
 
-                if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
-                    return;
+                foreach (string filePath in files)
+                {
+                    if (!_pathResolver.TryResolveFilePath(filePath, solutionDir, out string absolutePath))
+                        continue;
 
-                if (!_fileSystem.FileExists(absolutePath))
-                    return;
+                    if (!_fileSystem.FileExists(absolutePath))
+                        continue;
 
-                await _openFile(absolutePath).ConfigureAwait(false);
+                    await _openFile(absolutePath).ConfigureAwait(false);
+                }
             }
             catch (Exception ex)
             {
                 InternalLogger.Warn($"Failed to open file of tool '{toolName}' in the editor", ex);
             }
+        }
+
+        /// <summary>
+        /// The files the result says it wrote: several for a bulk write, one for the single contract, none otherwise.
+        /// </summary>
+        private static IReadOnlyList<string> FilesToOpen(object result)
+        {
+            if (result is IToolFilesOpenResult many)
+                return many.FilesToOpen ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+            if (result is IToolFileOpenResult single && single.WroteFile && !string.IsNullOrEmpty(single.FileToOpen))
+                return new[] { single.FileToOpen };
+
+            return Array.Empty<string>();
         }
 
         private bool IsOpenInEditorEnabled()

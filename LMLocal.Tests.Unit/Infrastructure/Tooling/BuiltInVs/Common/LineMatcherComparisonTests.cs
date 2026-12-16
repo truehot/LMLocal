@@ -116,5 +116,38 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(LineMatcher.FindMatchesCanonical(lines, "label x", 3), Is.EqualTo(new List<int> { 2 }));
             Assert.That(LineMatcher.FindMatchesCanonical(lines, "label y", 3), Is.Empty);
         }
+
+        [Test]
+        public void FindFirstDifference_InvisibleCharacterInsideACombiningSequence_ComposesLikeTheWholeLine()
+        {
+            LineDifference diff = LineMatcher.FindFirstDifference("e​́x", "éy", ignoreIndent: false);
+
+            Assert.That(diff.Equal, Is.False);
+            Assert.That(diff.Column, Is.EqualTo(4), "e + zero width space + acute is é once the invisible character is deleted");
+            Assert.That(diff.FileChar, Is.EqualTo("'x' (U+0078)"));
+            Assert.That(diff.TextChar, Is.EqualTo("'y' (U+0079)"));
+        }
+
+        [Test]
+        public void FindFirstDifference_PartlyMatchedEllipsis_IsNotCounted()
+        {
+            LineDifference diff = LineMatcher.FindFirstDifference("…", "..x", ignoreIndent: false);
+
+            Assert.That(diff.Common, Is.EqualTo(0), "two of the three dots of an ellipsis are not a match");
+            Assert.That(diff.Column, Is.EqualTo(1));
+            Assert.That(diff.FileChar, Is.EqualTo("U+2026"));
+            Assert.That(diff.TextChar, Is.EqualTo("'x' (U+0078)"));
+        }
+
+        [Test]
+        public void FindFirstDifference_DifferentEmoji_DoesNotCountTheSharedHighSurrogate()
+        {
+            LineDifference diff = LineMatcher.FindFirstDifference("ab\U0001F603", "ab\U0001F601", ignoreIndent: false);
+
+            Assert.That(diff.Common, Is.EqualTo(2));
+            Assert.That(diff.Column, Is.EqualTo(3));
+            Assert.That(diff.FileChar, Is.EqualTo("U+1F603"));
+            Assert.That(diff.TextChar, Is.EqualTo("U+1F601"));
+        }
     }
 }

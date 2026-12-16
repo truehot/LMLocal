@@ -8,35 +8,19 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 {
-    /// <summary>One saved script found in the configured folder.</summary>
-    internal sealed class ScriptFileInfo
-    {
-        /// <summary>Path inside the scripts folder, with '/' as the separator.</summary>
-        public string Name { get; set; }
-
-        public long SizeBytes { get; set; }
-
-        public DateTime ModifiedUtc { get; set; }
-
-        /// <summary>First comment line of the file, so a listing often shows what the script does without opening it.</summary>
-        public string Summary { get; set; }
-    }
-
     /// <summary>The saved scripts folder: turns the configured setting into a real folder, opens a script only inside it (a junction cannot lead elsewhere) and lists the scripts without reading their bodies.</summary>
     internal static class ScriptLibrary
     {
-        /// <summary>Scripts a listing returns; the rest is reported as truncated.</summary>
+        /// <summary>Scripts a listing walks; the rest is reported as truncated.</summary>
         internal const int MaxScripts = 200;
 
         /// <summary>File system entries a listing looks at, so a folder like <c>C:\</c> cannot hang the call.</summary>
         internal const int MaxScannedEntries = 2000;
 
-        /// <summary>Longest summary kept, in characters.</summary>
+        /// <summary>Longest summary kept, in characters, ellipsis included.</summary>
         internal const int MaxSummaryChars = 160;
 
         private const string ScriptExtension = ".cs";
-        private const int SummaryMaxLines = 16;
-        private const int SummaryMaxBytes = 2048;
 
         /// <summary>The folder a configured setting points to: null when nothing is configured or nothing was found; an error only when the setting cannot be used (a solution folder without an open solution, an escape or an invalid path).</summary>
         internal static string ResolveFolder(string configuredFolder, string solutionDirectory, out string error)
@@ -201,7 +185,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (string.IsNullOrWhiteSpace(folder))
             {
-                error = "No saved scripts folder is configured in the C# Scripts settings; 'save_as' needs one.";
+                error = "No saved scripts folder is configured in the C# Scripts settings; saving a script needs one.";
                 return null;
             }
 
@@ -209,19 +193,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (name.Length == 0 || name.EndsWith("/", StringComparison.Ordinal))
             {
-                error = "'save_as' needs a file name inside the saved scripts folder, such as 'count-errors.cs'.";
+                error = "Saving needs a file name inside the saved scripts folder, such as 'count-errors.cs'.";
                 return null;
             }
 
             if (!string.Equals(Path.GetExtension(name), ScriptExtension, StringComparison.OrdinalIgnoreCase))
             {
-                error = $"'save_as' must name a .cs script: '{name}'.";
+                error = $"A script must be saved as a .cs file: '{name}'.";
                 return null;
             }
 
             if (Path.IsPathRooted(name))
             {
-                error = $"'save_as' must be a path inside the saved scripts folder, not an absolute path: '{name}'.";
+                error = $"A script is saved inside the saved scripts folder, not to an absolute path: '{name}'.";
                 return null;
             }
 
@@ -277,14 +261,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             return full;
         }
 
-        /// <summary>Scripts of the folder, recursively, skipping junctions, hidden and generated folders; sorted by name.</summary>
-        internal static List<ScriptFileInfo> ListScripts(string folder, CancellationToken cancellationToken, out bool truncated)
+        /// <summary>
+        /// Names of the scripts of the folder, recursively, skipping junctions, hidden and generated folders; sorted case-insensitively with
+        /// an ordinal tie-break, so an unchanged folder gives the same pages. Nothing is read from the files themselves.
+        /// </summary>
+        internal static List<string> ListScriptPaths(string folder, CancellationToken cancellationToken, out bool truncated)
         {
-            var scripts = new List<ScriptFileInfo>();
+            var names = new List<string>();
             truncated = false;
 
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
-                return scripts;
+                return names;
 
             var pending = new Stack<string>();
             pending.Push(folder);
@@ -332,68 +319,48 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                         continue;
                     }
 
-                    if (scripts.Count >= MaxScripts)
+                    if (names.Count >= MaxScripts)
                     {
                         truncated = true;
                         break;
                     }
 
-                    var file = (FileInfo)entry;
-                    scripts.Add(new ScriptFileInfo
-                    {
-                        Name = RelativeName(folder, file.FullName),
-                        SizeBytes = file.Length,
-                        ModifiedUtc = file.LastWriteTimeUtc,
-                        Summary = ReadLeadingSummary(file.FullName)
-                    });
+                    names.Add(RelativeName(folder, entry.FullName));
                 }
             }
 
-            scripts.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
-            return scripts;
+            names.Sort((left, right) =>
+            {
+                int byName = string.Compare(left, right, StringComparison.OrdinalIgnoreCase);
+                return byName != 0 ? byName : string.CompareOrdinal(left, right);
+            });
+
+            return names;
         }
 
-        /// <summary>The first comment line of a file: read streaming, a few lines at most, and null as soon as the first real statement is reached, so a listing never loads a whole script.</summary>
-        internal static string ReadLeadingSummary(string filePath)
+        /// <summary>The header of a script, read from its first characters only, so an answer never loads a whole script.</summary>
+        internal static ScriptHeader ReadHeader(Stream stream)
+        {
+            using (var reader = new StreamReader(stream, Encoding.UTF8, true, 4096, leaveOpen: true))
+            {
+                var buffer = new char[ScriptMetadataParser.MaxReadChars];
+                int read = reader.Read(buffer, 0, buffer.Length);
+                return ScriptMetadataParser.Read(new string(buffer, 0, read));
+            }
+        }
+
+        /// <summary>The header of a script file; an empty one when the file cannot be read, as a listing then shows no description.</summary>
+        internal static ScriptHeader ReadHeaderOfFile(string filePath)
         {
             try
             {
                 using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024))
-                {
-                    int read = 0;
-
-                    for (int line = 0; line < SummaryMaxLines; line++)
-                    {
-                        string text = reader.ReadLine();
-                        if (text == null)
-                            return null;
-
-                        read += text.Length + 2;
-                        if (read > SummaryMaxBytes)
-                            return null;
-
-                        string trimmed = text.Trim();
-                        if (trimmed.Length == 0)
-                            continue;
-
-                        if (!trimmed.StartsWith("//", StringComparison.Ordinal))
-                            return null;
-
-                        string comment = trimmed.TrimStart('/').Trim();
-                        if (comment.Length == 0)
-                            continue;
-
-                        return comment.Length > MaxSummaryChars ? comment.Substring(0, MaxSummaryChars) + "..." : comment;
-                    }
-                }
+                    return ReadHeader(stream);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                return null;
+                return new ScriptHeader();
             }
-
-            return null;
         }
 
         /// <summary>True when the path lies below the folder; the two paths must be fully resolved and use the same separator.</summary>

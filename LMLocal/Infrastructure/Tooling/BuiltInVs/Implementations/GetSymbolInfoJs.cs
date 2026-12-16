@@ -10,6 +10,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
@@ -222,12 +223,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
-        /// <summary>max_references as the page size (default and bounds as in <see cref="ExtractAndValidateParameters"/>).</summary>
+        /// <summary>max_references as the page size, clamped to 1..MaxPageSize; the single source for the request and the cached page.</summary>
         private static int ReadPageSize(Dictionary<string, object> parameters)
         {
-            if (parameters != null && parameters.TryGetValue("max_references", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                return Math.Min(Math.Max(maxVal, 1), MaxPageSize);
-            return DefaultPageSize;
+            return ToolParameter.GetClampedInt(parameters, "max_references", DefaultPageSize, 1, MaxPageSize);
         }
 
         private JsSymbolInfoResponse BuildResponse(JsSymbolInfoResponse fullResult, int skip, int pageSize, string cacheId, string warning)
@@ -692,17 +691,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (filePathTypeError != null)
                     return (null, null, true, DefaultPageSize, null, filePathTypeError);
 
-                if (!string.IsNullOrEmpty(fpObj as string))
-                    filePath = (string)fpObj;
+                if (ToolParameter.Unwrap(fpObj) is string fpText && fpText.Length > 0)
+                    filePath = fpText;
             }
 
-            bool includeReferences = true;
-            if (parameters.TryGetValue("include_references", out object includeObj) && includeObj is bool includeBool)
-                includeReferences = includeBool;
+            ParameterStatus includeStatus = ToolParameter.ReadBool(parameters, "include_references", out bool includeReferences);
+            if (includeStatus != ParameterStatus.Valid)
+                includeReferences = true;
 
-            int pageSize = DefaultPageSize;
-            if (parameters.TryGetValue("max_references", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                pageSize = Math.Min(Math.Max(maxVal, 1), MaxPageSize);
+            int pageSize = ReadPageSize(parameters);
 
             string pageToken = ToolPagination.ReadToken(parameters);
 

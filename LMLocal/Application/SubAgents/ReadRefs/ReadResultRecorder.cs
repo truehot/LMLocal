@@ -32,9 +32,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
 
             var response = (ReadFileLines.FileLinesResponse)result;
             int? totalLines = response.TotalLines;
-            // A read_until match ends the requested range and also clears HasMoreResults.
-            bool reachedEnd = (totalLines.HasValue && endLine >= totalLines.Value)
-                || (!response.MatchedLine.HasValue && !response.HasMoreResults);
+            bool reachedEnd = (totalLines.HasValue && endLine >= totalLines.Value) || !response.HasMoreResults;
             ledger.Add(new ReadRecord(relativePath, startLine, endLine, absolutePath, totalLines, reachedEnd));
             return true;
         }

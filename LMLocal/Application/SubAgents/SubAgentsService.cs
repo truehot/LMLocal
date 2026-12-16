@@ -315,6 +315,13 @@ namespace LMLocal.Application.SubAgents
                                     continue;
                                 }
 
+                                // Text emitted alongside tool calls is never returned to the caller; strip it from history
+                                // so the next round does not treat a partial answer as already delivered.
+                                if (!string.IsNullOrEmpty(streamResult.ContentResponse))
+                                {
+                                    history.SetPendingAssistant(null, streamResult.ToolCalls, modelId);
+                                }
+
                                 toolResultsForRound = await toolExecutor
                                     .ExecuteAsync(streamResult.ToolCalls, overallCts.Token, AvailableForTools)
                                     .ConfigureAwait(false);

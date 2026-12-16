@@ -132,6 +132,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         }
 
         [Test]
+        public void ScriptApprovalMessage_KeepsTheCodeAndItsNote()
+        {
+            var json = ToJson(new SessionToolApprovalMessage
+            {
+                Type = SessionMessageType.StreamToolApproval,
+                CallId = "ui_5",
+                ToolName = "csharp_script",
+                ArgumentsJson = "{\"action\":\"save\",\"path\":\"x.cs\"}",
+                Code = "Console.WriteLine(1);",
+                CodeNote = "Replaces the existing file 'x.cs'."
+            });
+
+            Assert.That((string)json["Code"], Is.EqualTo("Console.WriteLine(1);"));
+            Assert.That((string)json["CodeNote"], Is.EqualTo("Replaces the existing file 'x.cs'."));
+        }
+
+        [Test]
         public void ToolGroupMessage_KeepsProgress()
         {
             var json = ToJson(new SessionToolGroupMessage

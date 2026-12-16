@@ -45,6 +45,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             return null;
         }
 
+        /// <summary>
+        /// Returns the rejection message when the value itself carries a pruning marker or flag, or null. Used for an array
+        /// parsed from a JSON string: its keys were not visible to <see cref="Validate"/> before parsing.
+        /// </summary>
+        internal static string ValidateValue(object value)
+        {
+            return CarriesMarker(value, 0) ? RejectionMessage : null;
+        }
+
         /// <summary>Nesting depth checked inside array arguments such as replace_file_lines 'edits'.</summary>
         private const int MaxDepth = 4;
 

@@ -56,6 +56,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
             }
 
             JObject result = ParseJsonObject(resultText);
+
+            if (IsWriteTool(name) && CollectWrittenFiles(result, turn))
+                return;
+
             if (result != null && IsFailure(result))
                 return;
 
@@ -118,11 +122,60 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.ChatHistory
         }
 
         /// <summary>
-        /// Records a write call: the path is a file the turn worked with and one it changed.
+        /// Records a write call whose arguments name the one file it worked with.
         /// </summary>
         private static void CollectWriteArguments(JObject arguments, ChatHistoryTurn turn)
         {
-            string path = StringField(arguments, FilePathField);
+            AddWrittenFile(turn, StringField(arguments, FilePathField));
+        }
+
+        /// <summary>
+        /// Records the files a bulk write reports as written. The result wins over the call arguments, so a partial answer
+        /// never marks a failed or a not-attempted file as changed.
+        /// </summary>
+        private static bool CollectWrittenFiles(JObject result, ChatHistoryTurn turn)
+        {
+            if (!(result?[FilesField] is JArray files) || files.Count == 0)
+                return false;
+
+            foreach (JToken file in files)
+            {
+                if (!(file is JObject fileJson) || !IsWritten(fileJson))
+                    continue;
+
+                AddWrittenFile(turn, StringField(fileJson, FilePathField));
+            }
+
+            return true;
+        }
+
+        private static bool IsWritten(JObject fileJson)
+        {
+            JToken success = fileJson[SuccessField];
+            return success != null && success.Type == JTokenType.Boolean && success.Value<bool>();
+        }
+
+        /// <summary>True for the tools that write files and may therefore report several written files.</summary>
+        private static bool IsWriteTool(string name)
+        {
+            switch (name)
+            {
+                case CreateFile:
+                case ReplaceFileContent:
+                case ReplaceFileLines:
+                case InsertFileLines:
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Records one written path: it is a file the turn worked with and one it changed.
+        /// </summary>
+        private static void AddWrittenFile(ChatHistoryTurn turn, string path)
+        {
             if (string.IsNullOrEmpty(path))
                 return;
 

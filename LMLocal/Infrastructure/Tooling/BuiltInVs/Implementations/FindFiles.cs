@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Microsoft.VisualStudio.Shell;
@@ -207,12 +208,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
-        /// <summary>max_results as the page size (default and bounds as in <see cref="ExtractAndValidateParameters"/>).</summary>
+        /// <summary>max_results as the page size, clamped to 1..MaxPageSize; the single source for the request and the cached page.</summary>
         private static int ReadPageSize(Dictionary<string, object> parameters)
         {
-            if (parameters != null && parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                return Math.Min(Math.Max(maxVal, 1), MaxPageSize);
-            return DefaultPageSize;
+            return ToolParameter.GetClampedInt(parameters, "max_results", DefaultPageSize, 1, MaxPageSize);
         }
 
         /// <summary>Note for a pattern with folders that matched no file: says how the pattern was read and what to pass instead; null otherwise.</summary>
@@ -310,18 +309,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             parameters.TryGetValue(FileNameParameter, out object nameObj);
             parameters.TryGetValue(FileNamesParameter, out object namesObj);
 
-            if (LiteralListParameter.IsMissing(namesObj) && nameObj != null && !(nameObj is string))
+            if (ToolParameter.IsMissing(namesObj) && nameObj != null && !(nameObj is string))
             {
                 namesObj = nameObj;
                 nameObj = null;
             }
 
-            bool isMulti = !LiteralListParameter.IsMissing(namesObj);
+            bool isMulti = !ToolParameter.IsMissing(namesObj);
 
             List<string> names;
             if (!isMulti)
             {
-                if (LiteralListParameter.IsMissing(nameObj) && (HasText(parameters, "extension_filter") || HasText(parameters, "project_filter")))
+                if (ToolParameter.IsMissing(nameObj) && (HasText(parameters, "extension_filter") || HasText(parameters, "project_filter")))
                     nameObj = ListAllFilesName;
 
                 if (!(nameObj is string single))
@@ -354,8 +353,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 PageToken = ToolPagination.ReadToken(parameters)
             };
 
-            if (parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                request.PageSize = Math.Min(Math.Max(maxVal, 1), MaxPageSize);
+            request.PageSize = ReadPageSize(parameters);
 
             if (isMulti && names.Count > 1 && request.PageToken != null)
                 request.Error = $"'{ToolPagination.TokenParameter}' continues one name: call again with '{FileNameParameter}' set to that block's name and its next_page_token.";

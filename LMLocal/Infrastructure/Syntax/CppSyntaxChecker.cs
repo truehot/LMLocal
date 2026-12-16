@@ -11,6 +11,8 @@ namespace LMLocal.Infrastructure.Syntax
     internal sealed class CppSyntaxChecker : ISyntaxChecker
     {
         private const int MaxErrors = 10;
+        private const int MaxRawDelimiterLength = 16;
+        private const int MaxTrackedDelimiters = 256;
         private const string StringErrorId = "CPP-STRING";
         private const string CharErrorId = "CPP-CHAR";
         private const string CommentErrorId = "CPP-COMMENT";
@@ -74,6 +76,10 @@ namespace LMLocal.Infrastructure.Syntax
 
             public bool SawElse { get; set; }
 
+            public string GuardName { get; set; }
+
+            public bool IsIncludeGuard { get; set; }
+
             public int LiveBranchCount { get; set; }
 
             public bool BranchesDiverged { get; set; }
@@ -97,11 +103,16 @@ namespace LMLocal.Infrastructure.Syntax
             private bool _onlyWhitespaceOnLine = true;
             private bool _delimitersDegraded;
             private bool _fatal;
+            private ConditionalFrame _guardCandidate;
+            private HashSet<string> _missingRawTerminators;
+            private long _rawSearchBudget;
 
             public Scanner(string source, List<SyntaxError> errors)
             {
                 _source = source;
                 _errors = errors;
+
+                _rawSearchBudget = 2L * source.Length;
 
                 if (source[0] == '\uFEFF')
                     _index = 1;
@@ -152,6 +163,8 @@ namespace LMLocal.Infrastructure.Syntax
                             return;
                         continue;
                     }
+
+                    _guardCandidate = null;
 
                     if (disabled)
                     {
@@ -294,6 +307,9 @@ namespace LMLocal.Infrastructure.Syntax
             private static bool IsRawStringPrefix(string identifier) =>
                 identifier == "R" || identifier == "LR" || identifier == "uR" || identifier == "UR" || identifier == "u8R";
 
+            private static bool IsInvalidRawDelimiterCharacter(char c) =>
+                c == ')' || c == '\\' || c == ' ' || c == '\t' || c == '\v' || c == '\f' || IsNewLine(c);
+
             private static bool IsExponentMarker(char c, bool isHex) =>
                 c == 'p' || c == 'P' || (!isHex && (c == 'e' || c == 'E'));
 
@@ -359,6 +375,25 @@ namespace LMLocal.Infrastructure.Syntax
                 return true;
             }
 
+            private void SkipLineSplices()
+            {
+                while (Current == '\\' && TrySpliceLine())
+                {
+                }
+            }
+
+            /// <summary>Skips a backslash inside a literal: a line splice, or an escape whose escaped character may come after further splices.</summary>
+            private void SkipBackslashInLiteral()
+            {
+                if (TrySpliceLine())
+                    return;
+
+                Advance();
+                SkipLineSplices();
+                if (!AtEnd && !IsNewLine(Current))
+                    Advance();
+            }
+
             private void SkipLineComment()
             {
                 Advance();
@@ -385,9 +420,7 @@ namespace LMLocal.Infrastructure.Syntax
                     if (Current == '*')
                     {
                         Advance();
-                        while (Current == '\\' && TrySpliceLine())
-                        {
-                        }
+                        SkipLineSplices();
 
                         if (Current == '/')
                         {
@@ -406,12 +439,6 @@ namespace LMLocal.Infrastructure.Syntax
 
                 Report(CommentErrorId, line, column, "Unclosed comment.");
                 _fatal = true;
-            }
-
-            private void SkipSpacesAndTabs()
-            {
-                while (!AtEnd && (Current == ' ' || Current == '\t'))
-                    Advance();
             }
 
             private void SkipNumber()
@@ -499,12 +526,7 @@ namespace LMLocal.Infrastructure.Syntax
 
                     if (c == '\\')
                     {
-                        if (TrySpliceLine())
-                            continue;
-
-                        Advance();
-                        if (!AtEnd && !IsNewLine(Current))
-                            Advance();
+                        SkipBackslashInLiteral();
                         continue;
                     }
 
@@ -535,7 +557,7 @@ namespace LMLocal.Infrastructure.Syntax
                     if (c == '(')
                         break;
 
-                    if (c == ')' || c == '\\' || c == ' ' || c == '\t' || c == '\v' || c == '\f' || IsNewLine(c) || delimiterLength >= 16)
+                    if (IsInvalidRawDelimiterCharacter(c) || delimiterLength >= MaxRawDelimiterLength)
                     {
                         Report(StringErrorId, openLine, openColumn, "Invalid raw string literal delimiter.");
                         return;
@@ -571,6 +593,7 @@ namespace LMLocal.Infrastructure.Syntax
             private void ReadCharLiteral(int openLine, int openColumn)
             {
                 Advance();
+                SkipLineSplices();
 
                 if (Current == '\'')
                 {
@@ -591,12 +614,7 @@ namespace LMLocal.Infrastructure.Syntax
 
                     if (c == '\\')
                     {
-                        if (TrySpliceLine())
-                            continue;
-
-                        Advance();
-                        if (!AtEnd && !IsNewLine(Current))
-                            Advance();
+                        SkipBackslashInLiteral();
                         continue;
                     }
 
@@ -633,13 +651,62 @@ namespace LMLocal.Infrastructure.Syntax
 
                 if (IsIdentifierStart(c))
                 {
-                    ReadIdentifier();
+                    if (IsRawStringPrefix(ReadIdentifier()) && Current == '"')
+                        SkipRawStringLeniently();
+
                     _onlyWhitespaceOnLine = false;
                     return;
                 }
 
                 Advance();
                 _onlyWhitespaceOnLine = false;
+            }
+
+            /// <summary>Skips a raw string in a disabled branch or a directive tail so that a directive inside it is not taken as real; a malformed one, or one past the search budget, falls back to the ordinary lenient skip.</summary>
+            private void SkipRawStringLeniently()
+            {
+                int delimiterStart = _index + 1;
+                int open = delimiterStart;
+                while (open < _source.Length && _source[open] != '(' && !IsInvalidRawDelimiterCharacter(_source[open]) &&
+                       open - delimiterStart < MaxRawDelimiterLength)
+                    open++;
+
+                int end = -1;
+                string terminator = null;
+                if (open < _source.Length && _source[open] == '(')
+                {
+                    terminator = ")" + _source.Substring(delimiterStart, open - delimiterStart) + "\"";
+                    end = FindRawTerminatorWithinBudget(terminator, open + 1);
+                }
+
+                if (end < 0)
+                {
+                    SkipLiteralLeniently('"');
+                    return;
+                }
+
+                while (_index < end + terminator.Length)
+                    Advance();
+            }
+
+            /// <summary>A terminator missing from one position is missing from every later one, and the total searched length stays within twice the source.</summary>
+            private int FindRawTerminatorWithinBudget(string terminator, int start)
+            {
+                if (_rawSearchBudget <= 0 || (_missingRawTerminators != null && _missingRawTerminators.Contains(terminator)))
+                    return -1;
+
+                int count = (int)Math.Min(_source.Length - start, _rawSearchBudget);
+                int end = _source.IndexOf(terminator, start, count, StringComparison.Ordinal);
+                _rawSearchBudget -= end < 0 ? count : end + terminator.Length - start;
+
+                if (end < 0 && count == _source.Length - start)
+                {
+                    if (_missingRawTerminators == null)
+                        _missingRawTerminators = new HashSet<string>(StringComparer.Ordinal);
+                    _missingRawTerminators.Add(terminator);
+                }
+
+                return end;
             }
 
             private void SkipLiteralLeniently(char quote)
@@ -652,9 +719,7 @@ namespace LMLocal.Infrastructure.Syntax
 
                     if (c == '\\')
                     {
-                        Advance();
-                        if (!AtEnd && !IsNewLine(Current))
-                            Advance();
+                        SkipBackslashInLiteral();
                         continue;
                     }
 
@@ -705,6 +770,21 @@ namespace LMLocal.Infrastructure.Syntax
                     return;
                 }
 
+                // Conditional brackets on top may be absent on this path: a match under them makes the state ambiguous, an ordinary bracket under them is the real mismatch.
+                int below = _delimiters.Count - 1;
+                while (below >= 0 && _delimiters[below].IsConditional && _delimiters[below].Character != expected)
+                    below--;
+
+                if (below >= 0 && _delimiters[below].Character == expected)
+                {
+                    DegradeDelimiters();
+                    Advance();
+                    return;
+                }
+
+                if (below >= 0)
+                    top = _delimiters[below];
+
                 Report(SyntaxErrorId, _line, _column,
                     $"Mismatched '{c}', expected '{ClosingFor(top.Character)}' to close '{top.Character}' opened at line {top.Line}, col {top.Column}.");
 
@@ -725,16 +805,31 @@ namespace LMLocal.Infrastructure.Syntax
                 Advance();
             }
 
+            private void DegradeDelimiters()
+            {
+                _delimitersDegraded = true;
+                _delimiters.Clear();
+            }
+
+            /// <summary>Stops bracket tracking on a stack too deep for the per-directive snapshots to stay cheap.</summary>
+            private void DegradeIfTooDeep()
+            {
+                if (!_delimitersDegraded && _delimiters.Count > MaxTrackedDelimiters)
+                    DegradeDelimiters();
+            }
+
             private void HandleDirective()
             {
                 int line = _line;
                 int column = _column;
                 Advance();
-                SkipBeforeDirectiveName();
+                SkipDirectiveSpacing();
                 if (_fatal)
                     return;
 
                 string name = ReadDirectiveName();
+                ConditionalFrame guardCandidate = _guardCandidate;
+                _guardCandidate = null;
 
                 if (IsCodeDisabled && !IsConditionalDirective(name))
                 {
@@ -750,9 +845,12 @@ namespace LMLocal.Infrastructure.Syntax
                         break;
 
                     case "ifdef":
-                    case "ifndef":
                         PushFrame(name, line, column, false);
                         SkipLogicalLine();
+                        break;
+
+                    case "ifndef":
+                        HandleIfndef(line, column);
                         break;
 
                     case "elif":
@@ -775,7 +873,7 @@ namespace LMLocal.Infrastructure.Syntax
                         break;
 
                     case "define":
-                        ScanDirectiveBody();
+                        HandleDefine(guardCandidate);
                         break;
 
                     default:
@@ -786,7 +884,7 @@ namespace LMLocal.Infrastructure.Syntax
                 _onlyWhitespaceOnLine = false;
             }
 
-            private void SkipBeforeDirectiveName()
+            private void SkipDirectiveSpacing()
             {
                 while (!AtEnd)
                 {
@@ -826,11 +924,44 @@ namespace LMLocal.Infrastructure.Syntax
                 return _source.Substring(start, _index - start);
             }
 
-            private void PushFrame(string keyword, int line, int column, bool selfDisabled)
+            private void HandleIfndef(int line, int column)
             {
+                ConditionalFrame frame = PushFrame("ifndef", line, column, false);
+                SkipDirectiveSpacing();
+                if (_fatal)
+                    return;
+
+                string macro = ReadDirectiveName();
+                if (macro.Length > 0 && !frame.IsDisabled)
+                {
+                    frame.GuardName = macro;
+                    _guardCandidate = frame;
+                }
+
+                SkipLogicalLine();
+            }
+
+            /// <summary>A #define of the name tested by the directly preceding #ifndef makes that #ifndef an include guard.</summary>
+            private void HandleDefine(ConditionalFrame guardCandidate)
+            {
+                SkipDirectiveSpacing();
+                if (_fatal)
+                    return;
+
+                string macro = ReadDirectiveName();
+                if (guardCandidate != null && macro == guardCandidate.GuardName && _frames.Count > 0 &&
+                    _frames[_frames.Count - 1] == guardCandidate)
+                    guardCandidate.IsIncludeGuard = true;
+
+                ScanDirectiveBody();
+            }
+
+            private ConditionalFrame PushFrame(string keyword, int line, int column, bool selfDisabled)
+            {
+                DegradeIfTooDeep();
                 bool parentDisabled = IsCodeDisabled;
 
-                _frames.Add(new ConditionalFrame
+                var frame = new ConditionalFrame
                 {
                     Keyword = keyword,
                     OpenLine = line,
@@ -838,7 +969,10 @@ namespace LMLocal.Infrastructure.Syntax
                     ParentDisabled = parentDisabled,
                     IsDisabled = parentDisabled || selfDisabled,
                     SavedDelimiters = _delimitersDegraded ? null : new List<DelimiterInfo>(_delimiters)
-                });
+                };
+
+                _frames.Add(frame);
+                return frame;
             }
 
             private void HandleElif(string name, int line, int column)
@@ -903,6 +1037,7 @@ namespace LMLocal.Infrastructure.Syntax
 
             private void CompleteBranch(ConditionalFrame frame, bool nextSelfDisabled)
             {
+                DegradeIfTooDeep();
                 RecordBranch(frame);
                 frame.IsDisabled = frame.ParentDisabled || nextSelfDisabled;
 
@@ -931,6 +1066,7 @@ namespace LMLocal.Infrastructure.Syntax
 
             private void CloseFrame(ConditionalFrame frame)
             {
+                DegradeIfTooDeep();
                 RecordBranch(frame);
 
                 if (_delimitersDegraded || frame.SavedDelimiters == null)
@@ -938,8 +1074,7 @@ namespace LMLocal.Infrastructure.Syntax
 
                 if (frame.BranchesDiverged)
                 {
-                    _delimitersDegraded = true;
-                    _delimiters.Clear();
+                    DegradeDelimiters();
                     return;
                 }
 
@@ -949,8 +1084,8 @@ namespace LMLocal.Infrastructure.Syntax
                 _delimiters.Clear();
                 _delimiters.AddRange(frame.FirstBranchDelimiters);
 
-                // With one live branch and no #else the branch may be skipped, so its effect on brackets is conditional.
-                if (frame.LiveBranchCount == 1 && !frame.SawElse)
+                // With one live branch and no #else the branch may be skipped, so its effect on brackets is conditional; an include guard always runs.
+                if (frame.LiveBranchCount == 1 && !frame.SawElse && !frame.IsIncludeGuard)
                     MarkSingleBranchConditional(frame.SavedDelimiters);
             }
 
@@ -1030,6 +1165,31 @@ namespace LMLocal.Infrastructure.Syntax
                     if (c == '\\' && TrySpliceLine())
                         continue;
 
+                    // A literal is skipped whole; its quote or prefix stays in the text, so the condition is never read as 0.
+                    if (c == '"' || c == '\'')
+                    {
+                        text.Append(c);
+                        SkipLiteralLeniently(c);
+                        continue;
+                    }
+
+                    if (IsDigit(c) || (c == '.' && IsDigit(Peek(1))))
+                    {
+                        int start = _index;
+                        SkipNumber();
+                        text.Append(_source, start, _index - start);
+                        continue;
+                    }
+
+                    if (IsIdentifierStart(c))
+                    {
+                        string identifier = ReadIdentifier();
+                        text.Append(identifier);
+                        if (IsRawStringPrefix(identifier) && Current == '"')
+                            SkipRawStringLeniently();
+                        continue;
+                    }
+
                     text.Append(c);
                     Advance();
                 }
@@ -1066,6 +1226,19 @@ namespace LMLocal.Infrastructure.Syntax
                     if (c == '"' || c == '\'')
                     {
                         SkipLiteralLeniently(c);
+                        continue;
+                    }
+
+                    if (IsDigit(c) || (c == '.' && IsDigit(Peek(1))))
+                    {
+                        SkipNumber();
+                        continue;
+                    }
+
+                    if (IsIdentifierStart(c))
+                    {
+                        if (IsRawStringPrefix(ReadIdentifier()) && Current == '"')
+                            SkipRawStringLeniently();
                         continue;
                     }
 
@@ -1135,9 +1308,9 @@ namespace LMLocal.Infrastructure.Syntax
 
             private void HandleInclude(int line, int column)
             {
-                SkipSpacesAndTabs();
+                SkipDirectiveSpacing();
 
-                if (AtEnd || IsNewLine(Current))
+                if (_fatal || AtEnd || IsNewLine(Current))
                     return;
 
                 char opener = Current;

@@ -9,6 +9,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Microsoft.VisualStudio.Shell;
 using Newtonsoft.Json;
@@ -43,9 +44,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse(pathsError);
 
             bool organizeUsings = true;
-            if (parameters != null && parameters.TryGetValue("organize_usings", out var organizeValue))
+            if (parameters != null && parameters.TryGetValue("organize_usings", out object organizeValue))
             {
-                if (!TryParseBoolean(organizeValue, out organizeUsings))
+                if (!ToolParameter.TryParseBool(organizeValue, out organizeUsings))
                     return ErrorResponse("Parameter 'organize_usings' must be a boolean.");
             }
 
@@ -232,21 +233,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             };
         }
 
-        private static bool TryParseBoolean(object value, out bool result)
-        {
-            if (value is bool b)
-            {
-                result = b;
-                return true;
-            }
-
-            if (value is string s && bool.TryParse(s, out result))
-                return true;
-
-            result = false;
-            return false;
-        }
-
         public string GetProcessingMessage(Dictionary<string, object> parameters)
         {
             if (FilePathList.TryParse(parameters, out List<string> paths, out _) && paths.Count > 1)
@@ -254,8 +240,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var path = paths?.Count == 1 ? paths[0] : "file";
             bool organizeUsings = true;
-            if (parameters != null && parameters.TryGetValue("organize_usings", out var organizeValue))
-                TryParseBoolean(organizeValue, out organizeUsings);
+            if (parameters != null && parameters.TryGetValue("organize_usings", out object organizeValue) && ToolParameter.TryParseBool(organizeValue, out bool parsedOrganize))
+                organizeUsings = parsedOrganize;
 
             bool isCSharpFile = !string.IsNullOrEmpty(path)
                 && string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase);

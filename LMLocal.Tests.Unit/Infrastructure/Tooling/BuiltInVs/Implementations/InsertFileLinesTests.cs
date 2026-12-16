@@ -1070,5 +1070,158 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(resp.Success, Is.True);
             Assert.That(resp.AppliedPosition, Is.EqualTo(2));
         }
+
+        // ── expected_line JSON-escaped: diagnosed, fail closed ────────────────
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedHtmlLine_IsDiagnosedWithCandidate()
+        {
+            // 21.11, app.html: the attributes came with \" instead of ".
+            const string line = "<button type=\"button\" class=\"btn-small usage-period-btn\" data-period=\"today\">Today</button>";
+            SetupFileContent("a\n" + line + "\nc");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 2,
+                newLines: "<span>x</span>",
+                expectedLine: "<button type=\\\"button\\\" class=\\\"btn-small usage-period-btn\\\" data-period=\\\"today\\\">Today</button>"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain("looks JSON-escaped").And.Contain("line 2").And.Contain("Nothing was inserted"));
+            Assert.That(resp.Candidates, Has.Count.EqualTo(1));
+            Assert.That(resp.Candidates[0].StartLine, Is.EqualTo(2));
+            Assert.That(resp.Candidates[0].Text, Does.Contain(line));
+            _snapshotMock.Verify(s => s.SnapshotFileAsync(
+                AbsolutePath, SnapshotChangeStatus.BeforeModify, It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedWithoutTheFilesIndent_IsDiagnosed()
+        {
+            // The file line carries 16 spaces of indentation; expected_line came without it.
+            SetupFileContent("a\n                <button type=\"button\">Today</button>\nc");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 2,
+                newLines: "X",
+                expectedLine: "<button type=\\\"button\\\">Today</button>"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain("it matches line 2"));
+            Assert.That(resp.Candidates[0].StartLine, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedWithTrailingNewline_IsDiagnosedAsOneLine()
+        {
+            SetupFileContent("a\nfoo \"bar\"\nc");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 2,
+                newLines: "X",
+                expectedLine: "foo \\\"bar\\\"\\n"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.True);
+            Assert.That(resp.Candidates[0].StartLine, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedWithSlashError_ReportsTheColumn()
+        {
+            SetupFileContent("    var s = \"abcdef\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 1,
+                newLines: "X",
+                expectedLine: "    var s = \\\"abcXdef\\\";"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain(
+                "it matches line 1 up to column 17, where the file has 'd' (U+0064) and expected_line has 'X' (U+0058)"));
+            Assert.That(resp.Candidates[0].StartLine, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedIntoTwoLines_IsNotDiagnosed()
+        {
+            SetupFileContent("a\nb");
+
+            var result = await _tool.ExecuteAsync(CreateParams(position: 1, newLines: "X", expectedLine: "a\\nb"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.Null);
+            Assert.That(resp.ErrorMessage, Does.Contain("expected_line not found"));
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedMatchesSeveralLines_IsNotDiagnosed()
+        {
+            SetupFileContent("x\ncall(\"a\")\ny\ncall(\"a\")\nz");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 1, newLines: "X", expectedLine: "call(\\\"a\\\")"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.Null, "an ambiguous unescaped match is not diagnosed");
+            Assert.That(resp.ErrorMessage, Does.Contain("expected_line not found"));
+        }
+
+        [Test]
+        public async Task ExpectedLine_JsonEscapedMatchesSeveralIndentedLines_IsNotDiagnosedAtPosition()
+        {
+            SetupFileContent("call(\"a\"); // extra\n    call(\"a\");\ny\n    call(\"a\");\nz");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 1, newLines: "X", expectedLine: "call(\\\"a\\\");"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.Null, "several matches with the indent ignored stop the check before the partial one");
+            Assert.That(resp.ErrorMessage, Does.Contain("expected_line not found"));
+        }
+
+        [Test]
+        public async Task ExpectedLine_LegitEscapedQuoteMeetingTheFilesClosingQuote_IsNotDiagnosed()
+        {
+            SetupFileContent("var s = \"a\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 1, newLines: "X", expectedLine: "var s = \"a\\\"b\";"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.Null);
+        }
+
+        [Test]
+        public async Task ExpectedLine_LegitEscapedQuotesNotFound_IsNotDiagnosed()
+        {
+            SetupFileContent("    Arguments = \"{\\\"flight\\\":\\\"AA100\\\"}\";");
+
+            var result = await _tool.ExecuteAsync(CreateParams(
+                position: 1, newLines: "X", expectedLine: "    Arguments = \"{\\\"flight\\\":\\\"AA999\\\"}\";"));
+            var resp = result as InsertLinesResponse;
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.ExpectedLineJsonEscaped, Is.Null);
+        }
+
+        [Test]
+        public void GetCompletionMessage_JsonEscaped_SaysSo()
+        {
+            var msg = _tool.GetCompletionMessage(new InsertLinesResponse
+            { Success = false, IsMatchFailure = true, ExpectedLineJsonEscaped = true });
+
+            Assert.That(msg, Is.EqualTo("Lines not inserted: expected_line looks JSON-escaped."));
+        }
     }
 }

@@ -9,6 +9,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
@@ -422,12 +423,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return totalMatches;
         }
 
-        /// <summary>max_results as the page size (default and bounds as in <see cref="ExtractAndValidateParameters"/>).</summary>
+        /// <summary>max_results as the page size, clamped to 1..MaxPageSize; the single source for the request and the cached page.</summary>
         private static int ReadPageSize(Dictionary<string, object> parameters)
         {
-            if (parameters != null && parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                return Math.Min(Math.Max(maxVal, 1), MaxPageSize);
-            return DefaultPageSize;
+            return ToolParameter.GetClampedInt(parameters, "max_results", DefaultPageSize, 1, MaxPageSize);
         }
 
         /// <summary>
@@ -567,7 +566,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             parameters.TryGetValue(TextParameter, out object textObj);
             parameters.TryGetValue(TextsParameter, out object textsObj);
-            bool isMulti = !LiteralListParameter.IsMissing(textsObj);
+            bool isMulti = !ToolParameter.IsMissing(textsObj);
 
             List<string> terms;
             if (!isMulti)
@@ -609,8 +608,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 request.Grouping = SearchGrouping.Text;
             }
 
-            if (parameters.TryGetValue("max_results", out object maxObj) && maxObj != null && int.TryParse(maxObj.ToString(), out int maxVal))
-                request.PageSize = Math.Min(Math.Max(maxVal, 1), MaxPageSize);
+            request.PageSize = ReadPageSize(parameters);
 
             if (isMulti && terms.Count > 1 && request.PageToken != null)
                 request.Error = $"'{ToolPagination.TokenParameter}' continues one text: call again with '{TextParameter}' set to that block's text and its next_page_token.";

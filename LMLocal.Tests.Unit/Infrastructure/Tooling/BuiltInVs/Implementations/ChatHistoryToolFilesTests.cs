@@ -237,5 +237,21 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(turn.ToolFiles, Is.EqualTo(new[] { "src/App.cs" }));
             Assert.That(turn.ChangedFiles, Is.Empty);
         }
+
+        [Test]
+        public void Collect_InsertBulk_AddsOnlyTheWrittenFiles()
+        {
+            var turn = Collected(
+                "insert_file_lines",
+                @"{""inserts"":[{""file_path"":""src/A.cs"",""position"":1,""new_lines"":""x""}," +
+                @"{""file_path"":""src/B.cs"",""position"":1,""new_lines"":""y""}]}",
+                @"{""success"":false,""partial_success"":true,""files"":[" +
+                @"{""file_path"":""src/A.cs"",""success"":true,""status"":""written""}," +
+                @"{""file_path"":""src/B.cs"",""success"":false,""status"":""failed""}," +
+                @"{""file_path"":""src/C.cs"",""success"":false,""status"":""not_attempted""}]}");
+
+            Assert.That(turn.ToolFiles, Is.EqualTo(new[] { "src/A.cs" }));
+            Assert.That(turn.ChangedFiles, Is.EqualTo(new[] { "src/A.cs" }));
+        }
     }
 }

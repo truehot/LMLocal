@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -6,23 +7,29 @@ using System.Security.Cryptography;
 using System.Text;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 {
-    /// <summary>A script ready to run, or the reason it cannot run; the same object serves the approval card and the run.</summary>
+    /// <summary>A script ready to run or save, or the reason it cannot; the same object serves the approval card and the call itself.</summary>
     internal sealed class PreparedScript
     {
+        /// <summary>One of <see cref="ScriptPreparer.RunAction"/>, <see cref="ScriptPreparer.RunAndSaveAction"/> or <see cref="ScriptPreparer.SaveAction"/>.</summary>
+        public string Action { get; set; }
+
         /// <summary>The C# text: <c>code</c> as sent, or the contents of the <c>path</c> file.</summary>
         public string Code { get; set; }
 
-        /// <summary>Path of a saved script inside the scripts folder; null for inline code.</summary>
+        /// <summary>Path of a saved script inside the scripts folder that is run; null for inline code.</summary>
         public string Path { get; set; }
 
+        /// <summary>Values the script runs with: the header defaults of the positions the call left out are already filled in.</summary>
         public List<string> Args { get; set; } = new List<string>();
 
-        /// <summary>Where the code is saved after a successful run (a path inside the scripts folder); null when nothing is saved.</summary>
+        /// <summary>Destination of a run-and-save or save call (a path inside the scripts folder); null when nothing is written.</summary>
         public string SaveAs { get; set; }
 
         /// <summary>Full path of <see cref="SaveAs"/>.</summary>
@@ -31,19 +38,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>The <see cref="SaveAs"/> file exists and is replaced.</summary>
         public bool SaveAsExists { get; set; }
 
+        /// <summary>The code is only checked and written, so no sandbox, broker or script process starts.</summary>
+        public bool SaveOnly => string.Equals(Action, ScriptPreparer.SaveAction, StringComparison.Ordinal);
+
         public ScriptCompilationResult Compilation { get; set; }
 
         public IReadOnlyList<ScriptNotAllowed> NotAllowed { get; set; } = new ScriptNotAllowed[0];
 
-        /// <summary>A problem with the arguments or the file, before any compilation.</summary>
+        /// <summary>A problem with the action, the arguments, the header or the file, before any compilation.</summary>
         public string ArgumentError { get; set; }
 
         public bool IsRunnable => ArgumentError == null && Compilation != null && Compilation.Success && NotAllowed.Count == 0;
 
-        /// <summary>The tool's answer for a script that cannot run: argument error, compile errors or forbidden symbols.</summary>
+        /// <summary>The tool's answer for a script that cannot run: action and argument errors, compile errors or forbidden symbols.</summary>
         public RunCSharpScriptResponse ToFailureResponse()
         {
-            var response = new RunCSharpScriptResponse { Success = false, ErrorMessage = ArgumentError };
+            var response = new RunCSharpScriptResponse { Success = false, Action = Action, ErrorMessage = ArgumentError };
 
             if (Compilation != null && !Compilation.Success)
             {
@@ -66,13 +76,29 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
     }
 
     /// <summary>
-    /// Reads the tool arguments, loads a saved script, compiles and checks it. The last results are cached by the hash of the
-    /// code and arguments, so the check before the approval card and the run itself compile once.
+    /// Reads the tool arguments, loads a saved script, checks its header and the values of the call, compiles and checks it. The last
+    /// compilations are cached by the hash of the code, so the check before the approval card and the call itself compile once.
     /// </summary>
     internal sealed class ScriptPreparer
     {
-        internal const int MaxArgs = 32;
+        internal const string ActionParameter = "action";
+        internal const string CodeParameter = "code";
+        internal const string PathParameter = "path";
+        internal const string ArgsParameter = "args";
+
+        internal const string RunAction = "run";
+        internal const string RunAndSaveAction = "run_and_save";
+        internal const string SaveAction = "save";
+
+        /// <summary>The values <c>action</c> accepts; a call always names one, so a typo can never run or write anything.</summary>
+        internal static readonly string[] Actions = { RunAction, RunAndSaveAction, SaveAction };
+
+        internal const int MaxArgs = ScriptArguments.MaxCount;
+
         private const int CacheSize = 32;
+
+        /// <summary>A string argument shaped like a date stays a string.</summary>
+        private static readonly JsonSerializerSettings ArgumentsSettings = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None };
 
         private readonly IScriptCompiler _compiler;
         private readonly ScriptAllowListChecker _checker;
@@ -125,7 +151,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             {
                 return new PreparedScript
                 {
-                    ArgumentError = $"'{script.Path}' changed after it was checked for this call, so nothing ran; call run_csharp_script again to run the current file.",
+                    Action = script.Action,
+                    ArgumentError = $"'{script.Path}' changed after it was checked for this call, so nothing ran; call csharp_script again to run the current file.",
                     Path = script.Path,
                     Args = script.Args
                 };
@@ -142,7 +169,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             {
                 parameters = string.IsNullOrWhiteSpace(argumentsJson)
                     ? new Dictionary<string, object>()
-                    : JsonConvert.DeserializeObject<Dictionary<string, object>>(argumentsJson) ?? new Dictionary<string, object>();
+                    : JsonConvert.DeserializeObject<Dictionary<string, object>>(argumentsJson, ArgumentsSettings) ?? new Dictionary<string, object>();
             }
             catch (JsonException ex)
             {
@@ -154,66 +181,206 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         public PreparedScript Prepare(Dictionary<string, object> parameters, ScriptsConfigFile config, string solutionDirectory)
         {
-            string code = GitParams.GetString(parameters, "code");
-            string path = GitParams.GetString(parameters, "path");
-            List<string> args = GitParams.GetStringArray(parameters, "args", out string argsError);
+            parameters = parameters ?? new Dictionary<string, object>();
 
-            if (argsError != null)
-                return new PreparedScript { ArgumentError = argsError };
+            string legacy = LegacyFieldProblem(parameters);
+            if (legacy != null)
+                return new PreparedScript { ArgumentError = legacy };
 
-            if (args.Count > MaxArgs)
-                return new PreparedScript { ArgumentError = $"At most {MaxArgs} args are allowed; {args.Count} were passed." };
+            string actionError = ReadAction(parameters, out string action);
+            if (actionError != null)
+                return new PreparedScript { ArgumentError = actionError };
 
+            bool writes = !string.Equals(action, RunAction, StringComparison.Ordinal);
+            bool saveOnly = string.Equals(action, SaveAction, StringComparison.Ordinal);
+
+            string code = GitParams.GetString(parameters, CodeParameter);
+            string path = GitParams.GetString(parameters, PathParameter);
             bool hasCode = !string.IsNullOrWhiteSpace(code);
             bool hasPath = !string.IsNullOrWhiteSpace(path);
 
-            if (hasCode == hasPath)
-                return new PreparedScript { ArgumentError = "Pass exactly one of 'code' (the script text) or 'path' (a saved .cs script)." };
+            if (writes)
+            {
+                if (!hasPath)
+                    return Failure(action, null, $"'{action}' needs 'path': a .cs path inside the saved scripts folder, such as 'count-lines.cs'.");
 
-            string saveAs = GitParams.GetString(parameters, "save_as");
+                if (!hasCode)
+                    return Failure(action, path, $"'{action}' writes 'code' to 'path': pass the script text in 'code' and its destination in 'path'.");
+
+                if (saveOnly && HasArguments(parameters))
+                    return Failure(action, path, "'save' only checks and writes the script, so 'args' has nothing to fill; pass the values when you run it.");
+            }
+            else if (hasCode == hasPath)
+            {
+                return Failure(
+                    action,
+                    path,
+                    hasCode
+                        ? "For 'run' pass exactly one field: 'code' or 'path'. To run the code and keep it as a script, choose 'run_and_save'."
+                        : "For 'run' pass exactly one field: 'code' (the script text) or 'path' (a saved .cs script).");
+            }
+
+            string sourceCode = code;
+            string sourcePath = hasPath && !writes ? path : null;
+
+            if (sourcePath != null)
+            {
+                string loadError = LoadScriptFile(sourcePath, config, solutionDirectory, out sourceCode, out string relative);
+                if (loadError != null)
+                    return Failure(action, sourcePath, loadError);
+
+                sourcePath = relative;
+            }
+
+            if (string.IsNullOrWhiteSpace(sourceCode))
+                return Failure(action, sourcePath, "The script is empty.");
+
+            if (sourceCode.Length > ScriptCompiler.MaxCodeLength)
+                return Failure(action, sourcePath, $"The script is longer than {ScriptCompiler.MaxCodeLength} characters.");
+
+            ScriptHeader header = ScriptMetadataParser.Read(sourceCode);
+            string sourceName = sourcePath ?? path;
+            if (header.Error != null)
+                return Failure(action, sourceName, DescribeHeaderError(sourceName, header), sourceCode);
+
+            if (writes && !header.HasMetadata)
+            {
+                return Failure(
+                    action,
+                    path,
+                    $"'{path}' has no header: a saved script starts with a /// <summary> line and one <param> per argument; script_files action 'get_api' section 'authoring' shows the template.",
+                    sourceCode);
+            }
+
+            string saveAs = null;
             string saveAsFullPath = null;
             bool saveAsExists = false;
-            if (!string.IsNullOrWhiteSpace(saveAs))
+            if (writes)
             {
-                if (hasPath)
-                    return new PreparedScript { ArgumentError = "'save_as' saves inline 'code'; a script run by 'path' is already saved.", Path = path, Args = args };
-
-                string saveError = ResolveSaveTarget(saveAs, config, solutionDirectory, out saveAs, out saveAsFullPath, out saveAsExists);
+                string saveError = ResolveSaveTarget(path, config, solutionDirectory, out saveAs, out saveAsFullPath, out saveAsExists);
                 if (saveError != null)
-                    return new PreparedScript { ArgumentError = saveError, Args = args };
+                    return Failure(action, path, saveError, sourceCode);
             }
-            else
+
+            List<string> args = new List<string>();
+            if (!saveOnly)
             {
-                saveAs = null;
+                string argsError = ReadArguments(parameters, header, out args);
+                if (argsError != null)
+                    return Failure(action, sourcePath, argsError, sourceCode);
             }
 
-            if (hasPath)
-            {
-                string loadError = LoadScriptFile(path, config, solutionDirectory, out code, out string relative);
-                if (loadError != null)
-                    return new PreparedScript { ArgumentError = loadError, Path = path, Args = args };
-                path = relative;
-            }
+            PreparedScript compiled = GetOrCompile(sourceCode);
 
-            if (code.Length > ScriptCompiler.MaxCodeLength)
-                return new PreparedScript { ArgumentError = $"The script is longer than {ScriptCompiler.MaxCodeLength} characters.", Path = path, Args = args };
-
-            PreparedScript prepared = GetOrCompile(code);
             return new PreparedScript
             {
-                Code = code,
-                Path = path,
+                Action = action,
+                Code = sourceCode,
+                Path = sourcePath,
                 Args = args,
                 SaveAs = saveAs,
                 SaveAsFullPath = saveAsFullPath,
                 SaveAsExists = saveAsExists,
-                Compilation = prepared.Compilation,
-                NotAllowed = prepared.NotAllowed
+                Compilation = compiled.Compilation,
+                NotAllowed = compiled.NotAllowed
             };
         }
 
-        /// <summary>The file inline code is saved to after a successful run; checked before the card, so a bad name never reaches a run.</summary>
-        private static string ResolveSaveTarget(string saveAs, ScriptsConfigFile config, string solutionDirectory, out string normalizedName, out string fullPath, out bool exists)
+        /// <summary>The action of the call; a missing or unknown one is reported before anything else happens.</summary>
+        private static string ReadAction(Dictionary<string, object> parameters, out string action)
+        {
+            action = GitParams.GetEnum(parameters, ActionParameter, null, Actions, out string error);
+            if (error != null)
+                return error;
+
+            if (action == null)
+                return $"'{ActionParameter}' is required: 'run' (with 'code' or 'path'), 'run_and_save' (with 'code' and its destination in 'path') or 'save' (with 'code' and 'path').";
+
+            return null;
+        }
+
+        /// <summary>The fields of the previous interface, refused with where they went: 'save_as' is now the destination of 'run_and_save'.</summary>
+        private static string LegacyFieldProblem(Dictionary<string, object> parameters)
+        {
+            if (!HasValue(parameters, "save_as") && !HasValue(parameters, "save_only"))
+                return null;
+
+            return "'save_as' and 'save_only' are gone: pass action 'run_and_save' and the destination file in 'path', or action 'save' to write the code without running it.";
+        }
+
+        /// <summary>The values of the call: checked against the header when there is one, trimmed as before for an older script without a header.</summary>
+        private static string ReadArguments(Dictionary<string, object> parameters, ScriptHeader header, out List<string> args)
+        {
+            args = new List<string>();
+
+            if (!header.HasMetadata)
+            {
+                args = GitParams.GetStringArray(parameters, ArgsParameter, out string legacyError, scalarsAsText: true);
+                if (legacyError != null)
+                    return legacyError;
+
+                if (args.Count > MaxArgs)
+                    return $"At most {MaxArgs} args are allowed; {args.Count} were passed.";
+
+                return null;
+            }
+
+            string rawError = ReadRawArguments(parameters, out List<string> raw);
+            if (rawError != null)
+                return rawError;
+
+            if (!ScriptArguments.TryBind(header.Metadata, raw, out args, out string bindError))
+                return bindError;
+
+            return null;
+        }
+
+        /// <summary>Arguments exactly as sent, spaces and empty strings included, so a position never shifts; a null, a number or a boolean is refused.</summary>
+        private static string ReadRawArguments(Dictionary<string, object> parameters, out List<string> args)
+        {
+            args = new List<string>();
+
+            object value;
+            if (!parameters.TryGetValue(ArgsParameter, out value) || ToolParameter.IsMissing(value))
+                return null;
+
+            if (value is string || (value is JValue single && single.Type == JTokenType.String))
+                return "'args' must be an array of strings, not a single string.";
+
+            var items = ToolParameter.IsArray(value) ? (IEnumerable)value : null;
+            if (items == null)
+                return "'args' must be an array of strings.";
+
+            int index = 0;
+            foreach (object item in items)
+            {
+                object raw = item is JValue jValue ? jValue.Value : item;
+
+                if (raw == null)
+                    return $"Argument {index} is null; pass a string, or leave the position out to use the default.";
+
+                if (!(raw is string text))
+                    return $"Argument {index} must be a string: values are passed as text, even when the header declares an integer or a boolean.";
+
+                args.Add(text);
+                index++;
+            }
+
+            if (args.Count > MaxArgs)
+                return $"At most {MaxArgs} args are allowed; {args.Count} were passed.";
+
+            return null;
+        }
+
+        private static string DescribeHeaderError(string name, ScriptHeader header)
+        {
+            string where = string.IsNullOrEmpty(name) ? "The header of the code" : $"'{name}'";
+            string line = header.ErrorLine > 0 ? $" at line {header.ErrorLine}" : string.Empty;
+            return $"{where}{line}: {header.Error}";
+        }
+
+        /// <summary>The file a script is written to; checked before the card, so a bad name never reaches a run.</summary>
+        private static string ResolveSaveTarget(string destination, ScriptsConfigFile config, string solutionDirectory, out string normalizedName, out string fullPath, out bool exists)
         {
             normalizedName = null;
             fullPath = null;
@@ -221,13 +388,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             string configured = (config.ScriptFolder ?? string.Empty).Trim();
             if (configured.Length == 0)
-                return "No saved scripts folder is configured in the C# Scripts settings, so 'save_as' has nowhere to save; run without 'save_as'.";
+                return "No saved scripts folder is configured in the C# Scripts settings, so a script cannot be saved; run the code without saving it.";
 
             string folder = ScriptLibrary.ResolveFolderForWrite(configured, solutionDirectory, out string folderError);
             if (folderError != null)
                 return folderError;
 
-            fullPath = ScriptLibrary.ResolveScriptForWrite(folder, saveAs, out normalizedName, out exists, out string error);
+            fullPath = ScriptLibrary.ResolveScriptForWrite(folder, destination, out normalizedName, out exists, out string error);
             return error;
         }
 
@@ -304,6 +471,47 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             }
 
             return prepared;
+        }
+
+        private static bool HasValue(Dictionary<string, object> parameters, string name)
+        {
+            object value;
+            if (!parameters.TryGetValue(name, out value) || value == null)
+                return false;
+
+            if (value is JValue jValue)
+                return jValue.Type != JTokenType.Null && jValue.Type != JTokenType.Undefined;
+
+            string text = value as string;
+            return text == null || !string.IsNullOrWhiteSpace(text);
+        }
+
+        /// <summary>True when the call carries at least one value, so an empty array does not count as arguments.</summary>
+        private static bool HasArguments(Dictionary<string, object> parameters)
+        {
+            if (!HasValue(parameters, ArgsParameter))
+                return false;
+
+            object value = parameters[ArgsParameter];
+            if (value is string)
+                return true;
+
+            var items = value as IEnumerable;
+            if (items == null)
+                return true;
+
+            foreach (object item in items)
+            {
+                if (item != null)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static PreparedScript Failure(string action, string path, string message, string code = null)
+        {
+            return new PreparedScript { Action = action, Path = path, Code = code, ArgumentError = message };
         }
 
         private static string RunKey(PreparedScript script)

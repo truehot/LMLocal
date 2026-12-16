@@ -132,5 +132,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(markdown, Does.Contain("Changed in this step (re-read before use): a.cs"));
             Assert.That(markdown, Does.Not.Contain("(deleted)"), "the last write to the file created it");
         }
+
+        [Test]
+        public void PartialBulkWrite_MarksOnlyTheWrittenFilesChanged()
+        {
+            var markdown = Format(
+                ("read_file_lines", "{\"file_path\":\"a.cs\",\"content\":[[\"1\",\"one\"]],\"success\":true}"),
+                ("insert_file_lines", "{\"success\":false,\"partial_success\":true,\"files\":[" +
+                                      "{\"file_path\":\"a.cs\",\"success\":true,\"status\":\"written\"}," +
+                                      "{\"file_path\":\"b.cs\",\"success\":false,\"status\":\"not_attempted\"}]}"));
+
+            Assert.That(markdown, Does.Contain("Changed in this step (re-read before use): a.cs"));
+            Assert.That(markdown, Does.Not.Contain("b.cs"));
+            Assert.That(markdown, Does.Not.Contain("1: one"), "the read made stale by the write is dropped");
+        }
     }
 }

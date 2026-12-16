@@ -566,6 +566,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public async Task Edits_JsonEscapedEditWithSlashError_NamesTheEditAndWritesNothing()
+        {
+            SetupFile("a\nmid\n    \"p\": \"a\\b\"");
+
+            var resp = await RunAsync(Params(
+                Edit(1, "a", "A"),
+                Edit(3, "    \\\"p\\\": \\\"a\\\\\\\\b\\\"", "n")));
+
+            Assert.That(resp.Success, Is.False);
+            Assert.That(resp.FailedEdit, Is.EqualTo("edits[1]"));
+            Assert.That(resp.OldLinesJsonEscaped, Is.True);
+            Assert.That(resp.ErrorMessage, Does.Contain("looks JSON-escaped").And.Contain("column 13"));
+            Assert.That(resp.Candidates, Has.Count.EqualTo(1));
+            AssertNothingWritten();
+        }
+
+        [Test]
         public async Task Edits_NotAnArray_IsError()
         {
             var resp = await RunAsync(new Dictionary<string, object> { ["file_path"] = FilePath, ["edits"] = "not json" });

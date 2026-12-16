@@ -341,5 +341,87 @@ namespace LMLocal.Tests.Unit
             Assert.That(result.Messages.Select(m => m.ModelId), Is.All.EqualTo("qwen3-coder"),
                 "a rebuilt message keeps the fields the pruner does not change");
         }
+
+        [Test]
+        public void Prune_InsertFileLinesInserts_RemovesContentOfEveryItemAndKeepsPaths()
+        {
+            var arguments = new JObject
+            {
+                { "inserts", new JArray
+                    {
+                        new JObject { { "file_path", "src/A.cs" }, { "position", 40 }, { "new_lines", Body(3) } },
+                        new JObject { { "file_path", "src/B.cs" }, { "position", 10 }, { "new_lines", Body(2) } }
+                    }
+                }
+            };
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "do the work"),
+                new ChatMessage("assistant", null)
+                {
+                    ToolCalls = new List<ChatToolCall>
+                    {
+                        new ChatToolCall
+                        {
+                            Id = "i1",
+                            Name = "insert_file_lines",
+                            Arguments = arguments.ToString(Newtonsoft.Json.Formatting.None)
+                        }
+                    }
+                },
+                new ChatMessage("tool", "{\"success\":true}", "i1")
+            };
+
+            var result = ToolHistoryPruner.Prune(messages, Options(), FlatCost, 0);
+
+            var pruned = JObject.Parse(result.Messages[1].ToolCalls.Single().Arguments);
+            var items = (JArray)pruned["inserts"];
+
+            Assert.That(items.Count, Is.EqualTo(2));
+            foreach (JObject item in items.Cast<JObject>())
+            {
+                Assert.That(item.Property("new_lines"), Is.Null, pruned.ToString());
+                Assert.That(item.Property("file_path"), Is.Not.Null);
+                Assert.That(item.Property("position"), Is.Not.Null);
+            }
+            Assert.That(items.Select(i => i.Value<string>("file_path")), Is.EqualTo(new[] { "src/A.cs", "src/B.cs" }));
+        }
+
+        [Test]
+        public void DescribeTrace_BulkWriteAllWritten_NamesTheFiles()
+        {
+            string body = "{\"success\":true,\"files\":[" +
+                          "{\"file_path\":\"a.cs\",\"success\":true,\"status\":\"written\"}," +
+                          "{\"file_path\":\"b.cs\",\"success\":true,\"status\":\"written\"}]}";
+
+            string trace = ToolHistoryPruner.DescribeTrace("insert_file_lines", "{\"inserts\":[]}", body);
+
+            Assert.That(trace, Does.EndWith("insert_file_lines → ok: written a.cs, b.cs"));
+        }
+
+        [Test]
+        public void DescribeTrace_PartialBulkWrite_KeepsTheWrittenFiles()
+        {
+            string body = "{\"success\":false,\"partial_success\":true,\"error_message\":\"'b.cs': Writing failed: locked.\",\"files\":[" +
+                          "{\"file_path\":\"a.cs\",\"success\":true,\"status\":\"written\"}," +
+                          "{\"file_path\":\"b.cs\",\"success\":false,\"status\":\"failed\",\"error_message\":\"Writing failed: locked.\"}," +
+                          "{\"file_path\":\"c.cs\",\"success\":false,\"status\":\"not_attempted\"}]}";
+
+            string trace = ToolHistoryPruner.DescribeTrace("insert_file_lines", "{\"inserts\":[]}", body);
+
+            Assert.That(trace, Does.EndWith(
+                "→ PARTIAL: written a.cs; failed b.cs: Writing failed: locked.; not attempted c.cs"));
+        }
+
+        [Test]
+        public void DescribeTrace_BulkWriteNothingWritten_StaysAFailure()
+        {
+            string body = "{\"success\":false,\"error_message\":\"inserts[1]: expected_line not found.\",\"files\":[" +
+                          "{\"file_path\":\"a.cs\",\"success\":false,\"status\":\"not_attempted\"}]}";
+
+            string trace = ToolHistoryPruner.DescribeTrace("insert_file_lines", "{\"inserts\":[]}", body);
+
+            Assert.That(trace, Does.EndWith("→ FAILED: inserts[1]: expected_line not found."));
+        }
     }
 }

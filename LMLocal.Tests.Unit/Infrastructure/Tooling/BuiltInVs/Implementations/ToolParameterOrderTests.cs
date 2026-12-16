@@ -66,7 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             var tool = new ReadFileLines(Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
 
-            Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "start_line", "end_line", "files", "read_until" }));
+            Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "start_line", "end_line", "files" }));
         }
 
         [Test]
@@ -76,7 +76,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 Mock.Of<IScriptsConfigManager>(), Mock.Of<IScriptSandbox>(), Mock.Of<IVsDependencies>(), Mock.Of<IChatPersistenceService>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
-                Is.EqualTo(new[] { "action", "name", "start_line", "end_line", "filter" }));
+                Is.EqualTo(new[] { "action", "name", "start_line", "end_line", "filter", "limit", "offset", "section" }));
         }
 
         [Test]
@@ -109,6 +109,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             // The first four positions are unchanged; the file settings were appended after them.
             Assert.That(PositionalOrder(tool.GetToolInfo()),
                 Is.EqualTo(new[] { "file_path", "project_path", "include", "file_paths", "build_action", "copy_to_output", "include_in_vsix" }));
+        }
+
+        [Test]
+        public void InsertFileLines_PositionalOrderIsUnchanged()
+        {
+            var tool = new InsertFileLines(
+                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(),
+                Mock.Of<IFileSystem>(), Mock.Of<LMLocal.Infrastructure.Syntax.ISyntaxCheckerFactory>());
+
+            // 'inserts' is declared last: the IPC RunTool mapping of the single form is not shifted.
+            Assert.That(PositionalOrder(tool.GetToolInfo()),
+                Is.EqualTo(new[] { "file_path", "position", "new_lines", "expected_line", "inserts" }));
         }
     }
 }

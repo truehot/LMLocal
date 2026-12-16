@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Parsers;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using Newtonsoft.Json.Linq;
 
@@ -227,8 +228,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
         {
             error = null;
             object raw;
-            if (parameters == null || !parameters.TryGetValue("line_range", out raw) || raw == null ||
-                (raw is JValue jNull && jNull.Type == JTokenType.Null))
+            if (parameters == null || !parameters.TryGetValue("line_range", out raw) || ToolParameter.IsMissing(raw))
                 return true;
 
             JObject range = raw as JObject;
@@ -238,18 +238,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
                 return false;
             }
 
-            string path = (string)range["path"];
-            if (string.IsNullOrWhiteSpace(path))
+            if (!ToolParameter.TryParseString(range["path"], out string path) || string.IsNullOrWhiteSpace(path))
             {
                 error = "Parameter 'line_range.path' is required.";
                 return false;
             }
 
-            int start;
-            int end;
-            if (range["start_line"] == null || range["end_line"] == null ||
-                !int.TryParse(range["start_line"].ToString(), out start) ||
-                !int.TryParse(range["end_line"].ToString(), out end))
+            if (!ToolParameter.TryParseInt(range["start_line"], out int start) ||
+                !ToolParameter.TryParseInt(range["end_line"], out int end))
             {
                 error = "Parameter 'line_range' needs integer start_line and end_line.";
                 return false;

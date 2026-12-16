@@ -8,6 +8,7 @@ using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Microsoft.VisualStudio.Shell;
@@ -52,18 +53,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters?.TryGetValue("project_path", out var pp) != true || !(pp is string projectPathParam) || string.IsNullOrEmpty(projectPathParam))
                 return ErrorResponse("Parameter 'project_path' is required.");
 
-            bool include = true;
-            if (parameters.TryGetValue("include", out var includeObj))
-            {
-                if (includeObj is bool includeBool)
-                {
-                    include = includeBool;
-                }
-                else if (includeObj is string includeStr && bool.TryParse(includeStr, out bool parsed))
-                {
-                    include = parsed;
-                }
-            }
+            bool include = ReadInclude(parameters);
 
             if (!FileProjectSettings.TryParse(parameters, out FileProjectSettings settings, out string settingsError))
                 return ErrorResponse(settingsError);
@@ -367,16 +357,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             FilePathList.TryParse(parameters, out List<string> paths, out _);
             var path = paths.Count > 1 ? $"{paths.Count} files" : (paths.Count == 1 ? paths[0] : "file");
-            bool include = true;
-            if (parameters?.TryGetValue("include", out var inc) == true)
-            {
-                if (inc is bool incBool)
-                    include = incBool;
-                else if (inc is string incStr && bool.TryParse(incStr, out bool parsed))
-                    include = parsed;
-            }
-            string action = include ? "Include" : "Delete";
+            string action = ReadInclude(parameters) ? "Include" : "Delete";
             return paths.Count > 1 ? $"{action} {path}... " : $"{action} file '{path}'... ";
+        }
+
+        /// <summary>The include flag: true unless a bool or a string parsed as false; a JValue is not unwrapped, so it never selects deletion.</summary>
+        internal static bool ReadInclude(Dictionary<string, object> parameters)
+        {
+            if (parameters == null || !parameters.TryGetValue("include", out object value))
+                return true;
+
+            if (value is bool flag)
+                return flag;
+
+            return !(value is string text) || !ToolParameter.TryParseBool(text, out bool parsed) || parsed;
         }
 
         public string GetCompletionMessage(object result)

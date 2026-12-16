@@ -163,10 +163,52 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge
             var counts = new int[termCount];
             var occurrences = new List<KeyValuePair<int, int>>();
 
+            FindBestWindow(content, match, stems, window, onlyNameTerms: false, counts, occurrences,
+                out int bestCenter, out KnowledgeSectionRange bestSection, out bool[] bestFound);
+
+            if (bestCenter < 0)
+            {
+                FindBestWindow(content, match, stems, window, onlyNameTerms: true, counts, occurrences,
+                    out bestCenter, out bestSection, out _);
+            }
+
+            var matchedTerms = new List<string>();
+            for (int t = 0; t < terms.Count; t++)
+            {
+                if (match.InName[t] || bestFound[t])
+                    matchedTerms.Add(terms[t]);
+            }
+
+            if (bestCenter < 0)
+                return new KnowledgePartialDetails(-1, 0, null, matchedTerms);
+
+            int line = 1;
+            for (int i = 0; i < bestCenter; i++)
+            {
+                if (content[i] == '\n')
+                    line++;
+            }
+
+            return new KnowledgePartialDetails(bestCenter, line, GetSectionHeading(content, bestSection), matchedTerms);
+        }
+
+        private static void FindBestWindow(
+            string content,
+            KnowledgePartialMatch match,
+            string[] stems,
+            int window,
+            bool onlyNameTerms,
+            int[] counts,
+            List<KeyValuePair<int, int>> occurrences,
+            out int bestCenter,
+            out KnowledgeSectionRange bestSection,
+            out bool[] bestFound)
+        {
+            int termCount = stems.Length;
             int bestCovered = -1;
-            int bestCenter = -1;
-            KnowledgeSectionRange bestSection = match.BestSections[0];
-            bool[] bestFound = new bool[termCount];
+            bestCenter = -1;
+            bestSection = match.BestSections[0];
+            bestFound = new bool[termCount];
 
             foreach (var section in match.BestSections)
             {
@@ -176,7 +218,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge
                 var found = new bool[termCount];
                 for (int t = 0; t < termCount; t++)
                 {
-                    if (match.InName[t])
+                    if (match.InName[t] != onlyNameTerms)
                         continue;
 
                     int index = section.Start;
@@ -200,25 +242,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge
                     bestFound = found;
                 }
             }
-
-            var matchedTerms = new List<string>();
-            for (int t = 0; t < terms.Count; t++)
-            {
-                if (match.InName[t] || bestFound[t])
-                    matchedTerms.Add(terms[t]);
-            }
-
-            if (bestCenter < 0)
-                return new KnowledgePartialDetails(-1, 0, null, matchedTerms);
-
-            int line = 1;
-            for (int i = 0; i < bestCenter; i++)
-            {
-                if (content[i] == '\n')
-                    line++;
-            }
-
-            return new KnowledgePartialDetails(bestCenter, line, GetSectionHeading(content, bestSection), matchedTerms);
         }
 
         /// <summary>

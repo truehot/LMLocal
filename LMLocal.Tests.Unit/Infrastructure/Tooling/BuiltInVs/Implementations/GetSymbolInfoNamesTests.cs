@@ -112,6 +112,38 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public async Task SymbolNames_FilePathNotAString_IsTheSingleCallError()
+        {
+            var cache = new SearchResultCache();
+            CacheDefinitions(cache, "Alpha", ("A\\Alpha.cs", 1, 9));
+            var tool = Tool(cache);
+
+            var many = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = 123 });
+            var single = GetSymbolInfo.ExtractAndValidateParameters(new Dictionary<string, object> { ["symbol_name"] = "Alpha", ["file_path"] = 123 });
+
+            Assert.That(many.Success, Is.False);
+            Assert.That(many.Symbols, Is.Empty);
+            Assert.That(many.ErrorMessage, Does.Contain("file_path"));
+            Assert.That(many.ErrorMessage, Is.EqualTo(single.error));
+        }
+
+        [Test]
+        public async Task SymbolNames_EmptyOrNullFilePath_IsNoFilter()
+        {
+            var cache = new SearchResultCache();
+            CacheDefinitions(cache, "Alpha", ("A\\Alpha.cs", 1, 9));
+            var tool = Tool(cache);
+
+            foreach (object value in new object[] { null, "", new JValue(""), JValue.CreateNull() })
+            {
+                var result = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = value });
+
+                Assert.That(result.Success, Is.True, result.ErrorMessage);
+                Assert.That(result.Symbols.Single().Definitions.Single().EndLine, Is.EqualTo(9));
+            }
+        }
+
+        [Test]
         public async Task SymbolNames_ValidationError_IsTopLevelError()
         {
             var tool = Tool();

@@ -421,6 +421,10 @@ namespace LMLocal.Application.Chat
 
             if (parsed != null)
             {
+                string perFile = DescribeFileStatuses(parsed);
+                if (perFile != null)
+                    return perFile;
+
                 bool? success = parsed.Value<bool?>("success");
                 if (success == false)
                 {
@@ -436,6 +440,57 @@ namespace LMLocal.Application.Chat
             }
 
             return "ok, " + CountLines(body) + " lines";
+        }
+
+        /// <summary>
+        /// Verdict of a bulk write whose files[] carry a status (written, failed, not_attempted): the written files, so a
+        /// partial answer does not read as a plain failure. Null when the result has no such files or wrote none.
+        /// </summary>
+        private static string DescribeFileStatuses(JObject parsed)
+        {
+            if (!(parsed["files"] is JArray files) || files.Count == 0)
+                return null;
+
+            var written = new List<string>();
+            var failed = new List<string>();
+            var notAttempted = new List<string>();
+
+            foreach (JToken token in files)
+            {
+                if (!(token is JObject file))
+                    return null;
+
+                string path = file.Value<string>("file_path") ?? "?";
+                switch (file.Value<string>("status"))
+                {
+                    case "written":
+                        written.Add(path);
+                        break;
+                    case "failed":
+                        string error = file.Value<string>("error_message");
+                        failed.Add(string.IsNullOrEmpty(error) ? path : path + ": " + Shorten(error, 160));
+                        break;
+                    case "not_attempted":
+                        notAttempted.Add(path);
+                        break;
+                    default:
+                        return null;
+                }
+            }
+
+            if (written.Count == 0)
+                return null;
+
+            if (written.Count == files.Count)
+                return "ok: written " + string.Join(", ", written);
+
+            var parts = new List<string> { "written " + string.Join(", ", written) };
+            if (failed.Count > 0)
+                parts.Add("failed " + string.Join(", ", failed));
+            if (notAttempted.Count > 0)
+                parts.Add("not attempted " + string.Join(", ", notAttempted));
+
+            return "PARTIAL: " + string.Join("; ", parts);
         }
 
         private static string Quote(string value)

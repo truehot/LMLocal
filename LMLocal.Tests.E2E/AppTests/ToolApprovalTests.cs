@@ -25,7 +25,8 @@ public class ToolApprovalTests : AppTestBase
         string hostResult = "true",
         int hostDelayMs = 0,
         string? argumentsJson = null,
-        string? code = null)
+        string? code = null,
+        string? codeNote = null)
     {
         var setup = $"window.__approvalDisplay = '{display}'; " +
                     $"window.__approvalHostResult = {hostResult}; " +
@@ -34,6 +35,8 @@ public class ToolApprovalTests : AppTestBase
             setup += $" window.__approvalArguments = {JsonSerializer.Serialize(argumentsJson)};";
         if (code != null)
             setup += $" window.__approvalCode = {JsonSerializer.Serialize(code)};";
+        if (codeNote != null)
+            setup += $" window.__approvalCodeNote = {JsonSerializer.Serialize(codeNote)};";
 
         await Page.AddInitScriptAsync(setup);
         await GotoWithMockAsync("webview-mock-tool-approval.js");
@@ -289,6 +292,39 @@ public class ToolApprovalTests : AppTestBase
         await StartApprovalAsync(argumentsJson: "{\"path\":\"count-errors.cs\"}", code: "Console.WriteLine(1);");
 
         await Expect(Page.Locator($"{CardSelector} .tool-approval-code-details")).ToHaveTextAsync("path: count-errors.cs");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCard_ShowsTheActionAndTheSavedDestination()
+    {
+        await StartApprovalAsync(
+            argumentsJson: "{\"action\":\"run_and_save\",\"path\":\"count-lines.cs\"}",
+            code: "Console.WriteLine(1);",
+            codeNote: "Replaces the existing file 'count-lines.cs'.");
+
+        var details = Page.Locator($"{CardSelector} .tool-approval-code-details");
+        await Expect(details).ToContainTextAsync("action: run_and_save");
+        await Expect(details).ToContainTextAsync("save to: count-lines.cs");
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-code-note")).ToHaveTextAsync("Replaces the existing file 'count-lines.cs'.");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCard_WithoutANote_ShowsNoNoteLine()
+    {
+        await StartApprovalAsync(argumentsJson: "{\"action\":\"run\",\"path\":\"count.cs\"}", code: "Console.WriteLine(1);");
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-code-note")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task ScriptCard_OfASaveOnlyCall_SaysThatNothingRuns()
+    {
+        await StartApprovalAsync(argumentsJson: "{\"action\":\"save\",\"path\":\"hello.cs\"}", code: "Console.WriteLine(1);");
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-title")).ToHaveTextAsync("Save this C# script without running it?");
     }
 
     [Test]

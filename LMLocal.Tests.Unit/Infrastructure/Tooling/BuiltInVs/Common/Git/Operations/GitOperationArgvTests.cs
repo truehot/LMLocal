@@ -36,6 +36,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git.Operati
             return error;
         }
 
+        [TestCase("[123]", "Item 1 of 'paths' must be a string.")]
+        [TestCase("[\"a.cs\", false]", "Item 2 of 'paths' must be a string.")]
+        [TestCase("[[\"a.cs\"]]", "Item 1 of 'paths' must be a string.")]
+        [TestCase("{}", "Parameter 'paths' must be an array of strings.")]
+        public void Status_PathsNotStrings_IsRejectedBeforeGitRuns(string paths, string expected)
+        {
+            int callsBefore = _runner.Calls.Count;
+
+            string error = ParseError(new GitStatusOperation(), new Dictionary<string, object> { ["paths"] = JToken.Parse(paths) });
+
+            Assert.That(error, Is.EqualTo(expected));
+            Assert.That(_runner.Calls.Count, Is.EqualTo(callsBefore));
+        }
+
         [Test]
         public async Task Status_UsesPorcelainV2AndPathspecSeparator()
         {
@@ -213,6 +227,73 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git.Operati
                 });
 
             Assert.That(error, Does.Contain("cannot be combined"));
+        }
+
+        private static Dictionary<string, object> LineRange(string json)
+        {
+            return JObject.Parse("{\"line_range\": " + json + "}").ToObject<Dictionary<string, object>>();
+        }
+
+        [TestCase("null")]
+        [TestCase("{\"path\": \"src/Foo.cs\", \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": \" src/Foo.cs \", \"start_line\": \"3\", \"end_line\": \" 9 \"}")]
+        public void Log_LineRange_AbsentOrIntegerBounds_Parses(string json)
+        {
+            object request = new GitLogOperation().Parse(LineRange(json), out string error);
+
+            Assert.That(error, Is.Null);
+            Assert.That(request, Is.Not.Null);
+        }
+
+        [TestCase("{\"path\": {\"a\": 1}, \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": [\"src/Foo.cs\"], \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": 5, \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": true, \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": null, \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"path\": \"  \", \"start_line\": 3, \"end_line\": 9}")]
+        [TestCase("{\"start_line\": 3, \"end_line\": 9}")]
+        public void Log_LineRange_PathNotAString_IsRejectedWithoutThrowing(string json)
+        {
+            Assert.That(ParseError(new GitLogOperation(), LineRange(json)), Is.EqualTo("Parameter 'line_range.path' is required."));
+        }
+
+        [TestCase("3.0", "9")]
+        [TestCase("3", "9.0")]
+        [TestCase("3.5", "9")]
+        [TestCase("\"3.0\"", "9")]
+        [TestCase("null", "9")]
+        [TestCase("true", "9")]
+        [TestCase("2147483648", "9")]
+        [TestCase("3", "\"\"")]
+        public void Log_LineRange_BoundNotAnInteger_IsRejected(string start, string end)
+        {
+            string json = "{\"path\": \"src/Foo.cs\", \"start_line\": " + start + ", \"end_line\": " + end + "}";
+
+            Assert.That(ParseError(new GitLogOperation(), LineRange(json)), Is.EqualTo("Parameter 'line_range' needs integer start_line and end_line."));
+        }
+
+        [Test]
+        public void Log_LineRange_MissingBound_IsRejected()
+        {
+            Assert.That(ParseError(new GitLogOperation(), LineRange("{\"path\": \"src/Foo.cs\", \"start_line\": 3}")),
+                Is.EqualTo("Parameter 'line_range' needs integer start_line and end_line."));
+        }
+
+        [TestCase("0", "9")]
+        [TestCase("9", "3")]
+        [TestCase("1", "201")]
+        public void Log_LineRange_BoundsOutsideTheWindow_AreRejected(string start, string end)
+        {
+            string json = "{\"path\": \"src/Foo.cs\", \"start_line\": " + start + ", \"end_line\": " + end + "}";
+
+            Assert.That(ParseError(new GitLogOperation(), LineRange(json)), Is.EqualTo("line_range must have 1 <= start_line <= end_line and span at most 200 lines."));
+        }
+
+        [Test]
+        public void Log_LineRange_NotAnObject_IsRejected()
+        {
+            Assert.That(ParseError(new GitLogOperation(), new Dictionary<string, object> { ["line_range"] = "src/Foo.cs:3-9" }),
+                Is.EqualTo("Parameter 'line_range' must be an object with path, start_line and end_line."));
         }
 
         [Test]

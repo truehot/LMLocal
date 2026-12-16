@@ -132,6 +132,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         }
 
         [Test]
+        public void GetMetadata_NativeUnitTestProjectSubType_IsTestProject()
+        {
+            var file = Path.Combine(_root, "UnitTest1.vcxproj");
+            var content = "<Project><PropertyGroup Label=\"Globals\"><ProjectSubType>NativeUnitTestProject</ProjectSubType></PropertyGroup>" +
+                          "<PropertyGroup><ConfigurationType>DynamicLibrary</ConfigurationType></PropertyGroup></Project>";
+            File.WriteAllText(file, content);
+            var (Language, TargetFramework, IsNativeTestProject) = ProjectMetadataProvider.GetMetadata(file);
+
+            Assert.That(Language, Is.EqualTo("C++"));
+            Assert.That(TargetFramework, Is.EqualTo("Unknown"));
+            Assert.That(IsNativeTestProject, Is.True);
+        }
+
+        [Test]
         public void GetMetadata_UseNativeUnitTest_False_IsNotTestProject()
         {
             var file = Path.Combine(_root, "NativeNoTest.vcxproj");
@@ -141,6 +155,46 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(Language, Is.EqualTo("C++"));
             Assert.That(IsNativeTestProject, Is.False);
+        }
+
+        [Test]
+        public void GetMetadata_GoogleTestReference_IsTestProject()
+        {
+            var file = Path.Combine(_root, "GoogleTests.vcxproj");
+            var content = "<Project><ItemGroup><PackageReference Include=\"Microsoft.googletest\" Version=\"1.14.0\" /></ItemGroup>" +
+                          "<PropertyGroup><ConfigurationType>Application</ConfigurationType></PropertyGroup></Project>";
+            File.WriteAllText(file, content);
+
+            var (Language, TargetFramework, IsNativeTestProject) = ProjectMetadataProvider.GetMetadata(file);
+
+            Assert.That(Language, Is.EqualTo("C++"));
+            Assert.That(TargetFramework, Is.EqualTo("Unknown"));
+            Assert.That(IsNativeTestProject, Is.True);
+        }
+
+        [Test]
+        public void GetMetadata_CppUnitTestFrameworkReference_IsTestProject()
+        {
+            var file = Path.Combine(_root, "NativeTests.vcxproj");
+            var content = "<Project><PropertyGroup><ConfigurationType>DynamicLibrary</ConfigurationType></PropertyGroup>" +
+                          "<ItemDefinitionGroup><AdditionalDependencies>CppUnitTestFramework.lib</AdditionalDependencies></ItemDefinitionGroup></Project>";
+            File.WriteAllText(file, content);
+
+            var (Language, _, IsNativeTestProject) = ProjectMetadataProvider.GetMetadata(file);
+
+            Assert.That(Language, Is.EqualTo("C++"));
+            Assert.That(IsNativeTestProject, Is.True);
+        }
+
+        [Test]
+        public void GetMetadata_PlainCppApplicationWithTestInItsName_IsNotTestProject()
+        {
+            var file = Path.Combine(_root, "ContestApp.vcxproj");
+            File.WriteAllText(file, "<Project><PropertyGroup><ConfigurationType>Application</ConfigurationType></PropertyGroup></Project>");
+
+            var (_, _, IsNativeTestProject) = ProjectMetadataProvider.GetMetadata(file);
+
+            Assert.That(IsNativeTestProject, Is.False, "a test-like project name is not a test framework reference");
         }
     }
 }

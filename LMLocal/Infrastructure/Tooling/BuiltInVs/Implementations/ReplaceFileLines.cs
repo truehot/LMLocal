@@ -12,7 +12,7 @@ using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -135,7 +135,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 object editsObj = null;
                 parameters?.TryGetValue(EditsParameter, out editsObj);
-                if (!LiteralListParameter.IsMissing(editsObj))
+                if (!ToolParameter.IsMissing(editsObj))
                     return await ReplaceManyAsync(parameters, editsObj, cancellationToken).ConfigureAwait(false);
 
                 var (filePath, startLine, oldLinesText, newLinesText, error) = ExtractAndValidateParameters(parameters);
@@ -432,7 +432,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters == null)
                 return (null, null, null, "Parameters cannot be null.");
 
-            if (!parameters.TryGetValue("file_path", out object filePathObj) || !(filePathObj is string filePath) || string.IsNullOrWhiteSpace(filePath))
+            if (ToolParameter.ReadString(parameters, "file_path", out string filePath) != ParameterStatus.Valid || string.IsNullOrWhiteSpace(filePath))
                 return (null, null, null, "file_path parameter is required and must be a string.");
 
             string shapeError = $"Parameter '{EditsParameter}' must be an array of objects {{start_line, old_lines, new_lines}}.";
@@ -444,12 +444,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 try
                 {
-                    editsObj = JToken.Parse(text);
+                    editsObj = ToolParameter.ParseJsonArray(text);
                 }
                 catch (JsonException)
                 {
                     return (null, null, null, shapeError);
                 }
+
+                // The keys and markers of a serialized array were invisible to the guard that ran before parsing.
+                string parsedRejection = PrunedContentGuard.ValidateValue(editsObj);
+                if (parsedRejection != null)
+                    return (null, null, null, parsedRejection);
             }
 
             if (!(editsObj is IEnumerable items) || editsObj is string || editsObj is JObject)
@@ -459,7 +464,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             var notes = new List<string>();
 
             bool hasTopLevel = new[] { "start_line", "old_lines", "new_lines" }
-                .Any(k => parameters.TryGetValue(k, out object v) && !LiteralListParameter.IsMissing(v));
+                .Any(k => parameters.TryGetValue(k, out object v) && !ToolParameter.IsMissing(v));
             if (hasTopLevel && IsEmptyText(parameters, "old_lines") && IsEmptyText(parameters, "new_lines"))
             {
                 notes.Add($"Top-level start_line/old_lines/new_lines were ignored: old_lines and new_lines are empty there; only '{EditsParameter}' was applied.");
@@ -498,17 +503,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             var edits = new List<EditRequest>(entries.Count);
             foreach (var (label, values) in entries)
             {
-                if (!values.TryGetValue("start_line", out object startObj) || !TryParseInt(startObj, out int startLine) || startLine < 1)
+                if (ToolParameter.ReadInt(values, "start_line", out int startLine, 1, int.MaxValue) != ParameterStatus.Valid)
                     return (null, null, null, $"{label}: start_line is required and must be an integer >= 1.");
 
-                if (!values.TryGetValue("old_lines", out object oldObj) || !(UnwrapString(oldObj) is string oldLines) || oldLines.Length == 0)
+                if (ToolParameter.ReadString(values, "old_lines", out string oldLines) != ParameterStatus.Valid || oldLines.Length == 0)
                 {
-                    if (values.TryGetValue("new_lines", out object insertObj) && UnwrapString(insertObj) is string insertText && insertText.Length > 0)
+                    if (ToolParameter.ReadString(values, "new_lines", out string insertText) == ParameterStatus.Valid && insertText.Length > 0)
                         return (null, null, null, $"{label}: old_lines is empty but new_lines is set. To insert lines, put the line before (or after) the insertion point in old_lines and repeat it in new_lines.");
                     return (null, null, null, $"{label}: old_lines is required and must be a non-empty string.");
                 }
 
-                if (!values.TryGetValue("new_lines", out object newObj) || !(UnwrapString(newObj) is string newLines))
+                if (ToolParameter.ReadString(values, "new_lines", out string newLines) != ParameterStatus.Valid)
                     return (null, null, null, $"{label}: new_lines is required and must be a string (empty to delete the lines).");
 
                 var duplicateOf = edits.FirstOrDefault(e => e.StartLine == startLine
@@ -526,11 +531,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return (filePath, edits, notes.Count == 0 ? null : string.Join(" ", notes), null);
         }
 
-        private static object UnwrapString(object value) => value is JValue jv ? jv.Value : value;
-
         /// <summary>Absent, null or an empty string.</summary>
         private static bool IsEmptyText(Dictionary<string, object> parameters, string key) =>
-            !parameters.TryGetValue(key, out object value) || UnwrapString(value) == null || (UnwrapString(value) is string text && text.Length == 0);
+            !parameters.TryGetValue(key, out object value) || ToolParameter.IsMissing(value) || (ToolParameter.Unwrap(value) is string text && text.Length == 0);
 
         /// <summary>
         /// Applies all edits of one file from the same read: every edit is resolved first, then they are written bottom-up
@@ -834,7 +837,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>
-        /// Diagnoses the known "JSON escape confusion" failure: old_lines was passed with one extra level of JSON string escaping (e.g. <c>\"</c> for <c>"</c>), so it does not match the file. 
+        /// Diagnoses the known "JSON escape confusion" failure: old_lines was passed with one extra level of JSON string escaping (e.g. <c>\"</c> for <c>"</c>), so it does not match the file. Checks the whole block first, then how far the unescaped text matches the file and where it first differs.
         /// </summary>
         private ReplaceLinesResponse DiagnoseJsonEscapedOldLines(
             ReplaceLinesResponse notFound, string[] fileLines, string oldLinesText, int startLine, string filePath, string absolutePath)
@@ -845,6 +848,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return null;
 
             string[] unescapedLines = LineSplitter.Split(unescaped);
+            if (unescapedLines.Length == 0)
+                return null;
+
             long requiredTotalLines = (long)(startLine - 1) + unescapedLines.Length;
             if (requiredTotalLines - fileLines.Length > LineMatcher.MaxPaddingLines)
                 return null;
@@ -854,20 +860,65 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 probeLines.Add("");
 
             var (foundLine, _, _, _, probeError, _) = ResolveStartLine(probeLines, unescapedLines, startLine, filePath);
-            if (probeError != null)
+            if (probeError == null)
+            {
+                InternalLogger.Warn(
+                    $"replace_file_lines: old_lines for '{absolutePath}' looks JSON-escaped; it matches line {foundLine} only after unescaping. Nothing written.");
+
+                var escaped = MatchFailure(
+                    filePath,
+                    $"old_lines looks JSON-escaped: it matches the file at line {foundLine} only after removing one level of escaping " +
+                    "(\\\" -> \", \\\\ -> \\, \\n -> newline). Nothing was written. Resend old_lines AND new_lines as raw source text " +
+                    "without JSON escaping; the candidate below is the real file text at that location.",
+                    ToCandidates(probeLines, new List<int> { foundLine }, unescapedLines.Length));
+                escaped.OldLinesJsonEscaped = true;
+                return escaped;
+            }
+
+            if (!probeError.IsNotFound)
                 return null;
 
-            InternalLogger.Warn(
-                $"replace_file_lines: old_lines for '{absolutePath}' looks JSON-escaped; it matches line {foundLine} only after unescaping. Nothing written.");
+            return DiagnosePartiallyJsonEscapedOldLines(fileLines, oldLinesText, unescaped, unescapedLines, startLine, filePath, absolutePath);
+        }
 
-            var escaped = MatchFailure(
+        /// <summary>
+        /// Diagnoses old_lines that matches the file only after one level of JSON escaping is removed up to a reported column: the unescaped text must match the file at least <see cref="JsonEscapes.MinPartialAdvantage"/> characters further than the text as sent.
+        /// </summary>
+        private ReplaceLinesResponse DiagnosePartiallyJsonEscapedOldLines(
+            string[] fileLines, string oldLinesText, string unescaped, string[] unescapedLines, int startLine, string filePath, string absolutePath)
+        {
+            var linesList = new List<string>(fileLines);
+            var positions = new List<int> { startLine };
+            positions.AddRange(LineMatcher.FindMatches(linesList, unescapedLines[0], startLine));
+            positions.AddRange(LineMatcher.FindMatchesCanonical(linesList, unescapedLines[0], startLine));
+
+            JsonEscapePartialMatch partial = JsonEscapes.FindPartialMatch(linesList, oldLinesText, unescaped, startLine, positions);
+            if (partial == null)
+                return null;
+
+            string location;
+            string logged;
+            if (partial.PastEndOfFile)
+            {
+                location = $"the block at line {partial.Position} matches the file up to line {partial.Line}, where the file ends ({partial.FileLineCount} line(s)) and old_lines has more";
+                logged = $"up to line {partial.Line}, where the file ends";
+            }
+            else
+            {
+                location = $"the block at line {partial.Position} matches the file up to line {partial.Line} column {partial.Column}, where the file has {partial.FileChar} and old_lines has {partial.UnescapedChar}";
+                logged = $"up to line {partial.Line} column {partial.Column}";
+            }
+
+            InternalLogger.Warn(
+                $"replace_file_lines: old_lines for '{absolutePath}' looks JSON-escaped; after removing one level of escaping it matches the file {logged}. Nothing written.");
+
+            var response = MatchFailure(
                 filePath,
-                $"old_lines looks JSON-escaped: it matches the file at line {foundLine} only after removing one level of escaping " +
-                "(\\\" -> \", \\\\ -> \\, \\n -> newline). Nothing was written. Resend old_lines AND new_lines as raw source text " +
-                "without JSON escaping; the candidate below is the real file text at that location.",
-                ToCandidates(probeLines, new List<int> { foundLine }, unescapedLines.Length));
-            escaped.OldLinesJsonEscaped = true;
-            return escaped;
+                $"old_lines looks JSON-escaped: after removing one level of escaping (\\\" -> \", \\\\ -> \\, \\n -> newline) {location}. " +
+                "Nothing was written. Resend old_lines AND new_lines as raw source text without JSON escaping; the candidate below is the real file text at that location.",
+                ToCandidates(linesList, new List<int> { partial.Position }, unescapedLines.Length));
+            response.OldLinesJsonEscaped = true;
+            return response;
         }
 
         /// <summary>
@@ -1061,28 +1112,27 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters == null)
                 return (null, 0, null, null, "Parameters cannot be null.");
 
-            if (!parameters.TryGetValue("file_path", out object filePathObj) || !(filePathObj is string filePath))
+            if (ToolParameter.ReadString(parameters, "file_path", out string filePath) != ParameterStatus.Valid)
                 return (null, 0, null, null, "file_path parameter is required and must be a string.");
 
-            if (!parameters.TryGetValue("start_line", out object startObj) || !TryParseInt(startObj, out int startLine))
+            ParameterStatus startStatus = ToolParameter.ReadInt(parameters, "start_line", out int startLine, 1, int.MaxValue);
+            if (startStatus == ParameterStatus.Missing || startStatus == ParameterStatus.InvalidType)
                 return (null, 0, null, null, "start_line parameter is required and must be an integer.");
 
-            if (!parameters.TryGetValue("old_lines", out object oldLinesObj) || !(oldLinesObj is string oldLines))
+            if (ToolParameter.ReadString(parameters, "old_lines", out string oldLines) != ParameterStatus.Valid)
                 return (null, 0, null, null, "old_lines parameter is required and must be a string.");
 
             if (string.IsNullOrEmpty(oldLines))
                 return (null, 0, null, null, "old_lines must not be empty.");
 
-            if (!parameters.TryGetValue("new_lines", out object newLinesObj) || !(newLinesObj is string newLines))
+            if (ToolParameter.ReadString(parameters, "new_lines", out string newLines) != ParameterStatus.Valid)
                 return (null, 0, null, null, "new_lines parameter is required and must be a string.");
 
-            if (startLine < 1)
+            if (startStatus == ParameterStatus.OutOfRange)
                 return (null, 0, null, null, "start_line must be >= 1.");
 
             return (filePath, startLine, oldLines, newLines, null);
         }
-
-        private static bool TryParseInt(object value, out int result) => int.TryParse(value?.ToString(), out result);
 
         /// <summary>
         /// Ordinal comparison of the file range the call would rewrite with the lines the model sent.
@@ -1164,7 +1214,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             object editsObj = null;
             parameters?.TryGetValue(EditsParameter, out editsObj);
-            if (!LiteralListParameter.IsMissing(editsObj))
+            if (!ToolParameter.IsMissing(editsObj))
             {
                 var (_, edits, _, error) = ExtractEdits(parameters, editsObj);
                 return error == null
@@ -1337,7 +1387,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string[] InvisibleCharacters { get; set; }
 
         /// <summary>
-        /// Set when old_lines did not match but matched exactly one location after removing one level of JSON escaping.
+        /// Set when old_lines did not match but matches, fully or up to a reported column, after removing one level of JSON escaping.
         /// </summary>
         [JsonProperty("old_lines_json_escaped", NullValueHandling = NullValueHandling.Ignore)]
         public bool? OldLinesJsonEscaped { get; set; }
@@ -1401,6 +1451,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         [JsonProperty("syntax_errors", NullValueHandling = NullValueHandling.Ignore)]
         public string[] SyntaxErrors { get; set; }
 
+        /// <summary>Set when old_lines did not match but matches, fully or up to a reported column, after removing one level of JSON escaping.</summary>
         [JsonProperty("old_lines_json_escaped", NullValueHandling = NullValueHandling.Ignore)]
         public bool? OldLinesJsonEscaped { get; set; }
 

@@ -18,7 +18,7 @@ using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 {
-    /// <summary>Read-only window on what the scripts of this chat produced: the saved scripts of the configured folder and the scratch files of the session. Never runs anything and needs no confirmation card.</summary>
+    /// <summary>Read-only window on the saved scripts of the configured folder, the script API and the scratch files of the session. Never runs anything and needs no confirmation card.</summary>
     internal sealed class ScriptFiles : IBuiltInTool, IBuiltInToolAvailability
     {
         internal const string Name = "script_files";
@@ -28,12 +28,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         internal const string StartLineParameter = "start_line";
         internal const string EndLineParameter = "end_line";
         internal const string FilterParameter = "filter";
+        internal const string LimitParameter = "limit";
+        internal const string OffsetParameter = "offset";
+        internal const string SectionParameter = "section";
 
         internal const string ListScriptsAction = "list_scripts";
+        internal const string DescribeScriptAction = "describe_script";
         internal const string GetScriptAction = "get_script";
         internal const string ListScratchAction = "list_scratch";
         internal const string ReadScratchAction = "read_scratch";
         internal const string ListFoldersAction = "list_folders";
+        internal const string GetApiAction = "get_api";
+
+        /// <summary>Scripts one listing returns when the call names no limit.</summary>
+        internal const int DefaultListLimit = 50;
+
+        /// <summary>Most scripts one listing may return; a bigger catalogue is read page by page.</summary>
+        internal const int MaxListLimit = 100;
 
         /// <summary>Lines returned when end_line is omitted.</summary>
         internal const int DefaultWindowLines = 200;
@@ -68,7 +79,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>Characters of one line a filter searches.</summary>
         internal const int MaxSearchedLineChars = 1000000;
 
-        private static readonly string[] Actions = { ListScriptsAction, GetScriptAction, ListScratchAction, ReadScratchAction, ListFoldersAction };
+        private static readonly string[] Actions = { ListScriptsAction, DescribeScriptAction, GetScriptAction, ListFoldersAction, ListScratchAction, ReadScratchAction, GetApiAction };
 
         private readonly IScriptsConfigManager _config;
         private readonly IScriptSandbox _sandbox;
@@ -92,10 +103,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string ToolName => Name;
 
+        /// <summary>Reads the header of one listed file; replaced in tests to see which files a page reads.</summary>
+        internal Func<string, ScriptHeader> HeaderReader { get; set; } = ScriptLibrary.ReadHeaderOfFile;
+
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
         /// <summary>
-        /// Offered together with run_csharp_script only: scripts are switched on, write tools are on (as run_csharp_script
+        /// Offered together with csharp_script only: scripts are switched on, write tools are on (as csharp_script
         /// needs) and the sandbox check of this Visual Studio session has not failed.
         /// </summary>
         public bool IsAvailable =>
@@ -117,16 +131,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 Name = ToolName,
                 Description =
-                    "Lists and reads what the C# scripts of this chat produced and shows the folders a script may read; nothing is executed and no confirmation is needed. " +
-                    "Actions:\n" +
-                    "- 'list_scripts': the saved .cs scripts of the scripts folder configured in the C# Scripts settings, with their size and first comment line; " +
-                    "the names are what run_csharp_script takes as 'path'.\n" +
-                    "- 'get_script': the source of one saved script, in [line, text] pairs.\n" +
-                    "- 'list_scratch': the files the scripts of this chat saved in its scratch folder (newest first).\n" +
-                    "- 'read_scratch': lines or filtered matches of one scratch file, such as the full output of a script. " +
-                    "Use it instead of read_file_lines for a file name a script reported as written to scratch.\n" +
-                    "- 'list_folders': the read-only folders of the C# Scripts settings with their alias, what each one holds, how many files it has, their types " +
-                    "and the newest examples; Files.* of a script reads them as \"alias:relative/path\".",
+                    "Discover saved C# scripts, read results and get API documentation.\n" +
+                    "- 'list_scripts': saved scripts with short descriptions.\n" +
+                    "- 'describe_script': parameters, defaults and usage examples.\n" +
+                    "- 'get_script': script source code.\n" +
+                    "- 'list_folders': read-only folders and aliases.\n" +
+                    "- 'list_scratch': files produced by scripts in this session.\n" +
+                    "- 'read_scratch': read or filter a result file.\n" +
+                    "- 'get_api': API reference and examples. Choose a section (" + string.Join(", ", ScriptApiHelp.Sections) + ") or omit it for an overview.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -140,7 +152,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         [NameParameter] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Required for get_script and read_scratch: the path of a script inside the scripts folder, or the name of a scratch file; a 'scratch:' prefix as reported in scratch_written is accepted."
+                            Description = "Required for describe_script, get_script and read_scratch: the path of a script inside the scripts folder, or the name of a scratch file; a 'scratch:' prefix as reported in scratch_written is accepted."
                         },
                         [StartLineParameter] = new ToolDetails
                         {
@@ -156,6 +168,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         {
                             Type = "string",
                             Description = "Only for read_scratch: return the lines containing this text (case-insensitive) with their line numbers instead of a window."
+                        },
+                        [LimitParameter] = new ToolDetails
+                        {
+                            Type = "integer",
+                            Description = $"Only for list_scripts: how many scripts one page returns, {DefaultListLimit} by default and at most {MaxListLimit}."
+                        },
+                        [OffsetParameter] = new ToolDetails
+                        {
+                            Type = "integer",
+                            Description = "Only for list_scripts: how many scripts of the catalogue to skip; start at 0 and continue with 'next_offset' while 'has_more' is true."
+                        },
+                        [SectionParameter] = new ToolDetails
+                        {
+                            Type = "string",
+                            Description = "Only for get_api: one of " + string.Join(", ", ScriptApiHelp.Sections) + "; without it the overview is returned."
                         }
                     },
                     Required = new List<string> { ActionParameter }
@@ -176,10 +203,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!list.Success)
                     return "Reading script files failed: " + list.ErrorMessage;
 
-                return list.Configured
-                    ? $"Listed {list.Scripts.Count} saved {Pluralizer.Pluralize(list.Scripts.Count, "script", "scripts")}."
-                    : "No saved scripts folder is configured.";
+                if (!list.Configured)
+                    return "No saved scripts folder is configured.";
+
+                string more = list.HasMore ? $", more from offset {list.NextOffset}" : string.Empty;
+                return $"Listed {list.Scripts.Count} saved {Pluralizer.Pluralize(list.Scripts.Count, "script", "scripts")}{more}.";
             }
+
+            if (result is DescribeResponse describe)
+            {
+                if (!describe.Success)
+                    return "Reading script files failed: " + describe.ErrorMessage;
+
+                return describe.HasMetadata
+                    ? $"Described '{describe.Name}' with {describe.Parameters.Count} {Pluralizer.Pluralize(describe.Parameters.Count, "parameter", "parameters")}."
+                    : $"Described '{describe.Name}': it has no header.";
+            }
+
+            if (result is ApiResponse api)
+                return api.Success ? $"Read the script API reference ({api.Section ?? "overview"})." : "Reading script files failed: " + api.ErrorMessage;
 
             if (result is FoldersResponse folders)
             {
@@ -223,7 +265,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 switch (action)
                 {
                     case ListScriptsAction:
-                        return ListSavedScripts(config, solutionDirectory, cancellationToken);
+                        return ListSavedScripts(parameters, config, solutionDirectory, cancellationToken);
+                    case DescribeScriptAction:
+                        return DescribeSavedScript(parameters, config, solutionDirectory);
                     case GetScriptAction:
                         return ReadSavedScript(parameters, config, solutionDirectory, cancellationToken);
                     case ListScratchAction:
@@ -232,6 +276,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         return ReadScratchFile(parameters, config, cancellationToken);
                     case ListFoldersAction:
                         return ListReadFolders(config, cancellationToken);
+                    case GetApiAction:
+                        return ReadApiReference(parameters, config);
                     default:
                         return Failure($"Unknown action '{action}'; use one of: {string.Join(", ", Actions)}.");
                 }
@@ -246,7 +292,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
-        private object ListSavedScripts(ScriptsConfigFile config, string solutionDirectory, CancellationToken cancellationToken)
+        private object ListSavedScripts(Dictionary<string, object> parameters, ScriptsConfigFile config, string solutionDirectory, CancellationToken cancellationToken)
         {
             string configured = (config.ScriptFolder ?? string.Empty).Trim();
 
@@ -265,10 +311,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (error != null)
                 return ListFailure(error);
 
+            int limit = GitParams.GetInt(parameters, LimitParameter, DefaultListLimit, 1, MaxListLimit, out string limitError);
+            if (limitError != null)
+                return ListFailure(limitError);
+
+            int offset = GitParams.GetInt(parameters, OffsetParameter, 0, 0, int.MaxValue, out string offsetError);
+            if (offsetError != null)
+                return ListFailure(offsetError);
+
             if (folder == null)
                 return new ListResponse { Success = true, Configured = true, Folder = configured, Scripts = new List<ScriptEntry>() };
 
-            List<ScriptFileInfo> scripts = ScriptLibrary.ListScripts(folder, cancellationToken, out bool truncated);
+            List<string> names = ScriptLibrary.ListScriptPaths(folder, cancellationToken, out bool truncated);
+            List<string> page = names.Skip(offset).Take(limit).ToList();
+            bool hasMore = offset + page.Count < names.Count;
 
             return new ListResponse
             {
@@ -276,15 +332,136 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Configured = true,
                 Folder = configured,
                 Truncated = truncated,
-                Scripts = scripts
-                    .Select(file => new ScriptEntry
-                    {
-                        Name = file.Name,
-                        SizeBytes = file.SizeBytes,
-                        ModifiedUtc = file.ModifiedUtc,
-                        Summary = file.Summary
-                    })
-                    .ToList()
+                Total = names.Count,
+                HasMore = hasMore,
+                NextOffset = hasMore ? offset + page.Count : (int?)null,
+                Scripts = page.Select(name => DescribeSummary(folder, name, cancellationToken)).ToList()
+            };
+        }
+
+        /// <summary>One line of the catalogue: the path and what the script says about itself, without XML, source or parameters; only the page is read.</summary>
+        private ScriptEntry DescribeSummary(string folder, string name, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string fullPath = Path.Combine(folder, name.Replace('/', Path.DirectorySeparatorChar));
+            ScriptHeader header = HeaderReader(fullPath);
+
+            return new ScriptEntry
+            {
+                Name = name,
+                Summary = ScriptMetadataParser.CollapseSummary(header.Summary, ScriptLibrary.MaxSummaryChars),
+                HeaderError = header.Error == null ? null : $"line {header.ErrorLine}: {header.Error}"
+            };
+        }
+
+        /// <summary>What one script declares: its summary, arguments, result and ready calls, built without running or compiling it.</summary>
+        private object DescribeSavedScript(Dictionary<string, object> parameters, ScriptsConfigFile config, string solutionDirectory)
+        {
+            string name = GitParams.GetString(parameters, NameParameter);
+            if (name == null)
+                return DescribeFailure($"'{NameParameter}' is required: the path of a .cs script inside the saved scripts folder.");
+
+            string configured = (config.ScriptFolder ?? string.Empty).Trim();
+            if (configured.Length == 0)
+                return DescribeFailure("No saved scripts folder is configured in the C# Scripts settings.");
+
+            string folder = ScriptLibrary.ResolveFolder(configured, solutionDirectory, out string folderError);
+            if (folderError != null)
+                return DescribeFailure(folderError);
+
+            if (folder == null)
+                return DescribeFailure($"The saved scripts folder '{configured}' was not found in the open solution.");
+
+            FileStream stream = ScriptLibrary.OpenScript(folder, name, out string normalizedName, out string openError);
+            if (stream == null)
+                return DescribeFailure(openError);
+
+            ScriptHeader header;
+            long sizeBytes;
+            using (stream)
+            {
+                sizeBytes = stream.Length;
+                header = ScriptLibrary.ReadHeader(stream);
+            }
+
+            var response = new DescribeResponse
+            {
+                Success = true,
+                Name = normalizedName,
+                Summary = header.HasMetadata
+                    ? ScriptMetadataParser.CollapseWhitespace(header.Summary)
+                    : ScriptMetadataParser.CollapseSummary(header.Summary, ScriptLibrary.MaxSummaryChars),
+                HasMetadata = header.HasMetadata,
+                SizeBytes = sizeBytes,
+                ModifiedUtc = ModifiedUtcOf(folder, normalizedName)
+            };
+
+            if (!header.HasMetadata)
+            {
+                response.Note = header.Error != null
+                    ? $"The header of '{normalizedName}' cannot be used (line {header.ErrorLine}): {header.Error} Read the source with action 'get_script'."
+                    : $"'{normalizedName}' has no header, so its arguments are plain strings; action 'get_script' shows the source and 'get_api' section 'authoring' the template of a header.";
+                return response;
+            }
+
+            foreach (ScriptParameter parameter in header.Metadata.Parameters)
+            {
+                response.Parameters.Add(new ParameterEntry
+                {
+                    Index = parameter.Index,
+                    Name = parameter.Name,
+                    Type = parameter.Type,
+                    Required = parameter.Required,
+                    Default = parameter.HasDefault ? parameter.Default ?? string.Empty : null,
+                    Description = parameter.Description
+                });
+            }
+
+            response.Returns = header.Metadata.Returns;
+
+            foreach (ScriptExample example in header.Metadata.Examples)
+            {
+                ScriptArguments.TryBind(header.Metadata, example.Args, out List<string> args, out string _);
+                response.Examples.Add(new ExampleEntry { Action = ScriptPreparer.RunAction, Path = normalizedName, Args = args });
+            }
+
+            return response;
+        }
+
+        private static DateTime? ModifiedUtcOf(string folder, string name)
+        {
+            try
+            {
+                return File.GetLastWriteTimeUtc(Path.Combine(folder, name.Replace('/', Path.DirectorySeparatorChar)));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The script API reference: the overview or one section, with the limits of the current settings.</summary>
+        private object ReadApiReference(Dictionary<string, object> parameters, ScriptsConfigFile config)
+        {
+            string section = GitParams.GetString(parameters, SectionParameter);
+
+            if (section != null && !ScriptApiHelp.IsSection(section))
+            {
+                return new ApiResponse
+                {
+                    Success = false,
+                    Sections = ScriptApiHelp.Sections.ToList(),
+                    ErrorMessage = $"Unknown section '{section}'; use one of: {string.Join(", ", ScriptApiHelp.Sections)}."
+                };
+            }
+
+            return new ApiResponse
+            {
+                Success = true,
+                Section = section?.ToLowerInvariant(),
+                Sections = ScriptApiHelp.Sections.ToList(),
+                Text = ScriptApiHelp.Get(section, config)
             };
         }
 
@@ -544,7 +721,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>The window of get_script and read_scratch; a window wider than the limit is cut to its first lines.</summary>
-        private static string ReadRange(Dictionary<string, object> parameters, out int startLine, out int endLine)
+        internal static string ReadRange(Dictionary<string, object> parameters, out int startLine, out int endLine)
         {
             startLine = 1;
             endLine = DefaultWindowLines;
@@ -553,7 +730,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (startError != null)
                 return startError;
 
-            int end = GitParams.GetInt(parameters, EndLineParameter, start + DefaultWindowLines - 1, 1, int.MaxValue, out string endError);
+            int defaultEnd = (int)Math.Min((long)start + DefaultWindowLines - 1, int.MaxValue);
+            int end = GitParams.GetInt(parameters, EndLineParameter, defaultEnd, 1, int.MaxValue, out string endError);
             if (endError != null)
                 return endError;
 
@@ -561,7 +739,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return $"'{EndLineParameter}' must be at or after '{StartLineParameter}'.";
 
             startLine = start;
-            endLine = Math.Min(end, start + MaxWindowLines - 1);
+            endLine = (int)Math.Min((long)end, (long)start + MaxWindowLines - 1);
             return null;
         }
 
@@ -696,6 +874,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static object Failure(string message) => new TextResponse { Success = false, ErrorMessage = message, Lines = new List<object[]>() };
 
+        private static object DescribeFailure(string message) => new DescribeResponse { Success = false, ErrorMessage = message };
+
         private static object ListFailure(string message) => new ListResponse { Success = false, ErrorMessage = message, Scripts = new List<ScriptEntry>() };
 
         private sealed class Window
@@ -724,7 +904,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             [JsonProperty("scripts", NullValueHandling = NullValueHandling.Ignore)]
             public List<ScriptEntry> Scripts { get; set; }
 
-            /// <summary>True when the folder holds more scripts than the answer lists.</summary>
+            /// <summary>Scripts of the whole catalogue, whatever the page carries.</summary>
+            [JsonProperty("total", NullValueHandling = NullValueHandling.Ignore)]
+            public int? Total { get; set; }
+
+            /// <summary>True when the catalogue has more scripts after this page.</summary>
+            [JsonProperty("has_more", DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool HasMore { get; set; }
+
+            /// <summary>Value of <c>offset</c> for the next page; null with the last page.</summary>
+            [JsonProperty("next_offset", NullValueHandling = NullValueHandling.Ignore)]
+            public int? NextOffset { get; set; }
+
+            /// <summary>True when the walk of the folder hit its own safety limit, so the catalogue itself is cut.</summary>
             [JsonProperty("truncated", DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool Truncated { get; set; }
 
@@ -735,20 +927,112 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             public string ErrorMessage { get; set; }
         }
 
-        /// <summary>One saved script of <c>list_scripts</c>.</summary>
+        /// <summary>One saved script of <c>list_scripts</c>: its path and the one line that says what it does.</summary>
         public sealed class ScriptEntry
         {
             [JsonProperty("name")]
             public string Name { get; set; }
 
-            [JsonProperty("size_bytes")]
-            public long SizeBytes { get; set; }
+            [JsonProperty("summary", NullValueHandling = NullValueHandling.Ignore)]
+            public string Summary { get; set; }
 
-            [JsonProperty("modified_utc")]
-            public DateTime ModifiedUtc { get; set; }
+            /// <summary>Set when the file has a header that cannot be used; the file itself stays readable with <c>get_script</c>.</summary>
+            [JsonProperty("header_error", NullValueHandling = NullValueHandling.Ignore)]
+            public string HeaderError { get; set; }
+        }
+
+        /// <summary>Answer of <c>describe_script</c>.</summary>
+        public sealed class DescribeResponse
+        {
+            [JsonProperty("success")]
+            public bool Success { get; set; }
+
+            [JsonProperty("name", NullValueHandling = NullValueHandling.Ignore)]
+            public string Name { get; set; }
 
             [JsonProperty("summary", NullValueHandling = NullValueHandling.Ignore)]
             public string Summary { get; set; }
+
+            /// <summary>False for a script without a header: the arguments are then plain strings and nothing describes them.</summary>
+            [JsonProperty("has_metadata", DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool HasMetadata { get; set; }
+
+            [JsonProperty("parameters", NullValueHandling = NullValueHandling.Ignore)]
+            public List<ParameterEntry> Parameters { get; set; } = new List<ParameterEntry>();
+
+            [JsonProperty("returns", NullValueHandling = NullValueHandling.Ignore)]
+            public string Returns { get; set; }
+
+            [JsonProperty("examples", NullValueHandling = NullValueHandling.Ignore)]
+            public List<ExampleEntry> Examples { get; set; } = new List<ExampleEntry>();
+
+            [JsonProperty("size_bytes", NullValueHandling = NullValueHandling.Ignore)]
+            public long? SizeBytes { get; set; }
+
+            [JsonProperty("modified_utc", NullValueHandling = NullValueHandling.Ignore)]
+            public DateTime? ModifiedUtc { get; set; }
+
+            [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+            public string Note { get; set; }
+
+            [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
+            public string ErrorMessage { get; set; }
+        }
+
+        /// <summary>One positional argument of <c>describe_script</c>; <see cref="Default"/> is set only when the header has one.</summary>
+        public sealed class ParameterEntry
+        {
+            [JsonProperty("index")]
+            public int Index { get; set; }
+
+            [JsonProperty("name")]
+            public string Name { get; set; }
+
+            [JsonProperty("type")]
+            public string Type { get; set; }
+
+            [JsonProperty("required")]
+            public bool Required { get; set; }
+
+            [JsonProperty("default", NullValueHandling = NullValueHandling.Ignore)]
+            public string Default { get; set; }
+
+            [JsonProperty("description", NullValueHandling = NullValueHandling.Ignore)]
+            public string Description { get; set; }
+        }
+
+        /// <summary>A ready call of <c>describe_script</c>, with the defaults already filled in.</summary>
+        public sealed class ExampleEntry
+        {
+            [JsonProperty("action")]
+            public string Action { get; set; } = "run";
+
+            [JsonProperty("path")]
+            public string Path { get; set; }
+
+            [JsonProperty("args")]
+            public List<string> Args { get; set; } = new List<string>();
+        }
+
+        /// <summary>Answer of <c>get_api</c>.</summary>
+        public sealed class ApiResponse
+        {
+            [JsonProperty("success")]
+            public bool Success { get; set; }
+
+            /// <summary>The section returned, or null for the overview.</summary>
+            [JsonProperty("section", NullValueHandling = NullValueHandling.Ignore)]
+            public string Section { get; set; }
+
+            /// <summary>The sections a call may name.</summary>
+            [JsonProperty("sections", NullValueHandling = NullValueHandling.Ignore)]
+            public List<string> Sections { get; set; }
+
+            [JsonProperty("text", NullValueHandling = NullValueHandling.Ignore)]
+            public string Text { get; set; }
+
+            [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)]
+            public string ErrorMessage { get; set; }
         }
 
         /// <summary>Answer of <c>list_scratch</c>.</summary>

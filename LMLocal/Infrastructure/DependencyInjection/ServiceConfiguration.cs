@@ -31,6 +31,7 @@ using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
@@ -209,6 +210,11 @@ namespace LMLocal.Infrastructure.DependencyInjection
                 sp.GetRequiredService<IPythonProcessRunner>()));
             services.AddSingleton<IPythonTestRunnerDetector>(sp => new PythonTestRunnerDetector(
                 sp.GetRequiredService<IPythonProcessRunner>()));
+            services.AddSingleton<ICppProcessRunner, CppProcessRunner>();
+            services.AddSingleton<ICppToolchainLocator>(sp => new CppToolchainLocator(
+                sp.GetRequiredService<ICppProcessRunner>()));
+            services.AddSingleton<ICppTestFrameworkDetector>(sp => new CppTestFrameworkDetector(
+                sp.GetRequiredService<ICppProcessRunner>()));
             services.AddSingleton<ISyntaxCheckerFactory>(sp => new SyntaxCheckerFactory(
                 sp.GetRequiredService<IPythonExecutableLocator>(),
                 sp.GetRequiredService<IPythonProcessRunner>()));

@@ -188,9 +188,8 @@ namespace LMLocal.Infrastructure.Tooling
         /// <summary>Files one write result reports as written, with the top level and the per-file ("files" array) shapes.</summary>
         private static IEnumerable<(string Path, bool Deleted)> SuccessfulWrites(string functionName, JObject json)
         {
-            if (!DidWrite(functionName, json))
-                yield break;
-
+            // A bulk result names its files itself; a partial answer has success=false at the top level and must still
+            // mark the files it did write.
             if (json["files"] is JArray files && files.Count > 0)
             {
                 foreach (JToken file in files)
@@ -205,6 +204,9 @@ namespace LMLocal.Infrastructure.Tooling
 
                 yield break;
             }
+
+            if (!DidWrite(functionName, json))
+                yield break;
 
             string singlePath = json["file_path"]?.Value<string>();
             if (!string.IsNullOrWhiteSpace(singlePath))

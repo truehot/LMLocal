@@ -25,6 +25,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         private const string SolutionDir = @"C:\Solution";
         private SnapshotPaths _testPaths;
 
+        // SnapshotManager creates, moves and deletes snapshot folders on disk itself, so each test gets its own temp root.
+        private string _snapshotRoot;
+
         [SetUp]
         public void SetUp()
         {
@@ -37,17 +40,35 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             _vsDependenciesMock.Setup(v => v.IsSolutionOpen).Returns(true);
             _vsDependenciesMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
+            _snapshotRoot = Path.Combine(Path.GetTempPath(), "LMLocalSnapshotTests", Guid.NewGuid().ToString("N"));
+            string snapshotDir = Path.Combine(_snapshotRoot, "hash");
             _testPaths = new SnapshotPaths(
-                snapshotDir: @"C:\Snapshots\hash",
-                filesDirectory: @"C:\Snapshots\hash\files",
-                tmpDirectory: @"C:\Snapshots\hash\tmp",
-                manifestPath: @"C:\Snapshots\hash\manifest.json");
+                snapshotDir: snapshotDir,
+                filesDirectory: Path.Combine(snapshotDir, "files"),
+                tmpDirectory: Path.Combine(snapshotDir, "tmp"),
+                manifestPath: Path.Combine(snapshotDir, "manifest.json"));
 
             _pathsFactoryMock.Setup(f => f.Create()).Returns(_testPaths);
 
             _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(false);
             _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync("{}");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            try
+            {
+                if (Directory.Exists(_snapshotRoot))
+                    Directory.Delete(_snapshotRoot, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         #region Constructor Tests

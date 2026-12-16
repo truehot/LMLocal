@@ -79,6 +79,32 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             return TryResolveBeyondRead(normalized, range, out record, out resolved, out rule, maxUnreadLines);
         }
 
+        /// <summary>
+        /// The range of a tail marker (the last <paramref name="tailLines"/> lines of a file) from the total_lines of the file's latest record that has it; resolve it with <see cref="TryResolve(string, LineRange, out ReadRecord, out LineRange, out ReadResolveRule, int)"/>.
+        /// </summary>
+        public bool TryGetTailRange(string path, int tailLines, out LineRange range)
+        {
+            range = default;
+            if (string.IsNullOrEmpty(path) || tailLines <= 0)
+                return false;
+
+            string normalized = Normalize(path);
+            int? totalLines = null;
+            for (int i = 0; i < _records.Count; i++)
+            {
+                var candidate = _records[i];
+                if (Matches(candidate, normalized) && candidate.TotalLines.HasValue)
+                    totalLines = candidate.TotalLines;
+            }
+
+            if (!totalLines.HasValue || totalLines.Value <= 0)
+                return false;
+
+            int start = (int)Math.Max(1L, (long)totalLines.Value - tailLines + 1);
+            range = new LineRange(start, totalLines.Value);
+            return true;
+        }
+
         /// <summary>A range that starts in a read and ends after it: cut at the end of the file, expanded whole when its unread lines are at most <paramref name="maxUnreadLines"/>.</summary>
         private bool TryResolveBeyondRead(string normalizedPath, LineRange range, out ReadRecord record, out LineRange resolved, out ReadResolveRule rule, int maxUnreadLines)
         {

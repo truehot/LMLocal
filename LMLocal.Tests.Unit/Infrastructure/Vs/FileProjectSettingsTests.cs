@@ -115,5 +115,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             Assert.That(settings.BuildAction, Is.Null);
             Assert.That(settings.Describe(), Is.EqualTo("IncludeInVSIX=false"));
         }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("   ")]
+        public void IncludeInVsix_NullEmptyOrWhitespace_LeavesTheSettingUnset(object input)
+        {
+            Assert.That(FileProjectSettings.TryParse(Params(("include_in_vsix", input)), out var settings, out _), Is.True);
+            Assert.That(settings.IncludeInVsix, Is.Null);
+            Assert.That(settings.HasAny, Is.False);
+        }
     }
 }

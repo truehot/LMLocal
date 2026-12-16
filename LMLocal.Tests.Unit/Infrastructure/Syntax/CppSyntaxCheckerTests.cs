@@ -199,6 +199,7 @@ int x;
         [TestCase("#include_next <vector>\n")]
         [TestCase("#include MY_HEADER\n")]
         [TestCase("#include \"dir/sub/file.hpp\" // trailing comment\n")]
+        [TestCase("#include /* note */ \"abc.h\"\n")]
         public void IncludeDirectives_AreValid(string source)
         {
             AssertValid(source);
@@ -266,6 +267,84 @@ struct S { int x;
             Assert.That(error.Message, Does.Contain("Unclosed '{'"));
         }
 
+        [TestCase("#ifndef API_H\n#define API_H\n\nstruct S {\n    int x;\n\n#endif\n", 4, "'{'")]
+        [TestCase("#ifndef API_H\n#define API_H\nint f(int x;\n#endif\n", 3, "'('")]
+        [TestCase("#ifndef API_H // guard\n/* note */\n#define API_H\nint a[2;\n#endif\n", 4, "'['")]
+        public void UnclosedBracketInsideIncludeGuard_IsReported(string source, int expectedLine, string bracket)
+        {
+            SyntaxError error = AssertFirstError(source, SyntaxId);
+            Assert.That(error.StartLine, Is.EqualTo(expectedLine));
+            Assert.That(error.Message, Does.Contain("Unclosed " + bracket));
+        }
+
+        [Test]
+        public void UnclosedBraceInsideExternCHeaderWithIncludeGuard_IsReported()
+        {
+            const string source = @"#ifndef API_H
+#define API_H
+#ifdef __cplusplus
+extern ""C"" {
+#endif
+struct S { int x;
+#ifdef __cplusplus
+}
+#endif
+#endif
+";
+            SyntaxError error = AssertFirstError(source, SyntaxId);
+            Assert.That(error.StartLine, Is.EqualTo(6));
+            Assert.That(error.Message, Does.Contain("Unclosed '{'"));
+        }
+
+        [TestCase("#ifndef FOO_H\nint a;\n#define FOO_H\nnamespace a {\n#endif\n")]
+        [TestCase("#ifndef FOO_H\n#define BAR_H\nnamespace a {\n#endif\n")]
+        public void IfndefNotFollowedByDefineOfItsName_KeepsBracketsConditional(string source)
+        {
+            AssertValid(source);
+        }
+
+        [Test]
+        public void ConditionalBracketsBalancedOnEachPath_AreValid()
+        {
+            const string source = "int f() {\n#ifdef X\n    return (\n#endif\n#ifndef X\n    return 1;\n}\n#endif\n#ifdef X\n    2);\n}\n#endif\n";
+            AssertValid(source);
+        }
+
+        [Test]
+        public void BrokenCodeInsideOptionalBranch_IsNotBlamedOnTheClosingBrace()
+        {
+            const string source = "struct IStill {\n    void A();\n#ifdef NOT_IMPLEMENTED\n    M(B(int) PURE;\n#endif\n};\nint z;\n";
+            AssertValid(source);
+        }
+
+        [Test]
+        public void OrdinaryBracketUnderOptionalOne_IsReportedAsMismatch()
+        {
+            const string source = "void f() {\n    int x = (1\n#ifdef X\n        + (2\n#endif\n}\n";
+            SyntaxError error = AssertFirstError(source, SyntaxId);
+            Assert.That(error.StartLine, Is.EqualTo(6));
+            Assert.That(error.Message, Does.Contain("Mismatched '}'"));
+            Assert.That(error.Message, Does.Contain("opened at line 2"));
+        }
+
+        [Test]
+        public void StrayCloserInsideExternCHeader_IsStillReported()
+        {
+            const string source = "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint x = 1);\n#ifdef __cplusplus\n}\n#endif\n";
+            SyntaxError error = AssertFirstError(source, SyntaxId);
+            Assert.That(error.StartLine, Is.EqualTo(4));
+            Assert.That(error.Message, Does.Contain("Mismatched ')'"));
+        }
+
+        [Test]
+        public void DeepBracketStackAtDirective_DegradesWithoutErrors()
+        {
+            AssertValid(new string('{', 300) + "\n#ifdef X\n#endif\n");
+
+            SyntaxError error = AssertFirstError(new string('{', 200) + "\n#ifdef X\n#endif\n", SyntaxId);
+            Assert.That(error.Message, Does.Contain("Unclosed '{'"));
+        }
+
         [Test]
         public void OptionalCloserOfOrdinaryBraceBalancedLater_IsValid()
         {
@@ -289,6 +368,62 @@ struct S { int x;
 
             SyntaxError error = AssertFirstError("#ifdef NS\nnamespace a {\n#endif\nconst char* s = \"abc", StringId);
             Assert.That(error.Message, Does.Contain("Unclosed string literal"));
+        }
+
+        [TestCase("#if 0\nconst char* s = R\"(\n#endif\n)\";\n#endif\nint z;\n")]
+        [TestCase("#if 0\nauto s = u8R\"xy(\n#endif\n)\"\n)xy\";\n#endif\nint z;\n")]
+        [TestCase("#if 0\nauto s = R\"(abc\n#endif\nint z;\n")]
+        [TestCase("#if 0\n#define TEXT R\"(\n#endif\n)\"\n#endif\nint z;\n")]
+        [TestCase("#pragma message(R\"(\n)\")\nint z;\n")]
+        [TestCase("#pragma message(myR\"x\")\nint z;\n")]
+        public void RawStringInsideDisabledCodeOrDirectiveTail_IsSkippedWhole(string source)
+        {
+            AssertValid(source);
+        }
+
+        [TestCase("#define ENABLED(x) 1\n\n#if ENABLED(\"/*\")\nint x;\n#endif\n")]
+        [TestCase("#define ENABLED(x) 1\n\n#if ENABLED(R\"(\n#endif\n)\")\nint x;\n#endif\n")]
+        [TestCase("#if A\n#elif ENABLED(\"/*\")\nint x;\n#endif\n")]
+        [TestCase("#if A\n#elif ENABLED(R\"(\n#endif\n)\")\nint x;\n#endif\n")]
+        public void LiteralsInsideIfAndElifConditions_AreSkippedWhole(string source)
+        {
+            AssertValid(source);
+        }
+
+        [TestCase("#if 1'000 /* first\n   Don't worry */\nint x;\n#endif\n")]
+        [TestCase("#pragma pack(1'0) /* first\n   Don't worry */\nint x;\n")]
+        public void DigitSeparatorInDirective_IsNotACharacterLiteral(string source)
+        {
+            AssertValid(source);
+        }
+
+        [TestCase("#if 1'000 /* unclosed\nint x;\n#endif\n")]
+        [TestCase("#pragma pack(1'0) /* unclosed\nint x;\n")]
+        public void UnclosedCommentAfterDigitSeparatorInDirective_ReportsCppComment(string source)
+        {
+            AssertFirstError(source, CommentId);
+        }
+
+        [TestCase("#if 0 /* note */\nconst char* s = \"x\n#endif\nint z;\n")]
+        [TestCase("#if (0)\nconst char* s = \"x\n#endif\nint z;\n")]
+        public void ZeroConditionWithCommentOrParentheses_StillDisablesTheBranch(string source)
+        {
+            AssertValid(source);
+        }
+
+        [TestCase("#if 0 == '0'\nconst char* s = \"x\n#endif\n")]
+        [TestCase("#if A\n#elif 0 + R\"(\n)\"\nconst char* s = \"x\n#endif\n")]
+        public void ZeroConditionWithLiteral_IsNotTreatedAsZero(string source)
+        {
+            AssertFirstError(source, StringId);
+        }
+
+        [Test]
+        public void UnclosedRawStringsInsideIfZero_DoNotHideLaterErrors()
+        {
+            SyntaxError error = AssertFirstError("#if 0\nauto a = R\"(x\nauto b = R\"q(y\nauto c = R\"(z\n#endif\nint z = (1;\n", SyntaxId);
+            Assert.That(error.StartLine, Is.EqualTo(6));
+            Assert.That(error.Message, Does.Contain("Unclosed '('"));
         }
 
         [Test]
@@ -451,6 +586,15 @@ struct S { int x;
             AssertValid("const char* s = \"abc\\\ndef\";\n");
         }
 
+        [TestCase("const char* s = \"foo\\\\\nn\";\n")]
+        [TestCase("char c = '\\\\\nn';\n")]
+        [TestCase("#error \"abc \\\ndef\"\nint x;\n")]
+        [TestCase("#pragma message(\"abc \\\ndef\")\nint x;\n")]
+        public void LineSpliceBeforeEscapedCharacter_IsValid(string source)
+        {
+            AssertValid(source);
+        }
+
         [Test]
         public void UnclosedRawString_ReportsCppString()
         {
@@ -485,9 +629,11 @@ struct S { int x;
         }
 
         [Test]
-        public void EmptyCharacterLiteral_ReportsCppChar()
+        [TestCase("char c = '';\n")]
+        [TestCase("char c = '\\\n';\n")]
+        public void EmptyCharacterLiteral_ReportsCppChar(string source)
         {
-            SyntaxError error = AssertFirstError("char c = '';\n", CharId);
+            SyntaxError error = AssertFirstError(source, CharId);
             Assert.That(error.Message, Does.Contain("Empty character literal"));
         }
 
@@ -566,6 +712,8 @@ struct S { int x;
 
         [TestCase("#include \"foo.h")]
         [TestCase("#include <vector")]
+        [TestCase("#include /* note */ \"abc.h\n")]
+        [TestCase("#include \\\n<vector\n")]
         public void UnclosedIncludePath_ReportsCppPreproc(string source)
         {
             SyntaxError error = AssertFirstError(source, PreprocessorId);

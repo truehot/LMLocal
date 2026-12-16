@@ -147,18 +147,57 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             string content = normalizedContent ?? string.Empty;
             string[] stems = terms.Select(KnowledgePartialMatcher.Stem).ToArray();
 
+            ReferenceFindBestWindow(content, match, stems, radius, onlyNameTerms: false,
+                out int bestCenter, out KnowledgeSectionRange bestSection, out bool[] bestFound);
+
+            if (bestCenter < 0)
+            {
+                ReferenceFindBestWindow(content, match, stems, radius, onlyNameTerms: true,
+                    out bestCenter, out bestSection, out _);
+            }
+
+            var matchedTerms = new List<string>();
+            for (int t = 0; t < terms.Count; t++)
+            {
+                if (match.InName[t] || bestFound[t])
+                    matchedTerms.Add(terms[t]);
+            }
+
+            if (bestCenter < 0)
+                return new KnowledgePartialDetails(-1, 0, null, matchedTerms);
+
+            int line = 1;
+            for (int i = 0; i < bestCenter; i++)
+            {
+                if (content[i] == '\n')
+                    line++;
+            }
+
+            return new KnowledgePartialDetails(bestCenter, line, ReferenceSectionHeading(content, bestSection), matchedTerms);
+        }
+
+        private static void ReferenceFindBestWindow(
+            string content,
+            KnowledgePartialMatch match,
+            string[] stems,
+            int radius,
+            bool onlyNameTerms,
+            out int bestCenter,
+            out KnowledgeSectionRange bestSection,
+            out bool[] bestFound)
+        {
             int bestCovered = -1;
-            int bestCenter = -1;
-            KnowledgeSectionRange bestSection = match.BestSections[0];
-            bool[] bestFound = new bool[terms.Count];
+            bestCenter = -1;
+            bestSection = match.BestSections[0];
+            bestFound = new bool[stems.Length];
 
             foreach (var section in match.BestSections)
             {
                 var occurrences = new List<KeyValuePair<int, int>>();
-                var found = new bool[terms.Count];
-                for (int t = 0; t < terms.Count; t++)
+                var found = new bool[stems.Length];
+                for (int t = 0; t < stems.Length; t++)
                 {
-                    if (match.InName[t])
+                    if (match.InName[t] != onlyNameTerms)
                         continue;
 
                     int index = section.Start;
@@ -192,25 +231,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                     bestFound = found;
                 }
             }
-
-            var matchedTerms = new List<string>();
-            for (int t = 0; t < terms.Count; t++)
-            {
-                if (match.InName[t] || bestFound[t])
-                    matchedTerms.Add(terms[t]);
-            }
-
-            if (bestCenter < 0)
-                return new KnowledgePartialDetails(-1, 0, null, matchedTerms);
-
-            int line = 1;
-            for (int i = 0; i < bestCenter; i++)
-            {
-                if (content[i] == '\n')
-                    line++;
-            }
-
-            return new KnowledgePartialDetails(bestCenter, line, ReferenceSectionHeading(content, bestSection), matchedTerms);
         }
 
         private static int ReferenceCountDistinctTerms(List<KeyValuePair<int, int>> occurrences, int from, int to)

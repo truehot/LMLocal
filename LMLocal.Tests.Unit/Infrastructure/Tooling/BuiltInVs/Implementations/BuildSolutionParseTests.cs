@@ -306,6 +306,44 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public void ParseBuildOutput_SameRelativeErrorOfTwoProjects_IsKeptForEachProject()
+        {
+            var output =
+                "1>src\\main.cpp(10): error C2065: 'x': undeclared identifier [A\\A.vcxproj]\r\n" +
+                "2>src\\main.cpp(10): error C2065: 'x': undeclared identifier [B\\B.vcxproj]\r\n";
+
+            var messages = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(messages, Has.Count.EqualTo(2), "a relative path alone does not identify the file");
+            Assert.That(messages[0].File, Is.EqualTo(@"src\main.cpp"));
+            Assert.That(messages[1].File, Is.EqualTo(@"src\main.cpp"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_SameRelativeErrorOfOneProject_IsDeduplicated()
+        {
+            var output =
+                "1>src\\main.cpp(10): error C2065: 'x': undeclared identifier [C:\\src\\A\\A.vcxproj]\r\n" +
+                "2>src\\main.cpp(10): error C2065: 'x': undeclared identifier [C:\\src\\A\\A.vcxproj]\r\n";
+
+            var messages = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(messages, Has.Count.EqualTo(1), "the same project repeats one diagnostic, which is a repeat");
+        }
+
+        [Test]
+        public void ParseBuildOutput_SameAbsoluteErrorOfTwoProjects_IsDeduplicated()
+        {
+            var output =
+                "1>D:\\S\\Shared\\S.h(3): error C1189: boom [A\\A.vcxproj]\r\n" +
+                "2>D:\\S\\Shared\\S.h(3): error C1189: boom [B\\B.vcxproj]\r\n";
+
+            var messages = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(messages, Has.Count.EqualTo(1), "an absolute path already identifies the file");
+        }
+
+        [Test]
         public void OrderByFailedProjects_EarlierFailedProjectComesFirstAndOwnsItsErrors()
         {
             var messages = new List<BuildMessage>
@@ -533,6 +571,127 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void ToProjectFullPath_NotAProjectFile_ReturnsNull(string reference)
         {
             Assert.That(ProjectFinder.ToProjectFullPath(reference, @"C:\src"), Is.Null);
+        }
+
+        [Test]
+        public void ParseBuildOutput_ClangErrorWithLineAndColumn_ParsesCoordinates()
+        {
+            var result = BuildSolution.ParseBuildOutput(@"D:\S\src\a.cpp:12:5: error: use of undeclared identifier 'x'");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.EqualTo(@"D:\S\src\a.cpp"));
+            Assert.That(result[0].Line, Is.EqualTo(12));
+            Assert.That(result[0].Column, Is.EqualTo(5));
+            Assert.That(result[0].Code, Is.Null);
+            Assert.That(result[0].Message, Is.EqualTo("use of undeclared identifier 'x'"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_ProjectPrefixedFatalError_ParsesCoordinates()
+        {
+            var result = BuildSolution.ParseBuildOutput("3>D:\\S\\src\\a.cpp:7:1: fatal error: 'foo.h' file not found");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.EqualTo(@"D:\S\src\a.cpp"));
+            Assert.That(result[0].Line, Is.EqualTo(7));
+            Assert.That(result[0].Column, Is.EqualTo(1));
+            Assert.That(result[0].Message, Is.EqualTo("'foo.h' file not found"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_ClangErrorWithoutColumn_ParsesLine()
+        {
+            var result = BuildSolution.ParseBuildOutput(@"src\a.cpp:12: error: expected ';'");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.EqualTo(@"src\a.cpp"));
+            Assert.That(result[0].Line, Is.EqualTo(12));
+            Assert.That(result[0].Column, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ParseBuildOutput_RelativeClangPath_IsKeptAsReported()
+        {
+            var result = BuildSolution.ParseBuildOutput("./src/a.cpp:3:4: error: unknown type name 'Foo'");
+
+            Assert.That(result[0].File, Is.EqualTo("./src/a.cpp"));
+        }
+
+        [TestCase(@"D:\S\a.cpp:12:5: warning: unused variable 'x'")]
+        [TestCase(@"D:\S\a.cpp:12:5: note: previous declaration is here")]
+        public void ParseBuildOutput_ClangWarningAndNote_AreSkipped(string line)
+        {
+            Assert.That(BuildSolution.ParseBuildOutput(line), Is.Empty);
+        }
+
+        [Test]
+        public void ParseBuildOutput_ToolErrorWithoutLocation_IsAMessageNotAFile()
+        {
+            var result = BuildSolution.ParseBuildOutput("collect2: error: ld returned 1 exit status");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.Empty);
+            Assert.That(result[0].Line, Is.EqualTo(0));
+            Assert.That(result[0].Message, Is.EqualTo("collect2: ld returned 1 exit status"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_LldLinkError_KeepsTheToolNameAndMessage()
+        {
+            var result = BuildSolution.ParseBuildOutput("lld-link : error : undefined symbol: foo(void)");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.EqualTo("lld-link"));
+            Assert.That(result[0].Message, Is.EqualTo("undefined symbol: foo(void)"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_CompilerErrorWithoutLocation_IsKept()
+        {
+            var result = BuildSolution.ParseBuildOutput("error: unknown argument: '-foo'");
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].File, Is.Empty);
+            Assert.That(result[0].Message, Is.EqualTo("unknown argument: '-foo'"));
+        }
+
+        [Test]
+        public void ParseBuildOutput_MixedMsvcAndClangDiagnostics_AllExtracted()
+        {
+            var output =
+                @"1>D:\S\A.cs(3,4): error CS0103: in csharp" + "\r\n" +
+                @"2>D:\S\Native\a.cpp:5:2: error: in cpp" + "\r\n" +
+                @"2>D:\S\Native\a.cpp:9:1: warning: just a warning" + "\r\n";
+
+            var result = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(result.Select(m => m.Message), Is.EqualTo(new[] { "in csharp", "in cpp" }));
+        }
+
+        [Test]
+        public void ParseBuildOutput_SameDiagnosticTwice_IsReportedOnceAndOrderIsKept()
+        {
+            var output =
+                @"D:\S\A.cs(1,1): error CS0103: first" + "\r\n" +
+                @"D:\S\A.cs(2,1): error CS0103: second" + "\r\n" +
+                @"d:\s\a.cs(1,1): error CS0103: first" + "\r\n";
+
+            var result = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(result.Select(m => m.Message), Is.EqualTo(new[] { "first", "second" }));
+            Assert.That(result[0].File, Is.EqualTo(@"D:\S\A.cs"), "the reported path keeps its original spelling");
+        }
+
+        [Test]
+        public void ParseBuildOutput_DistinctErrorsAtTheSameLocation_AreBothKept()
+        {
+            var output =
+                @"D:\S\a.cpp:1:1: error: first problem" + "\r\n" +
+                @"D:\S\a.cpp:1:1: error: second problem" + "\r\n";
+
+            var result = BuildSolution.ParseBuildOutput(output);
+
+            Assert.That(result, Has.Count.EqualTo(2));
         }
     }
 }

@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Application.Tool
@@ -101,8 +103,7 @@ namespace LMLocal.Application.Tool
 
                 if (!string.IsNullOrWhiteSpace(toolCall.ArgumentsJson))
                 {
-                    var jsonObj = JObject.Parse(toolCall.ArgumentsJson);
-                    parameters = jsonObj.ToObject<Dictionary<string, object>>();
+                    parameters = ParseArguments(toolCall.ArgumentsJson);
                 }
 
                 if (queue?.Allows(toolCall.FunctionName) != true)
@@ -216,8 +217,7 @@ namespace LMLocal.Application.Tool
             {
                 try
                 {
-                    var jsonObj = JObject.Parse(toolCall.ArgumentsJson);
-                    parameters = jsonObj.ToObject<Dictionary<string, object>>();
+                    parameters = ParseArguments(toolCall.ArgumentsJson);
                 }
                 catch (Exception)
                 {
@@ -234,6 +234,22 @@ namespace LMLocal.Application.Tool
                 return null;
 
             return _toolRouter.GetToolTimeout(toolName);
+        }
+
+        /// <summary>The arguments object as JObject.Parse reads it, except that a string shaped like a date stays a string.</summary>
+        internal static Dictionary<string, object> ParseArguments(string argumentsJson)
+        {
+            using (var reader = new JsonTextReader(new StringReader(argumentsJson)) { DateParseHandling = DateParseHandling.None })
+            {
+                JObject arguments = JObject.Load(reader);
+                while (reader.Read())
+                {
+                    if (reader.TokenType != JsonToken.Comment)
+                        throw new JsonReaderException("Additional text encountered after finished reading JSON content.");
+                }
+
+                return arguments.ToObject<Dictionary<string, object>>();
+            }
         }
     }
 }

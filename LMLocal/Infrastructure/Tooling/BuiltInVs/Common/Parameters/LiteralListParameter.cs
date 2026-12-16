@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
+namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters
 {
     /// <summary>
     /// Reads a list-of-strings tool parameter ('texts' of search_file_content, 'file_names' of find_files).
@@ -17,8 +17,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
         /// </summary>
         internal static bool TryAdd(object value, List<string> items, HashSet<string> seen)
         {
-            if (value is JValue scalar)
-                value = scalar.Value;
+            value = ToolParameter.Unwrap(value);
 
             if (value is string text)
             {
@@ -27,7 +26,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
                 {
                     try
                     {
-                        return TryAdd(JArray.Parse(trimmed), items, seen);
+                        return TryAdd(ToolParameter.ParseJsonArray(trimmed), items, seen);
                     }
                     catch (JsonException)
                     {
@@ -39,11 +38,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
                 return true;
             }
 
-            if (value is IEnumerable list)
+            if (ToolParameter.IsArray(value) && value is IEnumerable list)
             {
                 foreach (object item in list)
                 {
-                    object v = item is JValue j ? j.Value : item;
+                    object v = ToolParameter.Unwrap(item);
                     if (v == null)
                         continue;
                     if (!(v is string s))
@@ -61,12 +60,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
         {
             if (!string.IsNullOrEmpty(item) && seen.Add(item))
                 items.Add(item);
-        }
-
-        /// <summary>True when the parameter is absent or JSON null.</summary>
-        internal static bool IsMissing(object value)
-        {
-            return value == null || (value is JValue jv && jv.Value == null);
         }
     }
 }

@@ -6,6 +6,7 @@
 //   window.__approvalArguments     ArgumentsJson of the call (default a small JSON object)
 //   window.__approvalCode          Code of a script call (shown as code instead of the arguments, and sent as StreamToolCode
 //                                  before the card); unset for other tools
+//   window.__approvalCodeNote      Line the card shows under the code, such as the file a script call replaces
 // Every answer the page sends is recorded in window.__approvalCalls.
 const _listeners = [];
 const _timers = [];
@@ -90,7 +91,8 @@ const __mockBridge = {
             ServerName: APPROVAL_SERVER,
             ToolName: APPROVAL_TOOL,
             ArgumentsJson: __approvalArguments(),
-            Code: window.__approvalCode
+            Code: window.__approvalCode,
+            CodeNote: window.__approvalCodeNote
         }, 120);
     },
     ResolveToolApprovalAsync: async (callId, decision) => {
