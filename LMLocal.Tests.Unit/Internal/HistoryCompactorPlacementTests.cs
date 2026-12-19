@@ -5,11 +5,8 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Requests;
-using LMLocal.Infrastructure.LlmApi.Responses;
 using Moq;
 using NUnit.Framework;
-using ToolCall = LMLocal.Infrastructure.LlmApi.Requests.ToolCall;
 
 namespace LMLocal.Tests.Unit
 {
@@ -52,12 +49,9 @@ namespace LMLocal.Tests.Unit
                     _summaryInputs.Add((string)ctx.Input[1].Content);
 
                     string summary = _summaries[System.Math.Min(_summaryInputs.Count - 1, _summaries.Count - 1)];
-                    return System.Threading.Tasks.Task.FromResult(new SendChatResponse
+                    return System.Threading.Tasks.Task.FromResult(new ChatCompletionResult
                     {
-                        Choices = new List<ChatChoice>
-                        {
-                            new ChatChoice { Message = new AssistantMessage { Content = summary } }
-                        }
+                        Text = summary
                     });
                 });
 

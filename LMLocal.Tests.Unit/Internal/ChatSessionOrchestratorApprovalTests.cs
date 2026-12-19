@@ -45,7 +45,6 @@ namespace LMLocal.Tests.Unit.Internal
             _preflight = null;
 
             _toolManager.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
-            _compactor.Setup(c => c.NeedsCompaction()).Returns(false);
         }
 
         private Mock<IToolPreflight> _preflight;

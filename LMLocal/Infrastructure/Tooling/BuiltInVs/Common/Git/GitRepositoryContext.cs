@@ -85,9 +85,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
         /// <summary>Resolves a model-supplied path to a repository-relative, forward-slash path; throws a model-facing error otherwise.</summary>
         public string ResolveRepoPath(string userPath)
         {
-            string relative;
-            string error;
-            if (!TryResolveRepoPath(userPath, out relative, out error))
+            if (!TryResolveRepoPath(userPath, out string relative, out string error))
                 throw new GitToolException(error);
             return relative;
         }
@@ -103,8 +101,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
                 return false;
             }
 
-            string absolute;
-            if (!_pathResolver.TryResolveFilePath(ToolPathResolver.Normalize(userPath), SolutionDir, out absolute) || string.IsNullOrEmpty(absolute))
+            if (!_pathResolver.TryResolveFilePath(ToolPathResolver.Normalize(userPath), SolutionDir, out string absolute) || string.IsNullOrEmpty(absolute))
             {
                 error = $"Cannot resolve path: {userPath}";
                 return false;
@@ -129,8 +126,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
                 return false;
             }
 
-            string relative;
-            if (!_pathResolver.TryGetRelativePath(absolute, RepoRoot, out relative) || string.IsNullOrEmpty(relative) || relative == ".")
+            if (!_pathResolver.TryGetRelativePath(absolute, RepoRoot, out string relative) || string.IsNullOrEmpty(relative) || relative == ".")
             {
                 error = $"Path '{userPath}' cannot be expressed relative to the repository root.";
                 return false;
@@ -147,9 +143,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
                 return repositoryRelativePath;
 
             string absolute = Path.GetFullPath(Path.Combine(RepoRoot, repositoryRelativePath.Replace('/', Path.DirectorySeparatorChar)));
-            string relative;
             if (_pathResolver.IsPathInsideDirectory(absolute, SolutionDir) &&
-                _pathResolver.TryGetRelativePath(absolute, SolutionDir, out relative) &&
+                _pathResolver.TryGetRelativePath(absolute, SolutionDir, out string relative) &&
                 !string.IsNullOrEmpty(relative) && relative != ".")
             {
                 return relative.Replace('\\', '/');

@@ -1,12 +1,11 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using LMLocal.Application.Abstractions.Ports;
 
 namespace LMLocal.Infrastructure.LlmApi.Responses
 {
-    /// <summary>
-    /// Owns the HTTP response and its stream for a streaming chat request.
-    /// </summary>
+    /// <summary>Owns the HTTP response, its stream and the parser of its protocol for a streaming chat request.</summary>
     internal sealed class StreamingResponse : IDisposable
     {
         private readonly HttpResponseMessage _response;
@@ -15,6 +14,9 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         private bool _disposed;
 
         public Stream Stream { get; }
+
+        /// <summary>Parser of the protocol that produced this stream.</summary>
+        public ISseParser Parser { get; set; }
 
         /// <summary>Characters of reasoning_content the request carried, for the usage log.</summary>
         public int ReasoningEchoChars { get; set; }

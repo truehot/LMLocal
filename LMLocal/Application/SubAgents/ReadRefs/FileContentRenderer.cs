@@ -109,6 +109,14 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         }
 
         /// <summary>
+        /// Appends the single line that stands in for a ref block whose lines were already rendered earlier in the same answer; no trailing newline.
+        /// </summary>
+        public static void AppendRefShownAboveLine(StringBuilder sb, string filePath, int startLine, int endLine)
+        {
+            sb.Append("File: ").Append(filePath).Append(", lines ").Append(startLine).Append('-').Append(endLine).Append(" (shown above)");
+        }
+
+        /// <summary>
         /// Fence long enough for every line of <paramref name="lines"/>: a line that consists of backticks would otherwise close the block early.
         /// </summary>
         private static string BuildFence(IReadOnlyList<NumberedLine> lines)

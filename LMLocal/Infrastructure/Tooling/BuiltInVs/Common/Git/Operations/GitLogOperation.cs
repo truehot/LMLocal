@@ -43,8 +43,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
 
         public override object Parse(Dictionary<string, object> parameters, out string error)
         {
-            var request = new Request();
-            request.MaxCount = GitParams.GetInt(parameters, "max_count", 20, 1, 100, out error);
+            var request = new Request
+            {
+                MaxCount = GitParams.GetInt(parameters, "max_count", 20, 1, 100, out error)
+            };
             if (error != null) return null;
             request.IncludeFiles = GitParams.GetBool(parameters, "include_files", false, out error);
             if (error != null) return null;
@@ -180,8 +182,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
             if (linePath != null)
             {
                 response.Path = context.ToDisplayPath(linePath);
-                bool cut;
-                response.Patch = TruncateLines(result.StandardOutput, MaxPatchLines, out cut);
+                response.Patch = TruncateLines(result.StandardOutput, MaxPatchLines, out bool cut);
                 response.HasMoreResults = cut;
                 if (result.Truncated)
                     MarkTruncated(response);
@@ -227,12 +228,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
         private static bool ReadLineRange(Dictionary<string, object> parameters, Request request, out string error)
         {
             error = null;
-            object raw;
-            if (parameters == null || !parameters.TryGetValue("line_range", out raw) || ToolParameter.IsMissing(raw))
+            if (parameters == null || !parameters.TryGetValue("line_range", out object raw) || ToolParameter.IsMissing(raw))
                 return true;
 
-            JObject range = raw as JObject;
-            if (range == null)
+            if (!(raw is JObject range))
             {
                 error = "Parameter 'line_range' must be an object with path, start_line and end_line.";
                 return false;

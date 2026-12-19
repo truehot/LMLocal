@@ -5,11 +5,8 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Requests;
-using LMLocal.Infrastructure.LlmApi.Responses;
 using Moq;
 using NUnit.Framework;
-using ToolCall = LMLocal.Infrastructure.LlmApi.Requests.ToolCall;
 
 namespace LMLocal.Tests.Unit
 {
@@ -34,13 +31,7 @@ namespace LMLocal.Tests.Unit
 
             _client
                 .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new SendChatResponse
-                {
-                    Choices = new List<ChatChoice>
-                    {
-                        new ChatChoice { Message = new AssistantMessage { Content = "summary text" } }
-                    }
-                });
+                .ReturnsAsync(new ChatCompletionResult { Text = "summary text" });
         }
 
         private HistoryCompactor CreateCompactor()
@@ -150,9 +141,8 @@ namespace LMLocal.Tests.Unit
 
             CreateCompactor().CompactForcedAsync("m", 0, CancellationToken.None).GetAwaiter().GetResult();
 
-            _history.Verify(h => h.ReplaceHistoryInMemory(It.IsAny<IEnumerable<ChatMessage>>()), Times.Never);
             _history.Verify(
-                h => h.ReplaceHistoryAndPersistAsync(It.IsAny<string>(), It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<int>()),
+                h => h.ReplaceHistoryAndPersistAsync(It.IsAny<string>(), It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<int>(), It.IsAny<string>()),
                 Times.Never);
         }
 

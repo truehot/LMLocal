@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -13,7 +14,6 @@ using LMLocal.Core.Exceptions;
 using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Responses;
 using LMLocal.Infrastructure.ModelsConfig;
 
 
@@ -38,16 +38,54 @@ namespace LMLocal.Application.Chat
     }
 
     /// <summary>
+    /// Work prepared for the summary that follows an answer: what is summarized, what stays verbatim, and the budget both were checked against.
+    /// </summary>
+    internal sealed class AfterAnswerCompaction
+    {
+        public AfterAnswerCompaction(
+            string modelId, Guid? sessionId, IReadOnlyList<ChatMessage> toSummarize, IReadOnlyList<ChatMessage> remainder, ContextBudget budget, int expectedSize)
+        {
+            ModelId = modelId;
+            SessionId = sessionId;
+            ToSummarize = toSummarize;
+            Remainder = remainder;
+            Budget = budget;
+            ExpectedSize = expectedSize;
+        }
+
+        /// <summary>Model the summary is requested on.</summary>
+        public string ModelId { get; }
+
+        /// <summary>Session the plan was prepared for; the summary is never applied to another one.</summary>
+        public Guid? SessionId { get; }
+
+        /// <summary>Messages that go into the summary, in chronological order.</summary>
+        public IReadOnlyList<ChatMessage> ToSummarize { get; }
+
+        /// <summary>Messages kept verbatim after the summary.</summary>
+        public IReadOnlyList<ChatMessage> Remainder { get; }
+
+        /// <summary>Budget of the window the remainder and the summary were fitted into.</summary>
+        public ContextBudget Budget { get; }
+
+        /// <summary>Size the history had when the plan was prepared.</summary>
+        public int ExpectedSize { get; }
+    }
+
+    /// <summary>
     /// Responsible for compacting (summarizing) conversation history.
     /// </summary>
     internal interface IHistoryCompactor
     {
-        bool NeedsCompaction();
         /// <summary>
-        /// Compacts the history when it has grown past the threshold. The chat request it belongs to comes from
-        /// <see cref="UsageRequestScope"/>, so the tokens of this compaction are recorded under that request.
+        /// Prepares the compaction that follows an answer: prunes old tool results in memory, and when the history still is over the threshold returns the plan of the summary call, or null when no summary is needed.
         /// </summary>
-        Task CompactIfNeededAsync(string modelId, CancellationToken cancellationToken);
+        Task<AfterAnswerCompaction> PrepareAfterAnswerAsync(string modelId, CancellationToken ct);
+
+        /// <summary>
+        /// Runs the summary of a prepared plan, replaces the history and writes it as a new session; returns the applied summary, or null when a failure kept the previous history.
+        /// </summary>
+        Task<SummaryResult> CompactAfterAnswerAsync(AfterAnswerCompaction plan, CancellationToken ct);
 
         /// <summary>
         /// True when history compaction is enabled in settings.
@@ -55,19 +93,46 @@ namespace LMLocal.Application.Chat
         bool IsCompactionEnabled();
 
         /// <summary>
+        /// Context window of the active model when it is known (provider error or active model), otherwise null.
+        /// </summary>
+        int? GetKnownContext();
+
+        /// <summary>
         /// Compacts history after a provider reported a context overflow, so the request can be retried.
         /// </summary>
         Task<(CompactionOutcome Outcome, IReadOnlyList<ChatMessage> Messages)> CompactForcedAsync(string modelId, int attempt, CancellationToken ct);
 
         /// <summary>
-        /// Summarizes the given history into a brief text, keeping only user/assistant roles.
+        /// Summarizes the given history into a brief text, keeping only user/assistant roles; null when there is no summary.
         /// </summary>
-        Task<string> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct);
+        Task<SummaryResult> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct);
+    }
+
+    /// <summary>
+    /// A summary that was produced, with the tokens and the time it cost; null instead of this object means that there is no summary.
+    /// </summary>
+    internal sealed class SummaryResult
+    {
+        public SummaryResult(string text, TokenUsageMetadata usage, long durationMs)
+        {
+            Text = text;
+            Usage = usage;
+            DurationMs = durationMs;
+        }
+
+        /// <summary>Text of the summary.</summary>
+        public string Text { get; }
+
+        /// <summary>Tokens of the successful attempt, with the total filled from prompt and completion when the provider reported none; null when the response carried no usage.</summary>
+        public TokenUsageMetadata Usage { get; }
+
+        /// <summary>Time from the start of the first attempt to the end of the last one, in milliseconds.</summary>
+        public long DurationMs { get; }
     }
 
     internal class HistoryCompactor : IHistoryCompactor
     {
-        private const double CompactionTakeRatio = 0.8;
+        /// <summary>Share of the messages that is at least summarized; the sizes of the window live in <see cref="ContextBudget"/>.</summary>
         private const double CompactionThresholdRatio = 0.8;
 
         /// <summary>
@@ -75,10 +140,11 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private const int KeepRecentRounds = 3;
 
-        /// <summary>
-        /// Floor for the summary output budget on the retry.
-        /// </summary>
-        private const int MinSummaryRetryTokens = 256;
+        /// <summary>Longest summary requested from the model, in words.</summary>
+        private const int MaxSummaryWords = 1500;
+
+        /// <summary>Tokens the output budget grants per requested summary word.</summary>
+        private const int TokensPerSummaryWord = 3;
 
         /// <summary>
         /// System prompt used for every history summarization (both automatic compaction and manual summarize).
@@ -87,9 +153,9 @@ namespace LMLocal.Application.Chat
             "Summarize this conversation briefly so I can continue it in a new session.\r\n\r\nPreserve key decisions, the main goal, current state, next step, unresolved questions, and important failed approaches.\r\n\r\nCopy all code blocks completely intact, preserving their exact content and formatting. Preserve exact error messages, file paths, commands, and identifiers.\r\n\r\nOutput only the summary; do not continue the conversation.";
 
         /// <summary>
-        /// System prompt for a forced mid-session compaction. Unlike <see cref="SummarySystemPrompt"/> this fragment continues in the same session and must not copy code blocks, otherwise the summary can be as large as its input.
+        /// System prompt for a forced summary inside the same session; unlike <see cref="SummarySystemPrompt"/> it must not copy code blocks, otherwise the summary can be as large as its input.
         /// </summary>
-        private const string ForcedSummarySystemPrompt =
+        private const string ForcedSummarySystemPromptTemplate =
             "You compress a fragment of a longer conversation that continues in this same session.\r\n" +
             "The fragment below is everything you receive; it is not the whole conversation.\r\n\r\n" +
             "Preserve:\r\n" +
@@ -102,7 +168,7 @@ namespace LMLocal.Application.Chat
             "- Preserve exact error messages, file paths, commands, and identifiers verbatim.\r\n" +
             "- Do not reproduce large code blocks. Refer to code by file path and symbol name.\r\n" +
             "- Do not invent information. If the next step is not stated, write: \"next step: not stated\".\r\n" +
-            "- Keep the summary concise: at most ~1500 words.\r\n" +
+            "- Keep the summary concise: at most ~{0} words.\r\n" +
             "- Write the summary in the same language as the conversation.\r\n\r\n" +
             "Output only the summary; do not continue the conversation.";
 
@@ -112,16 +178,24 @@ namespace LMLocal.Application.Chat
         private const string ForcedSummaryUserPlaceholder = ChatMessagePlaceholders.ForcedSummaryUser;
 
         /// <summary>
-        /// Reasoning effort sent with a summary call; LM Studio maps it to reasoning "off".
+        /// Opens the summary of the work already done on the current prompt.
         /// </summary>
-        private const string SummaryReasoningEffort = "none";
+        private const string ProgressPrefix = "Progress so far: ";
+
+        /// <summary>Reasoning effort a summary call sends when the model profile sets one and no provider policy overrides it; LM Studio maps it to reasoning "off".</summary>
+        private const string DefaultSummaryReasoningEffort = "none";
+
+        /// <summary>
+        /// Longest time the end-of-session summary may take, including its retry; tests may shorten it.
+        /// </summary>
+        internal TimeSpan SummaryTimeout { get; set; } = TimeSpan.FromSeconds(120);
 
         /// <summary>
         /// Prompt of the forced summarizer, exposed so the budget can subtract its real size from the summary input.
         /// </summary>
         internal static string ForcedSummaryPromptForBudget
         {
-            get { return ForcedSummarySystemPrompt; }
+            get { return FormatForcedSummaryPrompt(MaxSummaryWords * TokensPerSummaryWord); }
         }
 
         private readonly IChatHistoryManager _history;
@@ -131,6 +205,10 @@ namespace LMLocal.Application.Chat
         private readonly IContextCalibration _calibration;
         private readonly IModelsConfigManager _modelsConfigManager;
         private readonly IUsageRecorder _usageRecorder;
+        private readonly IProviderPolicy _providerPolicy;
+        private Guid? _failedSummarySessionId;
+        private string _failedSummaryModelId;
+        private bool _summaryFailureRecorded;
 
         public HistoryCompactor(
             IChatHistoryManager history,
@@ -139,7 +217,8 @@ namespace LMLocal.Application.Chat
             IActiveModelContext activeModelContext,
             IContextCalibration calibration = null,
             IModelsConfigManager modelsConfigManager = null,
-            IUsageRecorder usageRecorder = null)
+            IUsageRecorder usageRecorder = null,
+            IProviderPolicy providerPolicy = null)
         {
             _history = history ?? throw new ArgumentNullException(nameof(history));
             _openApiAdapter = openApiAdapter ?? throw new ArgumentNullException(nameof(openApiAdapter));
@@ -148,83 +227,272 @@ namespace LMLocal.Application.Chat
             _calibration = calibration ?? new ContextCalibration();
             _modelsConfigManager = modelsConfigManager;
             _usageRecorder = usageRecorder;
+            _providerPolicy = providerPolicy;
         }
 
-        private int GetMaxContext()
+        /// <summary>
+        /// Context window of the active model when it is known (provider error or active model), otherwise null.
+        /// </summary>
+        public int? GetKnownContext()
         {
-            return _activeModelContext.MaxContextLength > 0 ? _activeModelContext.MaxContextLength : 16384;
+            int? fromError = _calibration?.ErrorContextLength;
+            if (fromError.HasValue && fromError.Value > 0)
+                return fromError;
+
+            int fromActiveModel = _activeModelContext?.MaxContextLength ?? 0;
+
+            return fromActiveModel > 0 ? fromActiveModel : (int?)null;
         }
 
-        public bool NeedsCompaction()
+        /// <summary>
+        /// Prepares the compaction that follows an answer: prunes old tool results in memory, and when the history still is over the threshold returns the plan of the summary call, or null when no summary is needed.
+        /// </summary>
+        public async Task<AfterAnswerCompaction> PrepareAfterAnswerAsync(string modelId, CancellationToken ct)
         {
-            if (!IsCompactionEnabled())
-                return false;
-
-            int chars = _history.GetHistoryCopy().Sum(m => ContentTextExtractor.ExtractTextLength(m.Content));
-            return chars / 4 >= (int)(GetMaxContext() * CompactionThresholdRatio);
-        }
-
-        public async Task CompactIfNeededAsync(string modelId, CancellationToken cancellationToken)
-        {
-            if (!NeedsCompaction())
-                return;
-
-            var snapshot = _history.GetHistoryCopy();
-            var expectedSize = snapshot.Count;
-
-
-            int toTake = (int)(snapshot.Count * CompactionTakeRatio);
-            if (toTake <= 0) return;
-            var toSummarize = snapshot.Take(toTake).ToList();
-
-
-            if (toSummarize.Count == 0)
-                return;
-
             try
             {
-                // The summary continues this same session, so it uses the prompt that refers to code instead of copying it:
-                // with the manual prompt a small model copies attached files verbatim until the window runs out.
-                string reasoning = await GetSummaryReasoningAsync(modelId, cancellationToken).ConfigureAwait(false);
-                var parsedSummary = await SendSummaryAsync(
-                    FormatForSummary(toSummarize), modelId, ForcedSummarySystemPrompt, null, reasoning, true, cancellationToken)
-                    .ConfigureAwait(false);
+                if (!IsCompactionEnabled())
+                    return null;
 
-                if (!string.IsNullOrWhiteSpace(parsedSummary))
+                if (!GetKnownContext().HasValue)
+                    return null;
+
+                ct.ThrowIfCancellationRequested();
+
+                Guid? sessionId = _history.CurrentSessionId;
+                var snapshot = _history.GetHistoryCopy();
+                if (snapshot == null || snapshot.Count == 0)
+                    return null;
+
+                var budget = await GetBudgetAsync(modelId, ct).ConfigureAwait(false);
+
+                if (budget.HistoryThreshold <= 0)
                 {
-                    var recent = snapshot.Skip(toSummarize.Count);
-                    var success = await _history.ReplaceHistoryAndPersistAsync(parsedSummary, recent, expectedSize).ConfigureAwait(false);
-                    if (!success)
+                    InternalLogger.Info($"After-answer compaction: the fixed overhead leaves no history threshold in the {budget.ContextLength}-token window; skipping.");
+                    return null;
+                }
+
+                if (!IsOverThreshold(EnvelopeEstimator.Estimate(snapshot, null), budget))
+                    return null;
+
+                int lightTarget = budget.HistoryTarget;
+
+                var pruned = ToolHistoryPruner.Prune(
+                    snapshot,
+                    new PruneOptions(),
+                    EnvelopeEstimator.EstimateMessage,
+                    lightTarget,
+                    budget.Real);
+
+                var working = pruned.Messages;
+
+                if (pruned.PrunedCount > 0)
+                {
+                    if (_history.CurrentSessionId != sessionId || !_history.ReplaceHistoryInMemory(working, snapshot.Count))
                     {
-                        InternalLogger.Debug("History size changed during compaction, skipping replace.");
+                        InternalLogger.Info("After-answer compaction: the history changed during pruning, skipping.");
+                        return null;
+                    }
+
+                    if (!IsOverThreshold(EnvelopeEstimator.Estimate(working, null), budget))
+                    {
+                        InternalLogger.Info($"After-answer compaction: pruned {pruned.PrunedCount} message(s); the history is now below the threshold.");
+                        return null;
                     }
                 }
-                else
+
+                if (budget.HistoryThreshold < ContextBudget.MinHistoryThreshold)
                 {
-                    InternalLogger.Warn("Compaction produced empty summary, skipping history replacement.");
+                    InternalLogger.Info($"After-answer compaction: the history threshold {budget.HistoryThreshold} is below {ContextBudget.MinHistoryThreshold} tokens; no summary after the answer.");
+                    return null;
                 }
+
+                if (IsSummaryBlocked(modelId))
+                {
+                    InternalLogger.Info("After-answer compaction: the summary already failed in this session and model; skipping.");
+                    return null;
+                }
+
+                if (budget.SummaryOutput < ContextBudget.MinSummaryOutput)
+                {
+                    InternalLogger.Info($"After-answer compaction: summary budget {budget.SummaryOutput} is too small; skipping.");
+                    return null;
+                }
+
+                int summaryRoom = budget.SummaryOutput + budget.Real(EnvelopeEstimator.Estimate(SummaryPair(string.Empty), null));
+                int remainderTarget = Math.Min(
+                    budget.HistoryTarget,
+                    Math.Min(budget.HistoryLimit - summaryRoom, budget.HistoryThreshold - summaryRoom - 1));
+                if (remainderTarget < 0)
+                {
+                    InternalLogger.Info("After-answer compaction: no room left for the remainder next to the summary; skipping.");
+                    return null;
+                }
+
+                var suffixTokens = new int[working.Count + 1];
+                for (int i = working.Count - 1; i >= 0; i--)
+                    suffixTokens[i] = suffixTokens[i + 1] + EnvelopeEstimator.EstimateMessage(working[i]);
+
+                int minIndex = (int)(working.Count * CompactionThresholdRatio);
+                int cut = ConversationSegmenter.FindSummaryCut(
+                    working,
+                    minIndex,
+                    index => budget.Real(suffixTokens[index]) <= remainderTarget);
+
+                if (cut <= 0)
+                {
+                    InternalLogger.Info("After-answer compaction: no user boundary leaves a remainder that fits; skipping.");
+                    return null;
+                }
+
+                var toSummarize = new List<ChatMessage>(cut);
+                for (int i = 0; i < cut; i++)
+                    toSummarize.Add(working[i]);
+
+                var remainder = new List<ChatMessage>(working.Count - cut);
+                for (int i = cut; i < working.Count; i++)
+                    remainder.Add(working[i]);
+
+                return new AfterAnswerCompaction(modelId, sessionId, toSummarize, remainder, budget, snapshot.Count);
             }
             catch (OperationCanceledException)
             {
-                InternalLogger.Info("History compaction cancelled.");
+                InternalLogger.Info("After-answer compaction preparation cancelled.");
+                return null;
             }
             catch (Exception ex)
             {
-                InternalLogger.Error("History compaction failed", ex);
+                InternalLogger.Error("After-answer compaction preparation failed", ex);
+                return null;
             }
         }
 
-        public async Task<string> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct)
+        /// <summary>
+        /// Runs the summary of a prepared plan, replaces the history and writes it as a new session; returns the applied summary, or null when a failure kept the previous history.
+        /// </summary>
+        public async Task<SummaryResult> CompactAfterAnswerAsync(AfterAnswerCompaction plan, CancellationToken ct)
+        {
+            if (plan == null)
+                return null;
+
+            try
+            {
+                SummaryResult result;
+
+                using (var timeoutCts = new CancellationTokenSource(SummaryTimeout))
+                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token))
+                {
+                    result = await SummarizeBoundedAsync(
+                            plan.ToSummarize, plan.ModelId, plan.Budget, linkedCts.Token, ct, timeoutCts.Token)
+                        .ConfigureAwait(false);
+                }
+
+                string summary = result?.Text;
+
+                if (string.IsNullOrWhiteSpace(summary))
+                {
+                    InternalLogger.Warn("After-answer compaction produced no usable summary; keeping the previous history.");
+                    MarkSummaryFailed(plan);
+                    return null;
+                }
+
+                summary = summary.Trim();
+
+                int remainderTokens = EnvelopeEstimator.Estimate(plan.Remainder, null);
+                int before = EnvelopeEstimator.Estimate(plan.ToSummarize, null) + remainderTokens;
+                int after = EnvelopeEstimator.Estimate(SummaryPair(summary), null) + remainderTokens;
+
+                if (after >= before || IsOverThreshold(after, plan.Budget) || plan.Budget.Real(after) > plan.Budget.HistoryLimit)
+                {
+                    InternalLogger.Warn("After-answer compaction: the history with the summary still does not fit the budget; keeping the previous history.");
+                    MarkSummaryFailed(plan);
+                    return null;
+                }
+
+                if (_history.CurrentSessionId != plan.SessionId)
+                {
+                    InternalLogger.Info("After-answer compaction: another session was opened during the summary, skipping replacement.");
+                    return null;
+                }
+
+                if (!await _history.ReplaceHistoryAndPersistAsync(summary, plan.Remainder, plan.ExpectedSize, plan.ModelId).ConfigureAwait(false))
+                {
+                    InternalLogger.Warn("After-answer compaction: history size changed during the summary, skipping replacement.");
+                    MarkSummaryFailed(plan);
+                    return null;
+                }
+
+                _summaryFailureRecorded = false;
+                _failedSummarySessionId = null;
+                _failedSummaryModelId = null;
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                InternalLogger.Info("After-answer compaction cancelled.");
+                MarkSummaryFailed(plan);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("After-answer compaction failed", ex);
+                MarkSummaryFailed(plan);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// True when the history reached the compaction threshold: the threshold share of the window with the fixed overhead taken out.
+        /// </summary>
+        private static bool IsOverThreshold(int estimatedHistoryTokens, ContextBudget budget)
+        {
+            return budget.Real(estimatedHistoryTokens) >= budget.HistoryThreshold;
+        }
+
+        /// <summary>
+        /// True when a summary already failed in this session and model, so no further summary is attempted.
+        /// </summary>
+        private bool IsSummaryBlocked(string modelId)
+        {
+            return _summaryFailureRecorded
+                && _failedSummarySessionId == _history.CurrentSessionId
+                && string.Equals(_failedSummaryModelId, modelId, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Remembers the session and model whose summary failed; a new session or another model allows summaries again.
+        /// </summary>
+        private void MarkSummaryFailed(AfterAnswerCompaction plan)
+        {
+            _summaryFailureRecorded = true;
+            _failedSummarySessionId = plan.SessionId;
+            _failedSummaryModelId = plan.ModelId;
+        }
+
+        /// <summary>
+        /// The two messages that carry an after-answer summary in the history, to measure what it costs.
+        /// </summary>
+        private static ChatMessage[] SummaryPair(string summary)
+        {
+            return new[]
+            {
+                new ChatMessage("user", ChatMessagePlaceholders.SummaryRequest),
+                new ChatMessage("assistant", summary)
+            };
+        }
+
+
+        public async Task<SummaryResult> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct)
         {
             if (history == null || history.Count == 0)
                 return null;
 
             try
             {
-                var parsedSummary = await SummarizeCoreAsync(history, modelId, SummarySystemPrompt, ct).ConfigureAwait(false);
+                var summary = await SummarizeCoreAsync(history, modelId, SummarySystemPrompt, ct).ConfigureAwait(false);
 
-                if (!string.IsNullOrWhiteSpace(parsedSummary))
-                    return parsedSummary;
+                if (summary != null)
+                    return summary;
 
                 InternalLogger.Warn("SummarizeAsync: produced empty summary.");
                 return null;
@@ -275,9 +543,10 @@ namespace LMLocal.Application.Chat
 
                 var pruned = ToolHistoryPruner.Prune(
                     snapshot,
-                    new PruneOptions { KeepRecentRounds = keepRecentRounds },
-                    messages => budget.Real(EstimateTokens(messages)),
-                    historyLimit);
+                    new PruneOptions(),
+                    EnvelopeEstimator.EstimateMessage,
+                    historyLimit,
+                    budget.Real);
 
                 var compactedSource = pruned.Messages;
                 var rounds = ConversationSegmenter.GetCurrentCycleRounds(compactedSource, lastUser);
@@ -299,29 +568,35 @@ namespace LMLocal.Application.Chat
                     return (CompactionOutcome.NothingChanged, null);
                 }
 
-                for (int keepRounds = maxKeepRounds; keepRounds >= minKeepRounds; keepRounds--)
-                {
-                    int protectedStart = ProtectedStart(rounds, keepRounds, compactedSource.Count);
+                var protectedStarts = new List<int>();
 
+                if (CanKeepUnfinishedAnswer(compactedSource, rounds, lastUser, budget))
+                    protectedStarts.Add(lastUser + 1);
+
+                for (int keepRounds = maxKeepRounds; keepRounds >= minKeepRounds; keepRounds--)
+                    protectedStarts.Add(ProtectedStart(rounds, keepRounds, compactedSource.Count));
+
+                foreach (int protectedStart in protectedStarts)
+                {
                     var compressible = CollectCompressible(compactedSource, lastUser, protectedStart, hasPast);
                     if (compressible.Count == 0)
                         continue;
 
                     InternalLogger.Info(
-                        $"CompactForcedAsync: summarizing {compressible.Count} message(s), {keepRounds} round(s) kept verbatim.");
+                        $"CompactForcedAsync: summarizing {compressible.Count} message(s), {compactedSource.Count - protectedStart} after the prompt kept verbatim.");
 
-                    var summary = await SummarizeForcedAsync(compressible, modelId, budget, ct).ConfigureAwait(false);
+                    var summary = await SummarizeBoundedAsync(compressible, modelId, budget, ct).ConfigureAwait(false);
 
-                    if (string.IsNullOrWhiteSpace(summary))
+                    if (string.IsNullOrWhiteSpace(summary?.Text))
                     {
                         InternalLogger.Warn("CompactForcedAsync produced empty summary.");
                         return (CompactionOutcome.Failed, null);
                     }
 
                     var candidate = BuildCompactedResult(
-                        compactedSource, lastUser, protectedStart, hasPast, summary.Trim());
+                        compactedSource, lastUser, protectedStart, hasPast, summary.Text.Trim(), modelId);
 
-                    if (candidate != null && budget.Real(EstimateTokens(candidate)) <= historyLimit)
+                    if (candidate != null && budget.Real(EnvelopeEstimator.Estimate(candidate, null)) <= historyLimit)
                         return (CompactionOutcome.Success, candidate);
                 }
 
@@ -330,7 +605,7 @@ namespace LMLocal.Application.Chat
                 if (rounds.Count > 0)
                     truncated.AddRange(compactedSource.Skip(rounds[rounds.Count - 1].Start));
 
-                if (truncated.Count > 1 && budget.Real(EstimateTokens(truncated)) > historyLimit)
+                if (truncated.Count > 1 && budget.Real(EnvelopeEstimator.Estimate(truncated, null)) > historyLimit)
                     truncated = new List<ChatMessage> { compactedSource[lastUser] };
 
                 if (truncated.Count < compactedSource.Count)
@@ -352,6 +627,22 @@ namespace LMLocal.Application.Chat
                 InternalLogger.Error("CompactForcedAsync failed", ex);
                 return (CompactionOutcome.Failed, null);
             }
+        }
+
+        /// <summary>
+        /// True when an answer that was being continued, without tool calls, fits verbatim next to a summary of the past, so the model resumes exactly where it stopped.
+        /// </summary>
+        private static bool CanKeepUnfinishedAnswer(
+            IReadOnlyList<ChatMessage> messages, IReadOnlyList<ConversationRound> rounds, int lastUser, ContextBudget budget)
+        {
+            if (rounds.Count > 0 || lastUser <= 0 || lastUser + 1 >= messages.Count)
+                return false;
+
+            int kept = EnvelopeEstimator.Estimate(messages.Skip(lastUser).ToList(), null)
+                + EnvelopeEstimator.EstimateMessage(new ChatMessage("user", ForcedSummaryUserPlaceholder))
+                + EnvelopeEstimator.EstimateMessage(new ChatMessage("assistant", string.Empty));
+
+            return budget.Real(kept) + budget.SummaryOutput <= budget.HistoryLimit;
         }
 
         /// <summary>
@@ -387,14 +678,28 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Builds the compacted history.
+        /// Builds the compacted history; a separate summary message carries the model that wrote the summary, a summary inside a tool-call message leaves that message's model alone.
         /// </summary>
         private static List<ChatMessage> BuildCompactedResult(
-            IReadOnlyList<ChatMessage> messages, int lastUser, int protectedStart, bool hasPast, string summary)
+            IReadOnlyList<ChatMessage> messages, int lastUser, int protectedStart, bool hasPast, string summary, string summaryModelId)
         {
             var keep = new List<ChatMessage>();
             for (int i = protectedStart; i < messages.Count; i++)
                 keep.Add(messages[i]);
+
+            // Nothing after the prompt is kept, so the summary goes behind the prompt: in front of it the model would answer from the start again.
+            if (keep.Count == 0 && lastUser + 1 < messages.Count)
+            {
+                return new List<ChatMessage>
+                {
+                    messages[lastUser],
+                    new ChatMessage("assistant", ProgressPrefix + summary)
+                    {
+                        ModelId = summaryModelId,
+                        Timestamp = DateTime.UtcNow
+                    }
+                };
+            }
 
             if (hasPast)
             {
@@ -402,7 +707,7 @@ namespace LMLocal.Application.Chat
                 var withPast = new List<ChatMessage>(keep.Count + 3)
                 {
                     new ChatMessage("user", ForcedSummaryUserPlaceholder) { Timestamp = now },
-                    new ChatMessage("assistant", summary) { Timestamp = now },
+                    new ChatMessage("assistant", summary) { Timestamp = now, ModelId = summaryModelId },
                     messages[lastUser]
                 };
                 withPast.AddRange(keep);
@@ -435,20 +740,14 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private static ChatMessage WithProgressSummary(ChatMessage message, string summary)
         {
-            string progress = "Progress so far: " + summary;
+            string progress = ProgressPrefix + summary;
             string existing = ContentTextExtractor.ExtractTextContent(message.Content);
 
             string combined = string.IsNullOrWhiteSpace(existing)
                 ? progress
                 : progress + "\n\n" + existing.Trim();
 
-            return new ChatMessage(message.Role, combined, message.ToolCallId)
-            {
-                ToolCalls = message.ToolCalls,
-                ModelId = message.ModelId,
-                Timestamp = message.Timestamp,
-                ReasoningContent = message.ReasoningContent
-            };
+            return message.CopyWith(combined, message.ToolCalls);
         }
 
         /// <summary>
@@ -462,7 +761,7 @@ namespace LMLocal.Application.Chat
                 _calibration,
                 _calibration.ErrorContextLength,
                 _activeModelContext?.MaxContextLength,
-                GetMaxContext(),
+                ContextBudget.FallbackContextLength,
                 maxOutputTokens,
                 _calibration.FixedOverhead);
         }
@@ -482,6 +781,10 @@ namespace LMLocal.Application.Chat
 
                 return ModelProfileLookup.Find(config, modelId, current?.Provider, current?.ProviderId)?.MaxTokens;
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 InternalLogger.Error("HistoryCompactor: model profile lookup failed", ex);
@@ -490,8 +793,8 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Reasoning effort for a summary call: "none" when the model profile sets one, so the provider is known to accept
-        /// the parameter; null otherwise, leaving the request as it was.
+        /// Reasoning effort for a summary call: the effort the provider policy asks for ("low" for the Responses API, "none"
+        /// otherwise) when the model profile sets one, so the provider is known to accept the parameter; null otherwise.
         /// </summary>
         private async Task<string> GetSummaryReasoningAsync(string modelId, CancellationToken ct)
         {
@@ -504,7 +807,9 @@ namespace LMLocal.Application.Chat
                 var current = _settingsManager?.Current;
                 var profile = ModelProfileLookup.Find(config, modelId, current?.Provider, current?.ProviderId);
 
-                return string.IsNullOrWhiteSpace(profile?.ReasoningEffort) ? null : SummaryReasoningEffort;
+                return string.IsNullOrWhiteSpace(profile?.ReasoningEffort)
+                    ? null
+                    : _providerPolicy?.GetSummaryReasoningEffort(current?.Provider) ?? DefaultSummaryReasoningEffort;
             }
             catch (OperationCanceledException)
             {
@@ -518,54 +823,31 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Token estimate of a whole conversation: roles, text, and tool call names with their arguments.
+        /// Builds the forced summary prompt with the word limit the output budget can hold.
         /// </summary>
-        private static int EstimateTokens(IReadOnlyList<ChatMessage> messages)
+        private static string FormatForcedSummaryPrompt(int maxTokens)
         {
-            int total = 0;
+            int maxWords = Math.Min(MaxSummaryWords, Math.Max(1, maxTokens / TokensPerSummaryWord));
 
-            foreach (var message in messages)
-            {
-                if (message == null)
-                    continue;
-
-                var estimator = new StreamedTokenEstimator();
-                estimator.Add(message.Role);
-                estimator.Add(ContentTextExtractor.ExtractTextContent(message.Content));
-
-                if (message.ToolCalls != null)
-                {
-                    foreach (var call in message.ToolCalls)
-                    {
-                        if (call == null)
-                            continue;
-
-                        estimator.Add(call.Name);
-                        estimator.Add(call.Arguments);
-                    }
-                }
-
-                total += estimator.EstimatedTokens;
-            }
-
-            return total;
+            return string.Format(CultureInfo.InvariantCulture, ForcedSummarySystemPromptTemplate, maxWords);
         }
-
 
         /// <summary>
         /// Summarization core of the manual Summarize: the result becomes a Chat History card, so its prompt and format stay as they are.
         /// </summary>
-        private Task<string> SummarizeCoreAsync(IReadOnlyList<ChatMessage> toSummarize, string modelId, string systemPrompt, CancellationToken ct)
+        private Task<SummaryResult> SummarizeCoreAsync(IReadOnlyList<ChatMessage> toSummarize, string modelId, string systemPrompt, CancellationToken ct)
         {
             return SendSummaryAsync(FormatForSummary(toSummarize), modelId, systemPrompt, null, null, false, ct);
         }
 
         /// <summary>
-        /// Sends one summarization request and returns the summary text.
+        /// Sends one summarization request and returns its summary with the tokens and the time of this attempt; null when there is no usable summary.
         /// </summary>
-        private async Task<string> SendSummaryAsync(
+        private async Task<SummaryResult> SendSummaryAsync(
             string formattedInput, string modelId, string systemPrompt, int? maxTokens, string reasoning, bool rejectTruncated,
-            CancellationToken ct)
+            CancellationToken ct,
+            CancellationToken userToken = default(CancellationToken),
+            CancellationToken timeoutToken = default(CancellationToken))
         {
             UsageCallContext usageContext = ResolveUsageContext();
             var summaryRequest = new List<ChatMessage>
@@ -579,33 +861,23 @@ namespace LMLocal.Application.Chat
 
             DateTime startedUtc = DateTime.UtcNow;
             var stopwatch = Stopwatch.StartNew();
+            ChatCompletionResult response;
 
             try
             {
-                SendChatResponse response = await _openApiAdapter.SendChatAsync(messageContext, modelContext, ct).ConfigureAwait(false);
-
-                stopwatch.Stop();
-                await RecordUsageAsync(
-                        usageContext, response, modelId, startedUtc, stopwatch.ElapsedMilliseconds,
-                        UsageOutcomeMapper.MapCompaction(CompactionOutcome.Success), null)
-                    .ConfigureAwait(false);
-
-                var choice = response?.Choices?.FirstOrDefault(x => x != null);
-
-                if (rejectTruncated && string.Equals(choice?.FinishReason?.Trim(), "length", StringComparison.OrdinalIgnoreCase))
-                {
-                    InternalLogger.Warn("HistoryCompactor: the summary was cut off by a length stop; discarded.");
-                    return null;
-                }
-
-                return choice?.Message?.Content?.Trim();
+                response = await _openApiAdapter.SendChatAsync(messageContext, modelContext, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 stopwatch.Stop();
+
+                UsageOutcome outcome = timeoutToken.CanBeCanceled && timeoutToken.IsCancellationRequested && !userToken.IsCancellationRequested
+                    ? UsageOutcome.Timeout
+                    : UsageOutcome.Cancelled;
+
                 await RecordUsageAsync(
                         usageContext, null, modelId, startedUtc, stopwatch.ElapsedMilliseconds,
-                        UsageOutcomeMapper.MapCompaction(CompactionOutcome.Cancelled), null)
+                        outcome, null)
                     .ConfigureAwait(false);
 
                 throw;
@@ -625,6 +897,57 @@ namespace LMLocal.Application.Chat
 
                 throw;
             }
+
+            stopwatch.Stop();
+
+            // A refusal is never a summary; a cut-off one is still accepted for the manual Summarize.
+            bool unusable = UsageOutcomeMapper.IsIncompleteFinish(response?.FinishReason) && (rejectTruncated || !IsLengthStop(response));
+            if (unusable)
+                InternalLogger.Warn($"HistoryCompactor: the summary ended with '{response.FinishReason}'; discarded.");
+
+            await RecordUsageAsync(
+                    usageContext, response, modelId, startedUtc, stopwatch.ElapsedMilliseconds,
+                    unusable ? UsageOutcome.Incomplete : UsageOutcome.Ok, null)
+                .ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
+
+            string text = response?.Text?.Trim();
+            if (unusable || string.IsNullOrEmpty(text))
+                return null;
+
+            return new SummaryResult(text, NormalizeUsage(response.Usage), stopwatch.ElapsedMilliseconds);
+        }
+
+        /// <summary>Usage of the response with the total filled from prompt and completion when the provider reported none; null when no token count is known.</summary>
+        private static TokenUsageMetadata NormalizeUsage(TokenUsageMetadata usage)
+        {
+            if (usage == null)
+                return null;
+
+            int? total = usage.TotalTokens;
+            if (!total.HasValue && usage.PromptTokens.HasValue && usage.CompletionTokens.HasValue)
+                total = usage.PromptTokens.Value + usage.CompletionTokens.Value;
+
+            if (!total.HasValue)
+                return null;
+
+            return new TokenUsageMetadata
+            {
+                TotalTokens = total,
+                PromptTokens = usage.PromptTokens,
+                CompletionTokens = usage.CompletionTokens,
+                ReasoningTokens = usage.ReasoningTokens,
+                CachedTokens = usage.CachedTokens
+            };
+        }
+
+        /// <summary>
+        /// True when the response reported the length stop.
+        /// </summary>
+        private static bool IsLengthStop(ChatCompletionResult response)
+        {
+            return response != null && string.Equals(response.FinishReason?.Trim(), "length", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -645,7 +968,7 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private async Task RecordUsageAsync(
             UsageCallContext usageContext,
-            SendChatResponse response,
+            ChatCompletionResult response,
             string modelId,
             DateTime startedUtc,
             long durationMs,
@@ -672,11 +995,11 @@ namespace LMLocal.Application.Chat
                     Model = modelId,
                     Rounds = 1,
                     DurationMs = durationMs,
-                    ContextMax = GetMaxContext(),
+                    ContextMax = GetKnownContext(),
                     Prompt = usage != null ? usage.PromptTokens : (int?)null,
                     Completion = usage != null ? usage.CompletionTokens : (int?)null,
-                    Cached = usage?.PromptTokensDetails != null ? usage.PromptTokensDetails.CachedTokens : (int?)null,
-                    Reasoning = usage?.CompletionTokensDetails != null ? usage.CompletionTokensDetails.ReasoningTokens : (int?)null,
+                    Cached = usage?.CachedTokens,
+                    Reasoning = usage?.ReasoningTokens,
                     ContextPeak = usage != null ? usage.PromptTokens : (int?)null,
                     Outcome = outcome,
                     Error = UsageOutcomeMapper.FirstLine(error)
@@ -691,39 +1014,77 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Summarizes the past during a forced compaction.
+        /// Summarizes the given fragment with bounded input, output and time: one retry with half the budget when the call did not fit the window; the duration covers both attempts.
         /// </summary>
-        private async Task<string> SummarizeForcedAsync(
-            IReadOnlyList<ChatMessage> toSummarize, string modelId, ContextBudget budget, CancellationToken ct)
+        private async Task<SummaryResult> SummarizeBoundedAsync(
+            IReadOnlyList<ChatMessage> toSummarize, string modelId, ContextBudget budget, CancellationToken ct,
+            CancellationToken userToken = default(CancellationToken),
+            CancellationToken timeoutToken = default(CancellationToken))
         {
-            UsageCallContext usageContext = UsageRequestScope.Current;
-
             var (inputLimit, maxTokens) = GetSummaryBudget(budget);
+            string input = SummaryInputFormatter.Format(toSummarize, inputLimit);
+
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                InternalLogger.Warn("HistoryCompactor: nothing to send to the summary; the model is not asked.");
+                return null;
+            }
+
             string reasoning = await GetSummaryReasoningAsync(modelId, ct).ConfigureAwait(false);
+            var stopwatch = Stopwatch.StartNew();
 
             try
             {
-                return await SendSummaryAsync(
-                    SummaryInputFormatter.Format(toSummarize, inputLimit), modelId, ForcedSummarySystemPrompt, maxTokens, reasoning, true, ct)
+                var result = await SendSummaryAsync(
+                    input,
+                    modelId,
+                    FormatForcedSummaryPrompt(maxTokens),
+                    maxTokens,
+                    reasoning,
+                    true,
+                    ct,
+                    userToken,
+                    timeoutToken)
                     .ConfigureAwait(false);
+
+                return WithDuration(result, stopwatch.ElapsedMilliseconds);
             }
             catch (ApiException ex) when (ContextOverflowDetector.IsContextOverflowError(ex))
             {
                 int halfLimit = inputLimit / 2;
-                int halfTokens = maxTokens / 2;
+                int halfTokens = Math.Max(ContextBudget.MinSummaryOutput, maxTokens / 2);
 
-                if (halfLimit < 1 || halfLimit >= inputLimit || halfTokens < MinSummaryRetryTokens)
+                if (halfLimit < 1 || halfLimit >= inputLimit || maxTokens < ContextBudget.MinSummaryOutput)
+                    return null;
+
+                string halfInput = SummaryInputFormatter.Format(toSummarize, halfLimit);
+                if (string.IsNullOrWhiteSpace(halfInput))
                     return null;
 
                 InternalLogger.Warn(
-                    $"CompactForcedAsync: the summary call did not fit the window; retrying with {halfLimit} input and {halfTokens} output tokens.");
+                    $"HistoryCompactor: the summary call did not fit the window; retrying with {halfLimit} input and {halfTokens} output tokens.");
 
-                return await SendSummaryAsync(
-                    SummaryInputFormatter.Format(toSummarize, halfLimit), modelId, ForcedSummarySystemPrompt, halfTokens, reasoning, true, ct)
+                var retried = await SendSummaryAsync(
+                    halfInput,
+                    modelId,
+                    FormatForcedSummaryPrompt(halfTokens),
+                    halfTokens,
+                    reasoning,
+                    true,
+                    ct,
+                    userToken,
+                    timeoutToken)
                     .ConfigureAwait(false);
+
+                return WithDuration(retried, stopwatch.ElapsedMilliseconds);
             }
         }
 
+        /// <summary>The same summary with the time from the start of the first attempt to the end of the last one; null stays null.</summary>
+        private static SummaryResult WithDuration(SummaryResult result, long durationMs)
+        {
+            return result == null ? null : new SummaryResult(result.Text, result.Usage, durationMs);
+        }
 
         /// <summary>
         /// Split of the summary budget, expressed in the estimator's own scale because the formatter works on raw estimates and the coefficient is applied to the limit instead.

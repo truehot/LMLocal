@@ -56,7 +56,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         }
 
         /// <summary>
-        /// Sets the active model and its max context length. If contextLength is not provided or &lt;= 0, defaults to 16384.
+        /// Sets the active model and its max context length; a non-positive length is stored as 0, which means unknown.
         /// </summary>
         public Task<bool> SetActiveModelAsync(string modelId, int contextLength)
         {
@@ -64,7 +64,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             {
                 if (string.IsNullOrWhiteSpace(modelId)) return Task.FromResult(false);
 
-                var maxContext = contextLength <= 0 ? 16384 : contextLength;
+                var maxContext = contextLength > 0 ? contextLength : 0;
                 _activeModelContext.SetActiveModel(modelId, maxContext);
                 return Task.FromResult(true);
             }

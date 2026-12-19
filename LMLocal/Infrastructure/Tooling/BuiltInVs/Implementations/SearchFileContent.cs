@@ -40,6 +40,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         internal const int MaxTexts = 10;
         internal const string TextParameter = "text";
         internal const string TextsParameter = "texts";
+        internal const string ContextLinesParameter = "context_lines";
+        internal const int MaxContextLines = 5;
 
         /// <summary>
         /// Version of the search/matching/ranking logic.
@@ -83,7 +85,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         { "path", new ToolDetails { Type = "string", Description = "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Solution-relative or absolute, inside the solution directory. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A solution-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'. Several places: an array, or one string separated by commas; each item follows the same rules." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so text, path, extension_filter and group_by may be left out. Pass 'last' (together with the same text and filters) to get the last page, 'first' for the first." } },
                         { "max_results", new ToolDetails { Type = "integer", Description = "Number of results to return per page. Default 25, max 500. Use a larger value for broad or complete searches to reduce pagination." } },
-                        { TextsParameter, new ToolDetails { Type = "array", Items = new ToolDetails { Type = "string" }, Description = $"Several literal texts to search in one call (up to {MaxTexts}), each exactly as written, like 'text'. The response has one block per text in 'terms'; max_results applies to each block, and all blocks together return at most {MaxPageSize} matches. Use instead of 'text' when the texts are known up front." } }
+                        { TextsParameter, new ToolDetails { Type = "array", Items = new ToolDetails { Type = "string" }, Description = $"Several literal texts to search in one call (up to {MaxTexts}), each exactly as written, like 'text'. The response has one block per text in 'terms'; max_results applies to each block, and all blocks together return at most {MaxPageSize} matches. Use instead of 'text' when the texts are known up front." } },
+                        { ContextLinesParameter, new ToolDetails { Type = "integer", Description = "Optional neighbouring lines around each match (0-5, default 0). When > 0, groups by file and returns 'hunks' (start_line, end_line, match_lines, lines) instead of 'matches'." } }
                     },
                     Required = new List<string>()
                 }
@@ -155,7 +158,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 var uncached = new List<int>();
                 for (int i = 0; i < terms.Count; i++)
                 {
-                    string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping);
+                    string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping, request.ContextLines);
                     if (grouping == SearchGrouping.Text)
                     {
                         if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<SearchTextGroupResult> cachedText))
@@ -225,7 +228,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         scanTerms,
                         needRanking: grouping == SearchGrouping.File,
                         toRelativePath: absolutePath => _pathResolver.TryGetRelativePath(absolutePath, solutionDir, out string relativePath) ? relativePath : absolutePath,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        contextLines: request.ContextLines).ConfigureAwait(false);
 
                     string limitNote = null;
                     if (scanLimitReached)
@@ -240,7 +244,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         var term = scanned[k];
                         string resultNote = TrimResultFiles(term.Results);
                         string note = AppendNote(AppendNote(AppendNote(term.FallbackNote, limitNote), resultNote), scopeNote);
-                        string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping);
+                        string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping, request.ContextLines);
 
                         if (grouping == SearchGrouping.Text)
                         {
@@ -368,7 +372,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         internal static SearchResultsResponse BuildFilePageResponse(IReadOnlyList<SearchResult> allResults, int offset, int pageSize, string note, string cacheId = null, string warning = null)
         {
-            var page = SearchResultPaginator.SliceByMatches(allResults, offset, pageSize);
+            var page = SearchResultPaginator.ProjectHunks(SearchResultPaginator.SliceByMatches(allResults, offset, pageSize));
 
             int totalMatches = CountMatches(allResults);
 
@@ -432,13 +436,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// The cache holds the whole ranked result for both grouping modes, so the page size is not part of the key.
         /// </summary>
-        internal static string BuildCacheKey(string text, string extensionFilter, string scopeKey, SearchGrouping grouping)
+        internal static string BuildCacheKey(string text, string extensionFilter, string scopeKey, SearchGrouping grouping, int contextLines = 0)
         {
             var ext = extensionFilter ?? string.Empty;
             var scope = scopeKey ?? string.Empty;
             var txt = text ?? string.Empty;
 
-            return $"{txt}||{ext}||{scope}||{grouping}||{CacheVersion}";
+            string key = $"{txt}||{ext}||{scope}||{grouping}||{CacheVersion}";
+            return contextLines > 0 ? key + "||ctx" + contextLines : key;
         }
 
         public string GetProcessingMessage(Dictionary<string, object> parameters)
@@ -557,6 +562,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             public object SearchPathValue;
             public int PageSize = DefaultPageSize;
             public SearchGrouping Grouping = SearchGrouping.File;
+
+            /// <summary>Above 0 forces file grouping.</summary>
+            public int ContextLines;
         }
 
         internal static SearchRequest ExtractAndValidateParameters(Dictionary<string, object> parameters)
@@ -609,6 +617,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
 
             request.PageSize = ReadPageSize(parameters);
+
+            request.ContextLines = ToolParameter.GetClampedInt(parameters, ContextLinesParameter, 0, 0, MaxContextLines);
+            if (request.ContextLines > 0)
+                request.Grouping = SearchGrouping.File;
 
             if (isMulti && terms.Count > 1 && request.PageToken != null)
                 request.Error = $"'{ToolPagination.TokenParameter}' continues one text: call again with '{TextParameter}' set to that block's text and its next_page_token.";

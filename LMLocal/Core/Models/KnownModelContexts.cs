@@ -11,6 +11,8 @@ namespace LMLocal.Core.Models
         private static readonly Dictionary<string, int> KnownContexts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
             // ========== DeepSeek (2026) ==========
+            ["deepseek-v4.1-flash-1214"] = 1_048_576,
+            ["deepseek/deepseek-v4.1-flash-1214"] = 1_048_576,
             ["deepseek-v4.1-flash-cyber"] = 1_048_576,
             ["deepseek/deepseek-v4.1-flash-cyber"] = 1_048_576,
             ["deepseek-v4.1-flash"] = 1_048_576,
@@ -41,18 +43,23 @@ namespace LMLocal.Core.Models
             ["moonshot/kimi-k2.5"] = 256_000,
 
             // ========== MiniMax (2026) ==========
+            ["minimax-m4"] = 1_000_000,
+            ["minimax-m4-highspeed"] = 1_000_000,
+            ["MiniMaxAI/MiniMax-M4"] = 1_000_000,
             ["minimax-m3.1-flash"] = 1_000_000,
             ["minimax-m3.1-flash-preview"] = 1_000_000,
             ["MiniMaxAI/MiniMax-M3.1-Flash"] = 1_000_000,
             ["minimax-m3"] = 1_000_000,
+            ["MiniMaxAI/MiniMax-M3"] = 1_000_000,
             ["minimax-m2.7"] = 204_800,
             ["minimax-m2.7-highspeed"] = 204_800,
             ["minimax-m2.5"] = 204_800,
             ["minimax-m2.5-highspeed"] = 204_800,
 
-            ["MiniMaxAI/MiniMax-M3"] = 1_000_000,
-
             // ========== Google Gemini (2026) ==========
+            ["gemini-4-neon"] = 1_048_576,
+            ["gemini-4-helium"] = 1_048_576,
+            ["gemini-helium"] = 1_048_576,
             ["gemini-4-carbon"] = 1_048_576,
             ["gemini-4-argon"] = 1_048_576,
             ["gemini-4-hydrogen"] = 1_048_576,
@@ -69,6 +76,7 @@ namespace LMLocal.Core.Models
             ["glm-5.3"] = 1_048_576,
             ["glm-5.3-flash"] = 1_048_576,
             ["zai-org/GLM-5.3"] = 1_048_576,
+            ["zai-org/GLM-5.3-Flash"] = 1_048_576,
             ["glm-5.2"] = 1_048_576,
             ["glm-5.2-1m"] = 1_048_576,
             ["glm-5.1"] = 200_000,
@@ -76,8 +84,6 @@ namespace LMLocal.Core.Models
             ["glm-4.7-flash"] = 198_000,
             ["glm-4.5"] = 128_000,
             ["glm-4.5-x"] = 128_000,
-
-            ["zai-org/GLM-5.3-Flash"] = 1_048_576,
 
             // ========== Gemma 4 (Google, 2026) ==========
             ["gemma-4-26b-a4b"] = 256_000,
@@ -89,9 +95,13 @@ namespace LMLocal.Core.Models
             ["gemma-4-e4b"] = 128_000,
 
             // ========== OpenAI GPT (2025–2026) ==========
+            ["gpt-6.3-astra"] = 1_050_000,
+            ["gpt-6.2-astra"] = 1_050_000,
+            ["gpt-6.2-sol"] = 1_050_000,
+            ["gpt-6.1-sol"] = 1_050_000,
+            ["gpt-6.1-terra"] = 1_050_000,
             ["gpt-6-cyber"] = 1_050_000,
             ["gpt-6-astra"] = 1_050_000,
-            ["gpt-6.1-sol"] = 1_050_000,
             ["gpt-6-luna"] = 1_050_000,
             ["gpt-5.6-sol"] = 1_050_000,
             ["gpt-5.6-terra"] = 1_048_576,
@@ -106,6 +116,7 @@ namespace LMLocal.Core.Models
             ["muse-spark"] = 1_048_576,
             ["muse-spark-1.3"] = 1_048_576,
             ["muse-spark-open"] = 1_048_576,
+            ["muse-ember-1.1"] = 1_048_576,
             ["muse-ember"] = 1_048_576,
             ["llama-4-scout"] = 10_000_000,
             ["llama-4-maverick"] = 1_000_000,
@@ -124,6 +135,8 @@ namespace LMLocal.Core.Models
             ["qwen4-max"] = 1_000_000,
             ["qwen4-max-preview"] = 1_000_000,
             ["Qwen/Qwen4-Max"] = 1_000_000,
+            ["qwen4-35b-a3b"] = 262_144,
+            ["Qwen/Qwen4-35B-A3B"] = 262_144,
 
             ["qwen3.5-plus"] = 1_000_000,
             ["qwen3.5-flash"] = 1_000_000,
@@ -172,6 +185,11 @@ namespace LMLocal.Core.Models
             ["claude-haiku-5-5"] = 1_000_000,
             ["claude-haiku-4-5"] = 200_000,
 
+            // ========== Mistral (2026) ==========
+            ["mistral-large-4"] = 1_000_000,
+            ["mistral-medium-3.5"] = 256_000,
+            ["mistral-large-3"] = 128_000,
+
             // ========== Additional 2026 models ==========
             ["hy4-flash"] = 1_000_000,
             ["hy4-preview"] = 1_000_000,
@@ -181,8 +199,7 @@ namespace LMLocal.Core.Models
             ["thinkingmachines/inkling"] = 1_048_576,
             ["laguna-s-2.1"] = 256_000,
             ["north-mini-code"] = 256_000,
-            ["mistral-large-3"] = 128_000,
-            ["cohere-command-a"] = 128_000,
+            ["cohere-command-a"] = 256_000,
             ["xai-grok-4.5"] = 1_000_000,
             ["seed-2.1-pro"] = 1_000_000,
 

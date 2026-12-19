@@ -45,7 +45,6 @@ namespace LMLocal.Tests.Unit.Internal
             _secondRoundResults = null;
 
             _toolManagerMock.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
         }
 
         private ChatSessionOrchestrator CreateOrchestrator()

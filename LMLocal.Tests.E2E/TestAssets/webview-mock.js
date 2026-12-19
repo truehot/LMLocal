@@ -115,9 +115,10 @@ function __startMock() {
             GetSubAgentsAsync: async () => JSON.stringify({
                 success: true,
                 data: {
+                    defaults: { providerType: 'lmstudio', customBaseUrl: 'http://localhost:1234', model: 'root-model' },
                     agents: [
-                        { id: 'researcher', displayName: 'Researcher', description: 'Research agent', providerType: 'deepseek', customBaseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', temperature: 0.3, timeoutSeconds: 90, maxRounds: 5, maxTokens: 2048, enabled: true, allowedTools: ['get_solution_overview', 'find_files'] },
-                        { id: 'coder', displayName: 'Coder', description: 'Coder agent', providerType: 'lmstudio', customBaseUrl: 'http://localhost:1234', model: 'qwen2.5-coder-7b-instruct', enabled: false, allowedTools: [] }
+                        { id: 'researcher', displayName: 'Researcher', description: 'Research agent', providerType: 'deepseek', customBaseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', temperature: 0.3, timeoutSeconds: 90, maxRounds: 5, maxTokens: 2048, enabled: true, ownProvider: true, allowedTools: ['get_solution_overview', 'find_files'] },
+                        { id: 'coder', displayName: 'Coder', description: 'Coder agent', providerType: 'lmstudio', customBaseUrl: 'http://localhost:1234', model: 'qwen2.5-coder-7b-instruct', enabled: false, ownProvider: false, allowedTools: [] }
                     ]
                 }
             }),

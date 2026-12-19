@@ -10,6 +10,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.Scripts;
+using LMLocal.Tests.Unit.Infrastructure;
 using Moq;
 using NUnit.Framework;
 
@@ -285,6 +286,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public async Task ListScripts_UnreadableRootFolder_IsStillAnEmptySuccess()
+        {
+            WriteScript("count.cs", "/// <summary>Counts.</summary>\nConsole.WriteLine(1);");
+
+            using (new UnreadableFolder(_scriptFolder))
+            {
+                ScriptFiles.ListResponse response = await ListAsync();
+
+                Assert.That(response.Success, Is.True, response.ErrorMessage);
+                Assert.That(response.Scripts, Is.Empty);
+            }
+        }
+
+        [Test]
         public async Task DescribeScript_ReturnsParametersDefaultsAndReadyCalls()
         {
             WriteScript("count-lines.cs", CountLinesCode);
@@ -449,6 +464,35 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(definition.Parameters.Properties.ContainsKey("limit"), Is.True);
             Assert.That(definition.Parameters.Properties.ContainsKey("offset"), Is.True);
             Assert.That(definition.Parameters.Properties.ContainsKey("section"), Is.True);
+        }
+
+        [TestCase("find-dead-code.cs — heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("find-dead-code.cs - heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("find-dead-code — heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("find-dead-code: heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("FIND-DEAD-CODE.CS — heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("heuristic dead-code finder.", "heuristic dead-code finder.")]
+        [TestCase("find-dead-code heuristic finder.", "find-dead-code heuristic finder.")]
+        [TestCase("find-dead-code.cs", "find-dead-code.cs")]
+        public void Catalogue_Summary_DropsTheScriptNameRepeatedAtTheStart(string summary, string expected)
+        {
+            WriteScript("find-dead-code.cs", "/// <summary>" + summary + "</summary>" + Environment.NewLine + "Console.WriteLine(1);");
+            ScriptCatalogue catalogue = ScriptCatalogue.Resolve("Script", _solution);
+            catalogue.List(CancellationToken.None);
+
+            Assert.That(catalogue.ReadSummary("find-dead-code.cs"), Is.EqualTo(expected));
+        }
+
+        [TestCase("Bench/SearchBench.cs — benchmarks the search.", "benchmarks the search.")]
+        [TestCase("SearchBench.cs: benchmarks the search.", "benchmarks the search.")]
+        [TestCase("SearchBench - benchmarks the search.", "benchmarks the search.")]
+        public void Catalogue_Summary_DropsTheRepeatedRelativePathOrFileName(string summary, string expected)
+        {
+            WriteScript("Bench/SearchBench.cs", "/// <summary>" + summary + "</summary>" + Environment.NewLine + "Console.WriteLine(1);");
+            ScriptCatalogue catalogue = ScriptCatalogue.Resolve("Script", _solution);
+            catalogue.List(CancellationToken.None);
+
+            Assert.That(catalogue.ReadSummary("Bench/SearchBench.cs"), Is.EqualTo(expected));
         }
 
         private async Task<ScriptFiles.ListResponse> ListAsync(params object[] pairs)

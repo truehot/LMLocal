@@ -49,7 +49,7 @@ namespace LMLocal.Infrastructure.SubAgents
 
         private int ResolveConfiguredMaxParallel(string toolName)
         {
-            var name = toolName == null ? null : toolName.Trim();
+            var name = toolName?.Trim();
 
             var agent = FindAgent(name);
             if (agent?.MaxParallel.HasValue == true && agent.MaxParallel.Value >= 1)
@@ -74,9 +74,7 @@ namespace LMLocal.Infrastructure.SubAgents
         private bool IsPipelineParallel(SubAgentPipelineDefinition pipeline)
         {
             var root = _catalog.TryGetSnapshot();
-            var optedIn = pipeline.Parallel.HasValue
-                ? pipeline.Parallel.Value
-                : (root != null && root.Parallel);
+            var optedIn = pipeline.Parallel ?? (root != null && root.Parallel);
 
             if (!optedIn)
                 return false;

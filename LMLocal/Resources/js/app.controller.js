@@ -225,9 +225,9 @@ class AppController {
             chatController.removeLastExchange(keepUserMessage);
         });
 
-        appManager.onHistoryLoaded.on((messages) => {
+        appManager.onHistoryLoaded.on((messages, summaryStats) => {
             inputComponent.exitEditMode();
-            chatController.renderHistory(messages);
+            chatController.renderHistory(messages, summaryStats);
             this._refreshProjectInstructions();
             this._refreshSkills();
         });
@@ -246,6 +246,10 @@ class AppController {
 
         bridgeMessageHandler.onToolCode.on((toolCall) => {
             chatController.showToolCode(toolCall);
+        });
+
+        bridgeMessageHandler.onHistorySummarized.on((stats) => {
+            chatController.showSummaryStats(stats);
         });
 
         bridgeMessageHandler.onReplaceRefused.on(async (refused, errorMessage) => {
@@ -394,6 +398,7 @@ class AppController {
                     scriptsDialog.onSave.on(async (state) => await appDataService.updateScriptsConfigAsync(state));
                     scriptsDialog.onBrowseFolder.on(async (currentPath) => await appDataService.browseScriptsFolderAsync(currentPath));
                     scriptsDialog.onCheck.on(async () => await appDataService.checkScriptsSandboxAsync());
+                    scriptsDialog.onListScripts.on(async (folder) => await appDataService.listScriptsAsync(folder));
                     scriptsDialog.onReset.on(async () => await appDataService.resetScriptsSandboxAsync());
                     menuComponent.hideMenu();
                     await scriptsDialog.show();
@@ -650,6 +655,7 @@ class AppController {
         chatController.onToolApprovalDecision.off();
         bridgeMessageHandler.onToolApproval.off();
         bridgeMessageHandler.onToolCode.off();
+        bridgeMessageHandler.onHistorySummarized.off();
         bridgeMessageHandler.onReplaceRefused.off();
         inputComponent.onEditModeChanged.off();
         inputComponent.onSkillsRequested.off();

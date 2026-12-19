@@ -19,12 +19,6 @@ namespace LMLocal.Tests.Architecture
             ["LMLocal.Application.Chat.HistoryCompactor"] = new[]
             {
                 "LMLocal.Infrastructure.LlmApi.IOpenApiAdapter",
-                "LMLocal.Infrastructure.LlmApi.Responses.AssistantMessage",
-                "LMLocal.Infrastructure.LlmApi.Responses.ChatChoice",
-                "LMLocal.Infrastructure.LlmApi.Responses.CompletionDetails",
-                "LMLocal.Infrastructure.LlmApi.Responses.CompletionUsage",
-                "LMLocal.Infrastructure.LlmApi.Responses.PromptDetails",
-                "LMLocal.Infrastructure.LlmApi.Responses.SendChatResponse",
                 "LMLocal.Infrastructure.ModelsConfig.IModelsConfigManager",
             },
             ["LMLocal.Application.ChatSessionStream.StreamingRoundService"] = new[]
@@ -69,6 +63,7 @@ namespace LMLocal.Tests.Architecture
             },
             ["LMLocal.Application.SubAgents.ReadRefs.SearchResultRecorder"] = new[]
             {
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.SearchHunk",
                 "LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.SearchMatch",
                 "LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.SearchMultiTermResponse",
                 "LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.SearchResult",

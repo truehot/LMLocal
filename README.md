@@ -1,6 +1,6 @@
 # 🤖 LM Local
 
-**LM Local** is an AI coding assistant for Visual Studio 2022/2026 with agentic capabilities. It works with local engines (LM Studio, Ollama, Jan, Llama.cpp, Unsloth) and cloud providers (OpenAI-compatible APIs). You can ask it to edit code, run builds/tests, and apply changes in a multi-turn conversational flow, with specialized subagents extending its capabilities for complex tasks.
+**LM Local** is an AI coding assistant for Visual Studio 2022/2026 with agentic capabilities. It works with local engines (LM Studio, Ollama, Jan, Llama.cpp, Unsloth) and cloud providers (Anthropic, OpenAI and OpenAI-compatible APIs). You can ask it to edit code, run builds/tests, and apply changes in a multi-turn conversational flow, with specialized subagents extending its capabilities for complex tasks.
 
 
 ![Visual Studio](https://img.shields.io/badge/Visual%20Studio-2022%20%2F%202026-purple?style=flat&logo=visual-studio)
@@ -37,6 +37,7 @@
 - [Image Attachments (Multimodal Chat)](#content--image-attachments-multimodal-chat)
 - [Built‑in AI Tools](#content--builtin-ai-tools)
 - [List of built‑in tools](#content--list-of-builtin-tools)
+- [C# Scripts](#content--csharp-scripts)
 - [Sub Agents](#content--subagents)
 - [Smart Workflows & Best Practices](#content--smart-workflows--best-practices)
 - [Auto-Completions](#content--auto-completions)
@@ -53,8 +54,9 @@
 ## ⚡ Core Features
 
 - **💬 Chat & Agentic Actions** – In‑IDE chat that can edit files, build and run tests; every change is shown in the Changes panel with one‑click rollback. Read‑only by default.
-- **🌐 Local & Cloud LLMs** – Works with LM Studio, Ollama, Jan, Llama.cpp, Unsloth and cloud providers with an OpenAI‑compatible API.
+- **🌐 Local & Cloud LLMs** – Works with LM Studio, Ollama, Jan, Llama.cpp, Unsloth and cloud providers (Anthropic, OpenAI or any OpenAI‑compatible API).
 - **🤖 Subagents** – Specialised [subagents](#content--subagents) for code search, builds/tests, history lookup, architecture and review, each with its own model; the main model gets compact results and uses fewer tokens.
+- **📜 C# Scripts** – The AI writes and runs short [C# scripts](#content--csharp-scripts) in an isolated process to count, group and measure things in your solution. Off by default.
 - **🐞 Explain Errors & Debugger Stops** – Explain selected Error List entries or the current breakpoint/exception in one click.
 - **⌨️ Inline Autocompletions** – Multiline ghost-text suggestions at the end of a line from a local FIM model.
 - **📂 Workspace Context** – Attach the active file with `+`, or send a selection, files or open tabs from the context menus.
@@ -69,7 +71,7 @@ To use LM Local, you need:
 - [x] **Visual Studio 2022 (17.8 or later) or 2026**
 - [x] Microsoft Edge WebView2 (included in Windows 10/11 by default; corporate users should ensure it is not disabled via Group Policy)
 - [x] **An AI Backend / Provider** (choose one):
-  * **Cloud Providers:** Any OpenAI-compatible API (OpenAI, DeepSeek, Groq, OpenRouter, Google AI Studio, etc. — requires an API key).
+  * **Cloud Providers:** Anthropic, OpenAI or any OpenAI-compatible API (DeepSeek, Groq, OpenRouter, Google AI Studio, etc. — requires an API key).
   * **Local Engines** (must be installed and running with a loaded model):
     * **LM Studio** (local server at `http://localhost:1234`)
     * **Ollama** (local server at `http://localhost:11434`)
@@ -112,6 +114,8 @@ To use LM Local, you need:
      * **Llama.cpp (local)** – Automatically targets `http://localhost:9931`
      * **Unsloth (local)** – Automatically targets `http://localhost:8888`
      * **OpenAI compatible (custom)** – Allows you to supply a custom base URL and authorization keys for remote endpoints or custom gateways.
+     * **OpenAI Responses API** – For OpenAI models that use reasoning together with tools. Choose it when **OpenAI compatible** fails with *"Function tools with reasoning_effort are not supported"*. For other OpenAI-style services, keep **OpenAI compatible**.
+     * **Anthropic Messages API** – For Claude models directly at `https://api.anthropic.com`, with tools, visible thinking, images and prompt caching.
    * *Note: Choosing a local provider automatically configures the correct default port and endpoint structure. For local Microsoft Foundry, select `OpenAI compatible` and use `http://127.0.0.1:<port>` (where `<port>` is your active service port).*
    * *Tip: If you have multiple providers, it is recommended to set them up first via the "Providers..." menu option.*
 4. **Verify the Connection:**
@@ -153,7 +157,7 @@ To use LM Local, you need:
 * **Drag and Drop:** You can drag and drop a text file (e.g., .txt, .md, .csv) directly into the chat window text input – its content will be loaded automatically.
 * **Attach Files (Browse file):** Pick one or more text files from disk; their contents are inserted into the chat input code blocks (same rules as drag & drop).
 * **Context Menu:** Right‑click in editor window or solution explorer and choose "Send to LM Local" – this adds the selected content to the chat input (see [Context Menu Commands](#content--context-menu-commands)).
-* ⏹️ **Stop** – Cancel an active generation.
+* ⏹️ **Stop** – Cancel an active generation or a running conversation summary.
 * **"Clear chat" button** – Click the clear history icon (located next to the menu button in the top-right corner) to open a confirmation dialog, allowing you to choose how to handle the current conversation context:
   * **Start fresh:** Clear everything and open a completely empty chat.
   * **Exact copy of the last exchange:** Copy your last message along with the AI's answer into the new chat's history.
@@ -200,9 +204,9 @@ To use LM Local, you need:
 - 🔄 **Quick Tool Mode Toggle** – Dropdown next to the input box to switch between No tools, Read only, and Read & Write for the current session without opening Settings.
 
 ### Efficiency & Token Management
-- 📉 **Conversation Summarization** – Condenses older messages into a concise overview when the conversation grows long.
+- 📉 **Conversation Summarization** – When the conversation grows long, old tool results are shortened first without a model call, and only then are older messages condensed into a concise overview. The summary needs a known context window (from the provider or from the model profile in **Models**). The chat also recovers automatically when a request no longer fits the model's context window.
 - 📊 **Live Stats** – Status bar metrics during streaming: approximate speed (tokens/sec) and an approximate running token count. Both values are approximate.
-- 🏷️ **Token Stats Badge** – After each response, a compact summary shows the total tokens reported by the provider (reasoning tokens excluded), cached tokens (when available), and the approximate average generation speed (tokens/sec). Shown only when the provider returns token usage.
+- 🏷️ **Token Stats Badge** – After each response, a compact summary shows the total tokens reported by the provider (reasoning tokens excluded), cached tokens (when available), and the approximate average generation speed (tokens/sec). Shown only when the provider returns token usage. When the conversation is summarized after a response, a second line **History summarized** shows the tokens and time of the summary.
 
 ### Infrastructure & Settings
 - ⚙️ **Persistent Settings** – Centralized configuration for API URLs, stream timeouts, and history management.
@@ -293,7 +297,7 @@ The headers go to the profile that is selected in **Settings** and are sent with
 
 ### Provider API base URLs
 
-In **Providers...**, select **OpenAI compatible** to see suggested URLs in the **API base URL** field. When you select **DeepSeek**, **Gemini** or **Together AI**, the dialog fills in the URL automatically.
+In **Providers...**, select **OpenAI compatible** to see suggested URLs in the **API base URL** field. When you select **Anthropic Messages API**, **OpenAI Responses API**, **DeepSeek**, **Gemini** or **Together AI**, the dialog fills in the URL automatically.
 
 #### 🆓 Free to Try (Free Limited Tiers / Credits Available)
 
@@ -327,7 +331,8 @@ Free, with limited availability
 | **DeepSeek** | DeepSeek (cloud) | `https://api.deepseek.com` |
 | **Together AI** | Together AI (cloud) | `https://api.together.ai/` |
 | **Fireworks AI** | OpenAI compatible | `https://api.fireworks.ai/inference/` |
-| **OpenAI** | OpenAI compatible | `https://api.openai.com` |
+| **OpenAI** | OpenAI Responses API or OpenAI compatible | `https://api.openai.com` |
+| **Anthropic** | Anthropic Messages API | `https://api.anthropic.com` |
 | **DigitalOcean** | OpenAI compatible | `https://inference.do-ai.run/` |
 | **GMI Cloud** | OpenAI compatible | `https://console.gmicloud.ai/api/` |
 
@@ -402,12 +407,12 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `get_changes_diff` | Lists pending file changes with added/removed counts and optionally returns unified diffs for selected files. | Any | Mirrors the Changes panel |
 | `todo_write` | Keeps the step list of a multi-step request; shown in the chat as the task panel. | Any | – |
 | `git_read` | Read-only git inspection: status, diff, log, show, blame and file_at_revision for the repository containing the solution. | Any (git 2.24+) | Uses git from PATH, or the git shipped with Visual Studio. |
-| `csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output, or saves a script without running it. | C# (.NET Framework 4.8) | **Beta.** Off by default; see **C# scripts** below. Needs write/modify tools. Replaces `run_csharp_script`. |
-| `script_files` | Lists, describes and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | **Beta.** Available together with `csharp_script`. |
+| `csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output, or saves a script without running it. | C# (.NET Framework 4.8) | Off by default; see **C# scripts** below. Needs write/modify tools. |
+| `script_files` | Lists, describes and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | Available together with `csharp_script`. |
 
 `*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.py`/`.pyw`/`.pyi`, C/C++ (`.c`, `.cpp`, `.cc`, `.cxx`, `.c++`, `.ixx`, `.cppm`, `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tpp`, `.txx`), `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.vcxproj`/`.filters`/`.xaml`/`.props`/`.targets`/`.config`, `.json` and `.yaml`/`.yml`.
 
-> **Project files:** When a write tool edits a project file of the open solution (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`, `.pyproj`), the project is reloaded in Visual Studio right away, so the next build uses the edit. If the project had unsaved changes in Visual Studio, the reload discards them and the tool says so, as `set_file_project_status` does. An edit of the `.sln` file takes effect only after you reload the solution.
+> **Project files:** Editing a project file (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`, `.pyproj`) reloads the project in Visual Studio right away so the next build picks up the changes (any unsaved changes to that project in Visual Studio are discarded, and the tool reports this). Edits to the `.sln` file take effect only after you reload the solution.
 
 > **Python support:** Requires Python 3.8+ (auto-detected from `.venv`, `.pyproj`, `PATH`, or standard installation folders; `ruff` and `pytest` are used automatically when installed). If Python is not installed, syntax checks on `.py` files are skipped.
 
@@ -450,17 +455,16 @@ In the review window:
 > **Note:** "Changes only" uses the Visual Studio summary diff option, which is global: while the review window is open, other compare tabs also collapse unchanged lines. The previous value is restored when the window is closed.
 
 
-### C# scripts – let the AI count and measure (Beta)
-
-> **Beta:** C# scripts are new. Settings, limits and what a script may use can change in the next versions. They are off by default.
+<a id="content--csharp-scripts"></a>
+### C# scripts – let the AI count and measure
 
 Sometimes an answer needs a calculation over many files or log lines: count errors per day, group results, compare two ways of writing a function. With scripts turned on, the AI writes a short C# script, runs it and uses the result instead of guessing.
 
 Open **C# Scripts...** from the extension's main menu:
 - **Let the AI run C# scripts** – off by default. Turning it on checks that script isolation works on this computer; the result is shown under **Isolation** (**Check** repeats the test, **Reset** sets the isolation up again and deletes saved script results). Scripts also need **Enable built‑in AI tools (write/modify)** in Settings.
 - **Script runs** – *Ask every time* (default), *Ask once per session* or *Allow all*. With asking on, the chat shows the script code with **Allow once**, **Allow for this session**, **Always allow** and **Deny**; **Always allow** switches this setting to *Allow all*. Sub‑agents can run scripts only with *Allow all*.
-- **Saved scripts folder** – where the AI can keep scripts to run again: off, the first of `.lmlocal/scripts`, `.claude/scripts`, `.github/scripts`, `.agents/scripts` found in the solution, one of them, or any folder (**Browse...**). A script saved in the solution appears in the Changes panel.
-- **Read-only folders** – folders outside the solution a script may read, one `alias = folder` or just a folder per line; without an alias the folder name is used (that is the name the AI sees in `Files.*`), or `parent_folder` (then `parent_folder_2`...) when it is taken; a folder already saved keeps its alias (by default the chat history and logs of LM Local). An optional ` # comment` after the path tells the AI what the folder holds; `script_files` action `list_folders` lists the folders, their file types and newest files without reading them.
+- **Saved scripts folder** – where the AI can keep scripts to run again: off, the first of `.lmlocal/scripts`, `.claude/scripts`, `.github/scripts`, `.agents/scripts` found in the solution, one of them, or any folder (**Browse...**). A script saved in the solution appears in the Changes panel, and **Show scripts** opens the list of scripts in the selected folder.
+- **Read-only folders** – folders outside the solution a script may read, one per line (by default, LM Local's chat history and logs). Optionally prefix with `alias = ` to set the name the AI sees in `Files.*`, or append ` # comment` to describe what the folder holds; `script_files` (`list_folders`) lets the AI inspect available folders without reading their files.
 - **Time limit** and **Memory limit** of one run.
 
 What a script can and cannot do:
@@ -468,7 +472,7 @@ What a script can and cannot do:
 - It has no network, cannot start programs and cannot change your files; only a script itself can be saved, to the saved scripts folder.
 - Long output is cut in the chat, and the full text is kept with the results, where the AI can read it.
 - Each call shows in the chat which action it takes (run, run and save, or save only), which script or destination it uses and its arguments; a call that saves also says whether it creates a new file or replaces an existing one. **Code** under the call opens the exact code that ran or was saved.
-- A saved script starts with a `///` header: a `<summary>` line that says what it does, one `<param>` per argument (its type and default), and optional `<returns>` and `<example>` lines. **Saving a script now requires the header**; older scripts without one still run. A call with wrong arguments is returned to the AI before you are asked to confirm it.
+- A saved script starts with a `///` header: a `<summary>` line that says what it does, one `<param>` per argument (its type and default), and optional `<returns>` and `<example>` lines. **Saving a script requires the header** (existing scripts without one still run). A call with wrong arguments is returned to the AI before you are asked to confirm it.
 - A script can be **saved without running it**, for example before the file it needs exists.
 - Every call is saved to `%LOCALAPPDATA%\LMLocalChat\Approvals\yyyyMM_script-approvals.jsonl` with its arguments and the SHA-256 of its code, even when **Save chat history & stats** is off.
 
@@ -497,17 +501,17 @@ Side benefits:
 ### Subagents Setup & Configuration
 
 > **⚡ Model & Hardware Notes:** 
-> * **Prompt Optimization:** Built-in subagent system prompts are specifically tuned for **`google_gemma-4-e4b-it`**. Using other models may require adjusting the prompts.
+> * **Prompt Optimization:** Built-in subagent system prompts are currently tested and verified only with **`google_gemma-4-e4b-it`** ([`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF)). Using other models may require adjusting the prompts.
 > * **When to Run Locally:** Running subagents locally makes sense if your hardware can sustain **60–80+ tokens/sec** (achievable with MTP enabled on an NVIDIA GPU with 6GB+ VRAM, 8GB+ recommended). If your local generation is slower, consider binding a fast cloud API via **Option 2**.
 
 ---
 
 ### Option 1: Quick Start (Default Local Setup)
 
-Out of the box, subagents use `google_gemma-4-e4b-it` on the default local LM Studio server (`http://localhost:1234`). For Ollama or any other server, use **Option 2**.
+Out of the box, subagents use `google_gemma-4-e4b-it` (Bartowski's GGUF: `bartowski/google_gemma-4-E4B-it-GGUF`) on the default local LM Studio server (`http://localhost:1234`). For Ollama or any other server, use **Option 2**.
 
-1. **Start the Local Server:** Open LM Studio and load `google_gemma-4-e4b-it`.
-   * **Enable MTP:** Select the draft model (`gemma-4-E4B-it-assistant`) in the LM Studio settings to hit high token speeds.
+1. **Start the Local Server:** Open LM Studio and load `google_gemma-4-e4b-it` (`bartowski/google_gemma-4-E4B-it-GGUF`).
+   * **Enable MTP:** Select the draft model ([`gemma-4-E4B-it-assistant`](https://huggingface.co/AtomicChat/gemma-4-E4B-it-assistant-GGUF)) in the LM Studio settings to hit high token speeds.
    * **Set Context Size:** Set context length to **40,000** (scale up for parallel execution, e.g., **80,000** for parallelism = 2).
 2. **Enable & Run:** In Visual Studio, select your primary heavy model for the main chat (e.g., GPT-5, DeepSeek), enable subagents via the **'s'** toolbar icon, and send a task (e.g., *"Find my class in the solution"*).
 
@@ -520,6 +524,8 @@ To bind subagents to a different provider (e.g., cloud API, custom endpoint) or 
 1. **Select Target Model:** In LMLocal, add your provider in settings and **temporarily** switch your main chat to the model you want subagents to use.
 2. **Bind to Subagents:** Open **Sub Agents** from the main menu, click **Use Active Model**, and hit **Save**. *(This creates a custom `subagents.json` tied to this provider/model).*
 3. **Switch Back:** Switch your main chat back to your primary model (e.g., DeepSeek, GPT-5). Subagents will now run on your saved configuration in the background.
+
+> **Note:** Some OpenAI models reject `reasoningEffort: "none"`, which several built-in agents use. If a subagent fails with an error about reasoning effort, set it to `low` for that agent in `subagents.json`.
 
 ---
 
@@ -536,7 +542,7 @@ Out of the box, LMLocal includes these **predefined subagents**, all enabled by 
 
 **Typical order:** explorer / context retriever gather evidence → architect (when enabled and an architectural decision is needed) → edits → build & test → reviewer → review skeptic.
 
-> * **Note:** The default subagent prompts are specifically optimized for the `google_gemma-4-e4b-it` model.
+> * **Note:** The default subagent prompts are currently tested and verified only with Bartowski's `google_gemma-4-e4b-it` model (`bartowski/google_gemma-4-E4B-it-GGUF`).
 
 ---
 
@@ -550,12 +556,11 @@ Out of the box, LMLocal includes these **predefined subagents**, all enabled by 
 
 ### Advanced: Running via `llama.cpp`
 
-To run `llama-server` directly with MTP enabled (**configured for single/non-parallel agent execution**), use this script (replace paths with your actual `.gguf` locations):
+To run `llama-server` directly with MTP enabled using [`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF) (**configured for single/non-parallel agent execution**), use this script (replace paths with your actual `.gguf` locations):
 
 ```bat
 llama-server.exe ^
   -m "C:\path\to\google_gemma-4-E4B-it-Q4_K_M.gguf" ^
-  --mmproj "C:\path\to\mmproj-google_gemma-4-E4B-it-f16.gguf" ^
   --model-draft "C:\path\to\gemma-4-E4B-it-assistant.F16.gguf" ^
   --spec-type draft-mtp ^
   --spec-draft-n-max 3 ^
@@ -578,6 +583,8 @@ llama-server.exe ^
 ```
 
 > **Note for Parallel Execution:** In `llama.cpp`, total context (`-c`) is divided across parallel slots (`--parallel`). If you plan to run 2 subagents concurrently, change `--parallel 1` to `--parallel 2` and double the context to `-c 80000` (so each agent still gets 40k context).
+>
+> **Images (optional):** Subagents do not use images, so the projector is omitted above to save VRAM. If you also use this server for multimodal chat with images, add `--mmproj "C:\path\to\mmproj-google_gemma-4-E4B-it-f16.gguf"`.
 
 #### Choosing `maxParallel`
 
@@ -643,7 +650,7 @@ Edit `%LOCALAPPDATA%\LMLocalChat\subagents.json` to add, remove, or tweak agents
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `agents[]` | object[] | ✅ | — | see the schema below |
-| `pipelines[]` | object[] | | — | **alpha** — fixed sequences of agent runs, each offered to the main model as one tool; see *Pipelines* below |
+| `pipelines[]` | object[] | | — | **beta** — fixed sequences of agent runs, each offered to the main model as one tool; see *Pipelines* below |
 | `sharedTools[]` | string[] | | — | built-in tool names the main model keeps even though an enabled agent lists them in `allowedTools` (see *Tool ownership*) |
 
 #### `agents[]` schema
@@ -654,7 +661,7 @@ Edit `%LOCALAPPDATA%\LMLocalChat\subagents.json` to add, remove, or tweak agents
 | `displayName` | string | | `id` | shown in UI |
 | `description` | string | ✅ | — | shown to the model/user |
 | `system` | string | | — | overrides default system prompt |
-| `providerType` | string | | root default | e.g. `lmstudio` |
+| `providerType` | string | | root default | e.g. `lmstudio`; set it on an agent to give that agent its own provider — the root `customApiKey`/`customBaseUrl`/`model` are then not inherited |
 | `customBaseUrl` | string | ✅ | root default | absolute URL; `http://localhost:1234` for LM Studio |
 | `customApiKey` | string | | root default | |
 | `model` | string | ✅ | root default | required unless root `model` set |
@@ -665,15 +672,15 @@ Edit `%LOCALAPPDATA%\LMLocalChat\subagents.json` to add, remove, or tweak agents
 | `reasoningEffort` | string | | root default | `none`/`low`/`medium`/`high` |
 | `parallel` | bool | | `false` | may run at the same time as other subagents the main model calls in one turn |
 | `maxParallel` | int `1..8` | | root default | how many SubAgents may run at the same time (values above 8 are treated as 8) |
-| `exposed` | bool | | `true` | **alpha** (used with pipelines) — `false` → the main model does not see the agent as a tool and cannot call it; it stays reachable through a pipeline and still owns its tools |
+| `exposed` | bool | | `true` | **beta** (used with pipelines) — `false` → the main model does not see the agent as a tool and cannot call it; it stays reachable through a pipeline and still owns its tools |
 | `enabled` | bool | | `true` | runtime gate |
 | `allowedTools[]` | string[] | | `[]` | built-in tool names; an unknown name or another subagent's `id` (no recursion) → save rejected |
 
 **Common built-in tool names** referenced by the default agents: `get_solution_overview`, `list_directory`, `find_files`, `search_file_content`, `read_file_lines`, `get_symbol_info`, `get_symbol_info_js`, `inspect_type`, `build_solution`, `run_tests`, `search_chat_history`, `search_solution_knowledge`, `get_changes_diff`, `git_read`, `replace_file_lines`, `insert_file_lines`.
 
-#### Pipelines (alpha)
+#### Pipelines (Beta)
 
-> **Alpha:** pipelines are experimental. The configuration format and behavior may change in the next versions. They are off by default: the built-in `subagents.json` has no `pipelines[]`. A sample configuration ships as `subagents-pipeline.json`.
+> **Beta:** pipelines are in beta. The configuration format and behavior may change in the next versions. They are off by default: the built-in `subagents.json` has no `pipelines[]`. A sample configuration ships as `subagents-pipeline.json`.
 
 A pipeline is a fixed sequence of agent runs offered to the main model as **one** tool. The main model calls it once with a `task`; the steps run in the configured order, each in a fresh session, and only the final text comes back. The main model never decides what runs next.
 
@@ -736,8 +743,9 @@ Step fields (`steps[]`):
 Open the Sub Agents dialog from the main menu.
 
 - **Enable / Disable** – toggle individual agents or all at once; **Enable All** / **Disable All** switch the pipelines as well.
-- **Pipelines** (alpha) – the section under the agent list shows every pipeline of the file: its step chain (`explorer → analyzer → analyzer`), its description and a toggle. When the pipeline is not offered to the main model right now, the reason is shown under its name (`agent 'x' is disabled`). Steps and prompts are edited in `subagents.json` only; the dialog never rewrites them. An agent that is hidden from the main model is marked **pipeline only**.
-- **Use Active Model** – copies the current main chat's model, provider, base URL, and API key into the root defaults. When clicked on an existing list, it updates `model`, `providerType`, `customBaseUrl`, `customApiKey` only on agents that already have those values (the others inherit the root defaults). If the active provider has no API key (or base URL), the old value is **removed** from the root and from agents, so a key from the previous provider does not stay in `subagents.json`. If the list is empty (no custom file), it first **loads the built-in defaults into the dialog**.
+- **Pipelines** (beta) – the section under the agent list shows every pipeline of the file: its step chain (`explorer → analyzer → analyzer`), its description and a toggle. When the pipeline is not offered to the main model right now, the reason is shown under its name (`agent 'x' is disabled`). Steps and prompts are edited in `subagents.json` only; the dialog never rewrites them. An agent that is hidden from the main model is marked **pipeline only**.
+- **Use Active Model** – copies the current main chat's model, provider, base URL, and API key into the root defaults. When clicked on an existing list, an agent with its own provider (`providerType` in the file) gets the whole active set (provider, base URL, key, model), while an agent without one only gets the fields it already has (the others inherit the root defaults). If the active provider has no API key (or base URL), the old value is **removed** from the root and from agents, so a key from the previous provider does not stay in `subagents.json`. If the list is empty (no custom file), it first **loads the built-in defaults into the dialog**.
+- **Per-agent provider** – every agent card has two small buttons. **Use active model for this agent** (↓) writes the active model, provider, base URL and API key into that agent only; **Use shared provider** (↺, shown only when the agent has its own provider) removes the agent's provider fields so it takes the root ones again. **Priority is agent data → shared data:** when an agent sets its own `providerType`, its `providerType`, `customBaseUrl`, `customApiKey` and `model` come only from the agent and nothing is taken from the root — an empty key then means a request without a key. Such an agent is marked **own provider** in the card. An agent without its own `providerType` inherits the root `customBaseUrl`, `customApiKey` and `model` when its own fields are empty.
 - **Save** behaves in two modes:
   - **Full replace** – after loading built-ins into an empty list (Use Active Model on *"No SubAgents configured"*): the configuration of the built-in default is written as it is — every root field (`temperature`, `reasoningEffort`, `timeoutSeconds`, `maxRounds`, `maxTokens`, `parallel`, `maxParallel`, `sharedTools`, `pipelines[]`) stays in the root and every agent keeps its own fields (`parallel`, `maxParallel`, `customApiKey`, `exposed`, …). The chosen provider and model are applied on top, the toggles are written as `enabled`.
   - **Partial update** – when the dialog was opened from an existing custom file (flags toggled, or Use Active Model over existing agents): only the `enabled` flags of the agents and of the pipelines, and the root-level changes, are written; all other JSON fields stay exactly as typed (inherited fields are not expanded).
@@ -935,7 +943,7 @@ Context window accumulation can lead to high API costs or local performance drop
 ### ⚡ How do I maximize model speed (even with a quality drop)?
 When you just need to generate straightforward boilerplate, repetitive CRUD methods, or standard unit tests at maximum speed:
 * **Hardware VRAM Optimization:** Choose quantized weights (e.g., `Q4_K_M` GGUF formats) that **fully fit into your GPU VRAM**. As soon as layers spill over into system RAM (CPU fallback), streaming speed drops significantly.
-* **Enable Speculative Decoding:** If your local inference engine (such as vLLM, LM Studio, or llama.cpp) supports it, turn on Speculative Decoding. This technique pairs your main LLM with a tiny, ultra-fast "draft" model. The draft model rapidly guesses the next several tokens, and the target model verifies them in parallel. This noticeably increases your tokens-per-second generation rate. For example, you can run the base model `google/gemma-4-e4b` alongside its dedicated drafter `gemma-4-e4b-it-assistant`, which is optimized for fast speculative generation.
+* **Enable Speculative Decoding:** If your local inference engine (such as vLLM, LM Studio, or llama.cpp) supports it, turn on Speculative Decoding. This technique pairs your main LLM with a tiny, ultra-fast "draft" model. The draft model rapidly guesses the next several tokens, and the target model verifies them in parallel. This noticeably increases your tokens-per-second generation rate. For example, you can run `google_gemma-4-e4b-it` ([`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF)) alongside its dedicated drafter `gemma-4-e4b-it-assistant`, which is optimized for fast speculative generation.
 * **Tweak Backend Inference Settings:** Open your server configurations and check the parameters that directly impact processing and generation speed. Pay close attention to:
     * **GPU Offload** & **CPU Thread Pool Size**
     * **Flash Attention** & **Unified KV Cache**
@@ -1219,7 +1227,7 @@ Model Context Protocol .NET SDK — Use this official Microsoft SDK to build and
 | **Built‑in tools not being invoked** | Check that **Enable built‑in AI tools (read‑only)** is ticked in Settings → **Tools & Context** (and **Enable built‑in AI tools (write/modify)** too, for tools that change files). Also verify that the specific tool is not disabled in the **Built‑in Tools…** dialog. |
 | **Explain banner does not appear on a stop** | Tick **Explain debugger stops** in Settings → **Visual Studio** and keep the LM Local window open while debugging (debug mode has its own window layout, so dock the window once while debugging). The banner appears only in Break Mode on a breakpoint or an exception, not on steps (F10/F11). |
 | **Response blocked by content filter** | Rephrase the request. |
-| **Response truncated - token limit reached** | Increase Context Length in LM Studio model settings or split the task into smaller parts. |
+| **Response truncated - token limit reached** | Turn on **Summarize long conversations** in Settings → **Chat**, so the chat can shorten its history when the context window is full. If the provider does not report the context length, set it for the model in **Models**. You can also increase Context Length in LM Studio or split the task into smaller parts. |
 | **`image_url` variant error** ("unknown variant `image_url`, expected `text`") | The loaded model does **not** support vision/multimodal inputs – it only accepts `text` messages. **Do not include image attachments in your request**. If you need image understanding, switch to a multimodal model (e.g., LLaVA, Qwen-VL, or any model with vision capabilities). |
 
 

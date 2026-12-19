@@ -22,6 +22,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [TestCase("lmstudio", "LmStudio")]
         [TestCase("ollama", "Ollama")]
         [TestCase("openai", "OpenAi")]
+        [TestCase("openairesponses", "OpenAiResponses")]
+        [TestCase("anthropicmessages", "AnthropicMessages")]
         [TestCase("jan", "Jan")]
         [TestCase("togetherai", "TogetherAi")]
         [TestCase("deepseek", "DeepSeek")]
@@ -63,6 +65,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [TestCase("LlamaCpp", "/v1/models")]
         [TestCase("Unsloth", "/v1/models")]
         [TestCase("OpenAi", "/v1/models")]
+        [TestCase("OpenAiResponses", "/v1/models")]
+        [TestCase("AnthropicMessages", "/v1/models?limit=1000")]
         [TestCase("DeepSeek", "/models")]
         [TestCase("Gemini", "/v1beta/openai/models")]
         [TestCase("GithubModelsAzure", "/models")]
@@ -76,7 +80,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void GetListModelsEndpoint_CasesCoverEveryProvider()
         {
-            Assert.That(Enum.GetValues(typeof(ModelProvider)).Length, Is.EqualTo(10),
+            Assert.That(Enum.GetValues(typeof(ModelProvider)).Length, Is.EqualTo(12),
                 "a new provider needs its own GetListModelsEndpoint_ReturnsExpected_ForEveryProvider case");
         }
 
@@ -112,6 +116,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             AssertDisplayName(types, "llamacpp", "Llama.cpp (local)");
             AssertDisplayName(types, "unsloth", "Unsloth (local)");
             AssertDisplayName(types, "openai", "OpenAI compatible");
+            AssertDisplayName(types, "openairesponses", "OpenAI Responses API");
+            AssertDisplayName(types, "anthropicmessages", "Anthropic Messages API");
             AssertDisplayName(types, "togetherai", "Together AI (cloud)");
             AssertDisplayName(types, "deepseek", "DeepSeek (cloud)");
             AssertDisplayName(types, "gemini", "Gemini (cloud)");
@@ -152,6 +158,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [TestCase("Jan", "Jan (local)")]
         [TestCase("LlamaCpp", "Llama.cpp (local)")]
         [TestCase("OpenAi", "OpenAI compatible")]
+        [TestCase("OpenAiResponses", "OpenAI Responses API")]
+        [TestCase("AnthropicMessages", "Anthropic Messages API")]
         [TestCase("TogetherAi", "Together AI (cloud)")]
         [TestCase("DeepSeek", "DeepSeek (cloud)")]
         [TestCase("Gemini", "Gemini (cloud)")]

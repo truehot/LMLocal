@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Models;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using LMLocal.Infrastructure.Streaming;
 using NUnit.Framework;
 
@@ -63,7 +64,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { await Task.CompletedTask; });
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { await Task.CompletedTask; });
 
                 Assert.That(result.ContentResponse, Is.EqualTo("hello"));
                 Assert.That(result.TokenUsage, Is.Not.Null);
@@ -85,7 +86,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { await Task.CompletedTask; });
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { await Task.CompletedTask; });
 
                 Assert.That(result.TokenUsage, Is.Not.Null);
                 Assert.That(result.TokenUsage.TotalTokens, Is.EqualTo(12));
@@ -106,7 +107,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None,
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None,
                     async (chunk, stats) => { await Task.CompletedTask; });
 
                 // The round speed is the calculator's average of readings; provider usage does not override it.
@@ -126,7 +127,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())))
             {
-                await processor.ProcessStreamAsync(stream, CancellationToken.None,
+                await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None,
                     async (chunk, stats) => { await Task.CompletedTask; });
 
                 // Same chunks as the token counter: content and the initial tool-call arguments are both generation.

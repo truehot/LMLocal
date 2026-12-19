@@ -80,7 +80,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 "System.Text.RegularExpressions.MatchCollection", "System.Text.RegularExpressions.Group",
                 "System.Text.RegularExpressions.GroupCollection", "System.Text.RegularExpressions.Capture",
                 "System.Text.RegularExpressions.CaptureCollection", "System.Text.RegularExpressions.RegexOptions",
-                "System.Text.RegularExpressions.RegexMatchTimeoutException",
+                "System.Text.RegularExpressions.MatchEvaluator", "System.Text.RegularExpressions.RegexMatchTimeoutException",
 
                 "System.Collections.IEnumerable", "System.Collections.IEnumerator",
                 "System.Collections.Generic.IEnumerable<T>", "System.Collections.Generic.IEnumerator<T>",
@@ -110,7 +110,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 "System.Xml.Linq.XName", "System.Xml.Linq.XNamespace", "System.Xml.Linq.XObject", "System.Xml.Linq.XNode",
                 "System.Xml.Linq.XContainer", "System.Xml.Linq.XText", "System.Xml.Linq.XComment", "System.Xml.Linq.XCData",
                 "System.Xml.Linq.XDeclaration", "System.Xml.Linq.Extensions", "System.Xml.Linq.LoadOptions",
-                "System.Xml.Linq.SaveOptions", "System.Xml.XmlNodeType", "System.Xml.IXmlLineInfo",
+                "System.Xml.Linq.SaveOptions", "System.Xml.XmlNodeType", "System.Xml.IXmlLineInfo", "System.Xml.XmlException",
 
                 "System.IO.Path",
 
@@ -189,8 +189,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                     return null;
             }
 
-            var named = type as INamedTypeSymbol;
-            if (named == null)
+            if (!(type is INamedTypeSymbol named))
                 return type;
 
             if (named.IsTupleType && named.TupleUnderlyingType != null)
@@ -219,13 +218,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (member == null || member is INamespaceSymbol)
                 return null;
 
-            var typeSymbol = member as ITypeSymbol;
-            if (typeSymbol != null)
+            if (member is ITypeSymbol typeSymbol)
                 return FindDeniedType(typeSymbol, scriptTree);
 
             // Type arguments are checked even when the compiler inferred them, so an allowed generic method cannot carry a denied type.
-            var method = member as IMethodSymbol;
-            if (method != null)
+            if (member is IMethodSymbol method)
             {
                 foreach (ITypeSymbol argument in method.TypeArguments)
                 {
@@ -266,8 +263,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// </summary>
         internal static string TypeKey(ITypeSymbol type)
         {
-            var named = type as INamedTypeSymbol;
-            if (named != null)
+            if (type is INamedTypeSymbol named)
                 return named.OriginalDefinition.ToDisplayString(KeyFormat);
 
             return type.ToDisplayString(KeyFormat);

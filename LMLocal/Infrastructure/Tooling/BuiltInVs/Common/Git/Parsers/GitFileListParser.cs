@@ -66,8 +66,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Parsers
 
             foreach (GitFileEntry file in result)
             {
-                FileCounts count;
-                if (counts.TryGetValue(file.Path, out count))
+                if (counts.TryGetValue(file.Path, out FileCounts count))
                 {
                     file.Added = count.Added;
                     file.Removed = count.Removed;

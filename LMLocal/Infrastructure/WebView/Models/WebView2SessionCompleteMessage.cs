@@ -56,6 +56,11 @@ namespace LMLocal.Infrastructure.WebView
         /// Average tokens per second during the generation session.
         /// </summary>
         public double TokensPerSecond { get; set; }
+
+        /// <summary>
+        /// True when the history summary starts right after this message, so the UI stays busy instead of accepting a prompt.
+        /// </summary>
+        public bool SummaryFollows { get; set; }
     }
 }
 

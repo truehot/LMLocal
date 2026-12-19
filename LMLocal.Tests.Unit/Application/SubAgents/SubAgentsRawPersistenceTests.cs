@@ -27,7 +27,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
     [TestFixture]
     public class SubAgentsRawPersistenceTests
     {
-        private static (SubAgentsConfigManager Manager, InMemoryFileSystem Fs, string FilePath) CreateManager()
+        private static (SubAgentsConfigManager Manager, InMemoryFileSystem Fs, string FilePath) CreateManager(List<ToolDefinition> tools = null)
         {
             var fs = new InMemoryFileSystem();
             var settings = new Mock<ISettingsManager>();
@@ -35,7 +35,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             var builtInTools = new Mock<IBuiltInVsToolProvider>();
             builtInTools.Setup(b => b.GetAllToolDefinitionsUnfiltered())
-                .Returns(new List<ToolDefinition>());
+                .Returns(tools ?? new List<ToolDefinition>());
 
             var manager = new SubAgentsConfigManager(fs, settings.Object, builtInTools.Object);
 
@@ -421,6 +421,371 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
                     Assert.That(actual, Is.EqualTo(expected), $"SubAgentDefinition.{property.Name} was not cloned");
                 }
             }
+        }
+
+        // ---------------------------------------------------------------------
+        // Per-agent provider sets sent by the dialog
+        // ---------------------------------------------------------------------
+
+        private const string TwoSharedAgentsJson = @"{ ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""customApiKey"": ""root-key"", ""model"": ""root-model"", ""agents"": [
+            { ""id"": ""researcher"", ""description"": ""A"", ""enabled"": true },
+            { ""id"": ""coder"", ""description"": ""B"", ""enabled"": true }
+        ] }";
+
+        [Test]
+        public async Task AgentOverride_WritesOnlyThatAgent()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, TwoSharedAgentsJson);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "coder",
+                    Enabled = true,
+                    ProviderType = "openai",
+                    Model = "gpt-4o",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "agent-key"
+                }
+            });
+
+            Assert.That(errors, Is.Empty);
+
+            var saved = ReadFileText(fs, path).FromJson<SubAgentsConfig>();
+            Assert.That(saved.ProviderType, Is.EqualTo("lmstudio"));
+            Assert.That(saved.Model, Is.EqualTo("root-model"));
+            Assert.That(saved.CustomApiKey, Is.EqualTo("root-key"));
+
+            Assert.That(string.IsNullOrWhiteSpace(saved.Agents[0].ProviderType), Is.True);
+            Assert.That(string.IsNullOrWhiteSpace(saved.Agents[0].Model), Is.True);
+
+            var coder = saved.Agents[1];
+            Assert.That(coder.ProviderType, Is.EqualTo("openai"));
+            Assert.That(coder.Model, Is.EqualTo("gpt-4o"));
+            Assert.That(coder.CustomBaseUrl, Is.EqualTo("https://api.openai.com"));
+            Assert.That(coder.CustomApiKey, Is.EqualTo("agent-key"));
+        }
+
+        [Test]
+        public async Task AgentOverride_EmptyKey_RemovesOldAgentKey_NoRootKey()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, @"{ ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""customApiKey"": ""root-key"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""customApiKey"": ""old-agent-key"", ""model"": ""deepseek-chat"", ""enabled"": true }
+            ] }");
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "researcher",
+                    Enabled = true,
+                    ProviderType = "lmstudio",
+                    Model = "active-model",
+                    CustomBaseUrl = "http://localhost:1234",
+                    CustomApiKey = ""
+                }
+            });
+
+            Assert.That(errors, Is.Empty);
+
+            var fileText = ReadFileText(fs, path);
+            Assert.That(fileText, Does.Not.Contain("old-agent-key"));
+
+            var saved = fileText.FromJson<SubAgentsConfig>();
+            Assert.That(saved.CustomApiKey, Is.EqualTo("root-key"));
+            Assert.That(saved.Agents[0].CustomApiKey, Is.Null);
+
+            var snapshot = manager.TryGetSnapshot();
+            Assert.That(snapshot.Agents[0].CustomApiKey, Is.Null, "the own provider must not take the root key");
+        }
+
+        [Test]
+        public async Task AgentOverride_KeepsOtherAgentFields()
+        {
+            var (manager, fs, path) = CreateManager(new List<ToolDefinition> { new ToolDefinition { Name = "find_files" } });
+            WriteConfig(fs, path, @"{ ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""system"": ""You research."", ""temperature"": 0.3, ""allowedTools"": [ ""find_files"" ], ""enabled"": true }
+            ] }");
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "researcher",
+                    Enabled = true,
+                    ProviderType = "openai",
+                    Model = "gpt-4o",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "agent-key"
+                }
+            });
+
+            Assert.That(errors, Is.Empty);
+
+            var researcher = ReadFileText(fs, path).FromJson<SubAgentsConfig>().Agents[0];
+            Assert.That(researcher.System, Is.EqualTo("You research."));
+            Assert.That(researcher.Temperature, Is.EqualTo(0.3));
+            Assert.That(researcher.AllowedTools, Is.EquivalentTo(new[] { "find_files" }));
+            Assert.That(researcher.Description, Is.EqualTo("A"));
+            Assert.That(researcher.ProviderType, Is.EqualTo("openai"));
+        }
+
+        [Test]
+        public async Task AgentReset_RemovesProviderFields_InheritsRoot()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, @"{ ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""customApiKey"": ""root-key"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""customApiKey"": ""agent-key"", ""model"": ""deepseek-chat"", ""enabled"": true },
+                { ""id"": ""coder"", ""description"": ""B"", ""enabled"": true }
+            ] }");
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag { Id = "researcher", Enabled = true, ResetProvider = true }
+            });
+
+            Assert.That(errors, Is.Empty);
+
+            var saved = ReadFileText(fs, path).FromJson<SubAgentsConfig>();
+            Assert.That(saved.ProviderType, Is.EqualTo("lmstudio"));
+            Assert.That(saved.Agents[0].ProviderType, Is.Null);
+            Assert.That(saved.Agents[0].CustomBaseUrl, Is.Null);
+            Assert.That(saved.Agents[0].CustomApiKey, Is.Null);
+            Assert.That(saved.Agents[0].Model, Is.Null);
+
+            var researcher = manager.TryGetSnapshot().Agents[0];
+            Assert.That(researcher.OwnProvider, Is.False);
+            Assert.That(researcher.ProviderType, Is.EqualTo("lmstudio"));
+            Assert.That(researcher.CustomBaseUrl, Is.EqualTo("http://localhost:1234"));
+            Assert.That(researcher.CustomApiKey, Is.EqualTo("root-key"));
+            Assert.That(researcher.Model, Is.EqualTo("root-model"));
+        }
+
+        [Test]
+        public async Task AgentReset_RootHasNoModel_Rejected()
+        {
+            var (manager, fs, path) = CreateManager();
+            var original = @"{ ""customBaseUrl"": ""http://localhost:1234"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""model"": ""deepseek-chat"", ""enabled"": true }
+            ] }";
+            WriteConfig(fs, path, original);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag { Id = "researcher", Enabled = true, ResetProvider = true }
+            });
+
+            Assert.That(errors.Any(e => e.Contains("'model' is required")), Is.True, string.Join("; ", errors));
+            Assert.That(ReadFileText(fs, path), Is.EqualTo(original));
+        }
+
+        [Test]
+        public async Task AgentReset_RootHasNoBaseUrl_Rejected()
+        {
+            var (manager, fs, path) = CreateManager();
+            var original = @"{ ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""model"": ""deepseek-chat"", ""enabled"": true }
+            ] }";
+            WriteConfig(fs, path, original);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag { Id = "researcher", Enabled = true, ResetProvider = true }
+            });
+
+            Assert.That(errors.Any(e => e.Contains("'customBaseUrl' is required")), Is.True, string.Join("; ", errors));
+            Assert.That(ReadFileText(fs, path), Is.EqualTo(original));
+        }
+
+        [Test]
+        public async Task AgentOverride_AppliedAfterRootDefaults()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, TwoSharedAgentsJson);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(
+                new List<SubAgentEnabledFlag>
+                {
+                    new SubAgentEnabledFlag { Id = "researcher", Enabled = true },
+                    new SubAgentEnabledFlag
+                    {
+                        Id = "coder",
+                        Enabled = true,
+                        ProviderType = "openai",
+                        Model = "gpt-4o",
+                        CustomBaseUrl = "https://api.openai.com",
+                        CustomApiKey = ""
+                    }
+                },
+                cancellationToken: CancellationToken.None,
+                defaults: new SubAgentDefaults
+                {
+                    ProviderType = "lmstudio",
+                    CustomBaseUrl = "http://localhost:1234",
+                    CustomApiKey = "",
+                    Model = "active-root-model"
+                });
+
+            Assert.That(errors, Is.Empty);
+
+            var saved = ReadFileText(fs, path).FromJson<SubAgentsConfig>();
+            Assert.That(saved.Model, Is.EqualTo("active-root-model"));
+            Assert.That(string.IsNullOrWhiteSpace(saved.Agents[0].ProviderType), Is.True);
+            Assert.That(string.IsNullOrWhiteSpace(saved.Agents[0].Model), Is.True);
+            Assert.That(saved.Agents[1].ProviderType, Is.EqualTo("openai"));
+            Assert.That(saved.Agents[1].Model, Is.EqualTo("gpt-4o"));
+            Assert.That(saved.Agents[1].CustomBaseUrl, Is.EqualTo("https://api.openai.com"));
+
+            var snapshot = manager.TryGetSnapshot();
+            Assert.That(snapshot.Agents[0].Model, Is.EqualTo("active-root-model"));
+            Assert.That(snapshot.Agents[1].Model, Is.EqualTo("gpt-4o"));
+        }
+
+        [Test]
+        public async Task AgentOverride_UnknownId_Ignored()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, TwoSharedAgentsJson);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag { Id = "researcher", Enabled = false },
+                new SubAgentEnabledFlag
+                {
+                    Id = "ghost",
+                    Index = 1,
+                    Enabled = true,
+                    ProviderType = "openai",
+                    Model = "gpt-4o",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "agent-key"
+                }
+            });
+
+            Assert.That(errors, Is.Empty);
+
+            var saved = ReadFileText(fs, path).FromJson<SubAgentsConfig>();
+            Assert.That(saved.Agents[0].Enabled, Is.False);
+            Assert.That(saved.Agents[1].Enabled, Is.True, "the enabled flag still falls back to the index");
+            Assert.That(saved.Agents[1].ProviderType, Is.Null, "the provider set must match the id only");
+            Assert.That(saved.Agents[1].Model, Is.Null);
+            Assert.That(saved.Agents[1].CustomBaseUrl, Is.Null);
+        }
+
+        [Test]
+        public async Task AgentOverride_MissingProviderTypeOrModel_Rejected()
+        {
+            var (manager, fs, path) = CreateManager();
+            var original = TwoSharedAgentsJson;
+            WriteConfig(fs, path, original);
+
+            var withoutModel = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "coder",
+                    Enabled = true,
+                    ProviderType = "openai",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "agent-key"
+                }
+            });
+
+            Assert.That(withoutModel.Any(e => e.Contains("agent 'coder': providerType and model are required")), Is.True);
+            Assert.That(ReadFileText(fs, path), Is.EqualTo(original));
+
+            var withoutProviderType = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "coder",
+                    Enabled = true,
+                    Model = "gpt-4o",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "agent-key"
+                }
+            });
+
+            Assert.That(withoutProviderType.Any(e => e.Contains("agent 'coder': providerType and model are required")), Is.True);
+            Assert.That(ReadFileText(fs, path), Is.EqualTo(original));
+        }
+
+        [Test]
+        public async Task AgentOverride_WithoutBaseUrl_RemovesAgentUrl_Rejected()
+        {
+            var (manager, fs, path) = CreateManager();
+            var original = @"{ ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""model"": ""deepseek-chat"", ""enabled"": true }
+            ] }";
+            WriteConfig(fs, path, original);
+
+            var errors = await manager.UpdateEnabledFlagsAsync(new List<SubAgentEnabledFlag>
+            {
+                new SubAgentEnabledFlag
+                {
+                    Id = "researcher",
+                    Enabled = true,
+                    ProviderType = "openai",
+                    Model = "gpt-4o"
+                }
+            });
+
+            Assert.That(errors.Any(e => e.Contains("'customBaseUrl' is required")), Is.True, string.Join("; ", errors));
+            Assert.That(ReadFileText(fs, path), Is.EqualTo(original));
+        }
+
+        [Test]
+        public async Task GetForDialogAsync_RawWithoutRootValues_EffectiveWithRoot()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, @"{ ""providerType"": ""openai"", ""customBaseUrl"": ""https://api.openai.com"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""researcher"", ""description"": ""A"", ""enabled"": true },
+                { ""id"": ""coder"", ""description"": ""B"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""model"": ""deepseek-chat"", ""enabled"": true }
+            ] }");
+
+            var snapshot = await manager.GetForDialogAsync();
+
+            Assert.That(snapshot.Raw.Agents[0].ProviderType, Is.Null);
+            Assert.That(snapshot.Raw.Agents[0].Model, Is.Null);
+            Assert.That(snapshot.Raw.Agents[0].CustomBaseUrl, Is.Null);
+
+            Assert.That(snapshot.Effective.Agents[0].OwnProvider, Is.False);
+            Assert.That(snapshot.Effective.Agents[0].ProviderType, Is.EqualTo("openai"));
+            Assert.That(snapshot.Effective.Agents[0].Model, Is.EqualTo("root-model"));
+            Assert.That(snapshot.Effective.Agents[0].CustomBaseUrl, Is.EqualTo("https://api.openai.com"));
+
+            Assert.That(snapshot.Raw.Agents[1].ProviderType, Is.EqualTo("deepseek"));
+            Assert.That(snapshot.Effective.Agents[1].OwnProvider, Is.True);
+            Assert.That(snapshot.Effective.Agents[1].Model, Is.EqualTo("deepseek-chat"));
+        }
+
+        [Test]
+        public async Task GetForDialogAsync_InvalidConfig_SetsLastErrors()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, @"{ ""agents"": [ { ""id"": ""a"", ""description"": ""d"" } ] }");
+
+            var snapshot = await manager.GetForDialogAsync();
+
+            Assert.That(manager.LastErrors, Is.Not.Empty);
+            Assert.That(snapshot.Effective.Errors, Is.Not.Empty);
+            Assert.That(snapshot.Effective.Errors, Is.EqualTo(manager.LastErrors));
+            Assert.That(snapshot.Effective.Errors.Any(e => e.Contains("'model' is required")), Is.True);
+        }
+
+        [Test]
+        public async Task GetForDialogAsync_NoFile_ReturnsEmpty_NotBuiltInDefault()
+        {
+            var (manager, _, _) = CreateManager();
+
+            var snapshot = await manager.GetForDialogAsync();
+
+            Assert.That(snapshot.Raw.Agents, Is.Empty);
+            Assert.That(snapshot.Effective.Agents, Is.Empty);
+            Assert.That(manager.LastErrors, Is.Empty);
         }
     }
 }

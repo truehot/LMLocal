@@ -104,7 +104,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
         public bool TryLocate(string projectDir, string solutionDir, string pyprojPath, out PythonExecutable executable, out string error)
         {
-            executable = null;
             error = null;
 
             if (TryLocateInVirtualEnvironment(projectDir, out executable))
@@ -141,8 +140,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                     return false;
                 }
 
-                string probeError;
-                _global = ProbeGlobal(out probeError);
+                _global = ProbeGlobal(out string probeError);
                 if (_global != null)
                 {
                     _globalError = null;
@@ -260,8 +258,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             error = null;
             foreach (PythonCandidate candidate in EnumerateGlobalCandidates())
             {
-                PythonExecutable executable;
-                if (TryProbe(candidate.Path, candidate.Source, candidate.PrefixArgs, out executable))
+                if (TryProbe(candidate.Path, candidate.Source, candidate.PrefixArgs, out PythonExecutable executable))
                     return executable;
             }
 
@@ -308,8 +305,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             long writeTimeTicks = ReadWriteTimeTicks(executablePath);
             string cacheKey = BuildProbeCacheKey(executablePath, prefixArgs);
-            CachedVersion cached;
-            if (writeTimeTicks > 0 && _probeVersionCache.TryGetValue(cacheKey, out cached) && cached.WriteTimeTicks == writeTimeTicks)
+            if (writeTimeTicks > 0 && _probeVersionCache.TryGetValue(cacheKey, out CachedVersion cached) && cached.WriteTimeTicks == writeTimeTicks)
             {
                 executable = new PythonExecutable(executablePath, cached.Version, source, prefixArgs);
                 return true;
@@ -532,13 +528,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             if (minorLength == 0)
                 return new Version(major, 0);
 
-            int minor;
-            return int.TryParse(digits.Substring(1, minorLength), NumberStyles.Integer, CultureInfo.InvariantCulture, out minor)
+            return int.TryParse(digits.Substring(1, minorLength), NumberStyles.Integer, CultureInfo.InvariantCulture, out int minor)
                 ? new Version(major, minor)
                 : new Version(major, 0);
         }
 
-        private struct PythonCandidate
+        private readonly struct PythonCandidate
         {
             public PythonCandidate(string path, string source, IReadOnlyList<string> prefixArgs)
             {
@@ -554,7 +549,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             public IReadOnlyList<string> PrefixArgs { get; }
         }
 
-        private struct CachedVersion
+        private readonly struct CachedVersion
         {
             public CachedVersion(long writeTimeTicks, Version version)
             {

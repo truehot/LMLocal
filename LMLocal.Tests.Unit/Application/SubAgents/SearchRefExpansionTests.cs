@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -442,6 +443,225 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
             Assert.That(result.Content, Is.EqualTo("@" + FilePath + ":19"));
+        }
+
+        // ---- context search: hunks and gaps -------------------------------------------------
+
+        [Test]
+        public void Recorder_Hunks_RecordsEveryHunkLine()
+        {
+            const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
+            var ledger = new SearchLedger();
+            var response = new SearchResultsResponse
+            {
+                Success = true,
+                Results = new List<SearchResult>
+                {
+                    new SearchResult
+                    {
+                        FilePath = FilePath,
+                        AbsolutePath = absolutePath,
+                        Hunks = new List<SearchHunk>
+                        {
+                            new SearchHunk
+                            {
+                                StartLine = 18,
+                                EndLine = 20,
+                                MatchLines = new List<int> { 19 },
+                                Lines = new List<object[]>
+                                {
+                                    new object[] { 18, "using System;" },
+                                    new object[] { 19, "internal enum CompactionOutcome" },
+                                    new object[] { 20, "{" }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            Assert.That(SearchResultRecorder.TryRecord(ledger, response), Is.EqualTo(3));
+            Assert.That(ledger.TryResolve(FilePath, new LineRange(18, 20), out var records), Is.True);
+            Assert.That(records[0].Text, Is.EqualTo("using System;"));
+            Assert.That(records[1].AbsolutePath, Is.EqualTo(absolutePath));
+        }
+
+        [Test]
+        public void Ledger_RangeWithGap_ResolvesWhenBoundariesAndGapAreWithinLimit()
+        {
+            var ledger = new SearchLedger();
+            for (int line = 10; line <= 12; line++)
+                ledger.Add(new SearchRecord(FilePath, line, "line " + line));
+            for (int line = 16; line <= 18; line++)
+                ledger.Add(new SearchRecord(FilePath, line, "line " + line));
+
+            Assert.That(ledger.TryResolveWithGaps(FilePath, new LineRange(10, 18), out var records, out var gaps), Is.True);
+            Assert.That(records.Select(r => r.LineNumber), Is.EqualTo(new[] { 10, 11, 12, 16, 17, 18 }));
+            Assert.That(gaps.Single(), Is.EqualTo(new LineRange(13, 15)));
+            Assert.That(ledger.TryResolve(FilePath, new LineRange(10, 18), out _), Is.False, "a range with a gap is not resolved strictly");
+        }
+
+        [Test]
+        public void Ledger_RangeWithGap_FailsWithoutBothBoundaries()
+        {
+            var ledger = LedgerWith((FilePath, 10, "a"), (FilePath, 11, "b"));
+
+            Assert.That(ledger.TryResolveWithGaps(FilePath, new LineRange(10, 12), out _, out _), Is.False, "line 12 was never returned");
+            Assert.That(ledger.TryResolveWithGaps(FilePath, new LineRange(9, 11), out _, out _), Is.False, "line 9 was never returned");
+        }
+
+        [Test]
+        public void Ledger_RangeWithGap_AcceptsAtMostTenMissingLines()
+        {
+            var ledger = new SearchLedger();
+            ledger.Add(new SearchRecord(FilePath, 1, "first"));
+            ledger.Add(new SearchRecord(FilePath, 12, "last"));
+
+            Assert.That(SearchLedger.MaxGapLines, Is.EqualTo(10));
+            Assert.That(ledger.TryResolveWithGaps(FilePath, new LineRange(1, 12), out _, out var gaps), Is.True);
+            Assert.That(gaps.Single(), Is.EqualTo(new LineRange(2, 11)));
+
+            var wide = new SearchLedger();
+            wide.Add(new SearchRecord(FilePath, 1, "first"));
+            wide.Add(new SearchRecord(FilePath, 13, "last"));
+            Assert.That(wide.TryResolveWithGaps(FilePath, new LineRange(1, 13), out _, out _), Is.False, "11 lines between the returned boundaries");
+        }
+
+        [Test]
+        public async Task Expand_SearchRangeWithShortGap_ReadsTheMissingLinesFromTheFile()
+        {
+            const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
+            var fs = new InMemoryFileSystem();
+            await fs.WriteAllBytesAsync(absolutePath, Encoding.UTF8.GetBytes(string.Join("\n", Enumerable.Range(1, 16).Select(i => "line " + i))));
+
+            var ledger = new SearchLedger();
+            ledger.Add(new SearchRecord(FilePath, 10, "line 10", absolutePath));
+            ledger.Add(new SearchRecord(FilePath, 11, "line 11", absolutePath));
+            ledger.Add(new SearchRecord(FilePath, 15, "line 15", absolutePath));
+            ledger.Add(new SearchRecord(FilePath, 16, "line 16", absolutePath));
+
+            var result = await ExpandAsync(ledger, "@" + FilePath + ":10-16", fs: fs);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain(FilePath + ":10: `line 10`"));
+            Assert.That(result.Content, Does.Contain(FilePath + ":13: `line 13`"));
+            Assert.That(result.Content, Does.Contain(FilePath + ":16: `line 16`"));
+        }
+
+        [Test]
+        public async Task Expand_SearchRangeWithWideGap_IsLeftUnresolved()
+        {
+            const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
+            var ledger = new SearchLedger();
+            ledger.Add(new SearchRecord(FilePath, 1, "first", absolutePath));
+            ledger.Add(new SearchRecord(FilePath, 20, "last", absolutePath));
+
+            var result = await ExpandAsync(ledger, "@" + FilePath + ":1-20");
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(0));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Expand_SearchRangeWithGapWithoutAbsolutePath_IsLeftUnresolved()
+        {
+            var ledger = new SearchLedger();
+            ledger.Add(new SearchRecord(FilePath, 1, "first"));
+            ledger.Add(new SearchRecord(FilePath, 3, "last"));
+
+            var result = await ExpandAsync(ledger, "@" + FilePath + ":1-3");
+
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1), "no absolute path was recorded, so the gap cannot be read");
+        }
+
+        private static async Task<InMemoryFileSystem> NumberedFileAsync(string absolutePath, int count)
+        {
+            var fs = new InMemoryFileSystem();
+            await fs.WriteAllBytesAsync(absolutePath, Encoding.UTF8.GetBytes(string.Join("\n", Enumerable.Range(1, count).Select(i => "line " + i))));
+            return fs;
+        }
+
+        [Test]
+        public async Task Expand_GapBetweenTextGroupedMatches_ReadsTheMissingLines()
+        {
+            const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
+            var ledger = new SearchLedger();
+            var response = new SearchTextGroupResponse
+            {
+                Success = true,
+                Results = new List<SearchTextGroupResult>
+                {
+                    new SearchTextGroupResult
+                    {
+                        Text = "hit",
+                        OccurrenceCount = 2,
+                        Files = new List<SearchTextGroupFileInfo>
+                        {
+                            new SearchTextGroupFileInfo { FilePath = FilePath, AbsolutePath = absolutePath, Lines = new List<int> { 4, 6 } }
+                        }
+                    }
+                }
+            };
+            SearchResultRecorder.TryRecord(ledger, response);
+
+            var result = await ExpandAsync(ledger, "@" + FilePath + ":4-6", fs: await NumberedFileAsync(absolutePath, 10));
+
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain(FilePath + ":5: `line 5`"));
+        }
+
+        [Test]
+        public async Task Expand_GapBetweenSymbolLines_ReadsTheMissingLines()
+        {
+            const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
+            var ledger = new SearchLedger();
+            SymbolReferenceRecorder.TryRecord(ledger, new GetSymbolInfo.SymbolInfoResponse
+            {
+                Success = true,
+                Definitions = new List<GetSymbolInfo.DefinitionItem>
+                {
+                    new GetSymbolInfo.DefinitionItem { FilePath = FilePath, AbsolutePath = absolutePath, Line = 2, LineText = "definition" }
+                },
+                References = new List<GetSymbolInfo.ReferenceItem>
+                {
+                    new GetSymbolInfo.ReferenceItem { FilePath = FilePath, AbsolutePath = absolutePath, LineNumber = 4, LineText = "reference" }
+                }
+            });
+
+            var result = await ExpandAsync(ledger, "@" + FilePath + ":2-4", fs: await NumberedFileAsync(absolutePath, 10));
+
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain(FilePath + ":3: `line 3`"));
+        }
+
+        [Test]
+        public async Task Expand_GapBetweenJsReferences_ReadsTheMissingLines()
+        {
+            const string jsPath = @"LMLocal\Resources\js\app.js";
+            const string absolutePath = @"C:\sol\LMLocal\Resources\js\app.js";
+            var ledger = new SearchLedger();
+            SymbolReferenceRecorder.TryRecord(ledger, new GetSymbolInfoJs.JsSymbolInfoResponse
+            {
+                Success = true,
+                Files = new List<GetSymbolInfoJs.JsFileGroup>
+                {
+                    new GetSymbolInfoJs.JsFileGroup
+                    {
+                        FilePath = jsPath,
+                        References = new List<GetSymbolInfoJs.JsReferenceItem>
+                        {
+                            new GetSymbolInfoJs.JsReferenceItem { AbsolutePath = absolutePath, LineNumber = 3, LineText = "lmInit();" },
+                            new GetSymbolInfoJs.JsReferenceItem { AbsolutePath = absolutePath, LineNumber = 5, LineText = "lmInit();" }
+                        }
+                    }
+                }
+            });
+
+            var result = await ExpandAsync(ledger, "@" + jsPath + ":3-5", fs: await NumberedFileAsync(absolutePath, 10));
+
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(result.Content, Does.Contain(jsPath + ":4: `line 4`"));
         }
     }
 }

@@ -5,7 +5,6 @@ using LMLocal.Application.Chat;
 using LMLocal.Core.Exceptions;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Responses;
 using Moq;
 using NUnit.Framework;
 
@@ -80,12 +79,9 @@ namespace LMLocal.Tests.Unit
                             400);
                     }
 
-                    return System.Threading.Tasks.Task.FromResult(new SendChatResponse
+                    return System.Threading.Tasks.Task.FromResult(new ChatCompletionResult
                     {
-                        Choices = new List<ChatChoice>
-                        {
-                            new ChatChoice { Message = new AssistantMessage { Content = "summary text" } }
-                        }
+                        Text = "summary text"
                     });
                 });
 
@@ -178,12 +174,9 @@ namespace LMLocal.Tests.Unit
                 .Returns<MessageContext, ModelContext, CancellationToken>((ctx, model, ct) =>
                 {
                     maxTokens?.Add(model.MaxOutputTokens);
-                    return System.Threading.Tasks.Task.FromResult(new SendChatResponse
+                    return System.Threading.Tasks.Task.FromResult(new ChatCompletionResult
                     {
-                        Choices = new List<ChatChoice>
-                        {
-                            new ChatChoice { Message = new AssistantMessage { Content = summary } }
-                        }
+                        Text = summary
                     });
                 });
             return client;

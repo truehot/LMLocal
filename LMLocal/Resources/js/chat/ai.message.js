@@ -1,4 +1,4 @@
-﻿import { formatTokenStats } from '@app/lib/token.stats.js';
+﻿import { formatTokenStats, formatSummaryStats } from '@app/lib/token.stats.js';
 import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, showToolCode as showToolCodeBlock, stopRunningTools } from '@app/chat/tool.status.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
 import { createToolApproval, removeToolApproval } from '@app/chat/tool.approval.js';
@@ -200,6 +200,15 @@ export function createAiMessage(container, highlightWorkerClient, currentPipelin
             const div = document.createElement('div');
             div.className = 'token-stats';
             div.innerHTML = formatTokenStats(stats);
+            elements.responseContainer.appendChild(div);
+        },
+
+        showSummaryStats: (stats) => {
+            if (!elements?.responseContainer) return;
+            if (elements.responseContainer.querySelector('.summary-stats')) return;
+            const div = document.createElement('div');
+            div.className = 'summary-stats';
+            div.innerHTML = formatSummaryStats(stats);
             elements.responseContainer.appendChild(div);
         },
 

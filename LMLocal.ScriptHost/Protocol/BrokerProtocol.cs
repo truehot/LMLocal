@@ -163,8 +163,7 @@ namespace LMLocal.ScriptHost.Protocol
 
                 string digits = line.Substring(lineIndex + ":line ".Length).Trim();
 
-                int number;
-                if (!int.TryParse(digits, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out number))
+                if (!int.TryParse(digits, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int number))
                     continue;
 
                 if (line.IndexOf(ScriptFileName + ":line ", System.StringComparison.Ordinal) >= 0)

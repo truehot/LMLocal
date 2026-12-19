@@ -44,6 +44,18 @@ namespace LMLocal.Infrastructure.LlmApi.Provider
         OpenAi,
 
         /// <summary>
+        /// OpenAI Responses API: reasoning together with tools
+        /// </summary>
+        [ProviderDisplay("OpenAI Responses API")]
+        OpenAiResponses,
+
+        /// <summary>
+        /// Anthropic Messages API: Claude with tools, thinking and prompt cache
+        /// </summary>
+        [ProviderDisplay("Anthropic Messages API")]
+        AnthropicMessages,
+
+        /// <summary>
         /// DeepSeek cloud
         /// </summary>
         [ProviderDisplay("DeepSeek (cloud)")]

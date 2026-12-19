@@ -997,7 +997,7 @@ namespace LMLocal
 
             // One item per card: a click acts on the view the menu was opened in, whatever the view mode is.
             var send = new ViewMenuCommand("Send to LM Local", view => CanSendToChat(section), view => SendToChat(section, view));
-            EventHandler<TextViewLayoutChangedEventArgs> onLayout = (s, e) =>
+            void onLayout(object s, TextViewLayoutChangedEventArgs e)
             {
                 Fit(section, host);
                 if (s is IWpfTextView changed && IsScrolledDown(changed))

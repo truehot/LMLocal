@@ -154,6 +154,37 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(errors.Any(e => e.Contains("not a valid URL")), Is.True);
             Assert.That(manager.TryGetSnapshot().Agents, Is.Empty);
         }
+
+        [Test]
+        public async Task UseActiveModel_OwnProviderAgentWithoutKey_GetsActiveKey()
+        {
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, @"{ ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""root-model"", ""agents"": [
+                { ""id"": ""own"", ""description"": ""A"", ""providerType"": ""deepseek"", ""customBaseUrl"": ""https://api.deepseek.com"", ""model"": ""deepseek-chat"", ""enabled"": true },
+                { ""id"": ""shared"", ""description"": ""B"", ""enabled"": true }
+            ] }");
+
+            var errors = await manager.UpdateEnabledFlagsAsync(
+                new List<SubAgentEnabledFlag>(),
+                cancellationToken: CancellationToken.None,
+                defaults: new SubAgentDefaults
+                {
+                    ProviderType = "openai",
+                    CustomBaseUrl = "https://api.openai.com",
+                    CustomApiKey = "active-key",
+                    Model = "active-model"
+                });
+
+            Assert.That(errors, Is.Empty);
+
+            var cfg = await manager.GetAsync();
+            Assert.That(cfg.Agents[0].CustomApiKey, Is.EqualTo("active-key"));
+            Assert.That(cfg.Agents[0].ProviderType, Is.EqualTo("openai"));
+            Assert.That(cfg.Agents[0].CustomBaseUrl, Is.EqualTo("https://api.openai.com"));
+            Assert.That(cfg.Agents[0].Model, Is.EqualTo("active-model"));
+            Assert.That(cfg.Agents[1].CustomApiKey, Is.EqualTo("active-key"));
+            Assert.That(cfg.Agents[1].Model, Is.EqualTo("active-model"));
+        }
     }
 
     // =========================================================================

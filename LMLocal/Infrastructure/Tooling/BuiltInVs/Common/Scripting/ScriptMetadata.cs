@@ -492,8 +492,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             foreach (XNode node in element.Nodes())
             {
-                var child = node as XElement;
-                if (child == null)
+                if (!(node is XElement child))
                     continue;
 
                 if (child.Name.LocalName != "arg")
@@ -526,8 +525,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private static int LineOf(XElement element, int firstLine)
         {
-            var lineInfo = element as IXmlLineInfo;
-            return lineInfo != null && lineInfo.HasLineInfo() ? firstLine + lineInfo.LineNumber - 1 : firstLine;
+            return element is IXmlLineInfo lineInfo && lineInfo.HasLineInfo() ? firstLine + lineInfo.LineNumber - 1 : firstLine;
         }
 
         private static bool Fail(string message, int line, out string error, out int errorLine)

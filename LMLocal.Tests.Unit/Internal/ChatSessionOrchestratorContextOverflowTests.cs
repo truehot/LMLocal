@@ -45,7 +45,6 @@ namespace LMLocal.Tests.Unit.Internal
             _retryFlags = new List<bool>();
             _toolRoundFlags = new List<bool>();
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
             _compactorMock.Setup(c => c.IsCompactionEnabled()).Returns(true);
 
             _historyMock.Setup(h => h.GetHistoryCopy()).Returns(new List<ChatMessage>());
@@ -130,6 +129,19 @@ namespace LMLocal.Tests.Unit.Internal
             return CreateOrchestrator().RunSessionAsync(context, OnMessage, CancellationToken.None);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task Overflow_DropsTheLastAnswer_OnlyWhenTheFailedRoundWroteIt(bool committed)
+        {
+            var overflow = Overflow();
+            overflow.PartialAnswerCommitted = committed;
+            SetupRounds(overflow, Success());
+
+            await RunSessionAsync();
+
+            _historyMock.Verify(h => h.DiscardLastAssistantFromFailedRound(), committed ? Times.Once() : Times.Never());
+        }
+
         [Test]
         public async Task Overflow_CompactsAndRetries_ThenCompletes()
         {
@@ -153,7 +165,7 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(_messages.Any(m => m.Type == SessionMessageType.CompactionStart), Is.True);
 
             // Exactly one compaction happens here: the recovery one. The end-of-session compaction is not reached
-            // because NeedsCompaction() stays false, so the log cannot contain a second pair.
+            // because the history was already compacted in this session, so the log cannot contain a second pair.
             Assert.That(_messages.Count(m => m.Type == SessionMessageType.CompactionStart), Is.EqualTo(1),
                 "only the recovery compaction runs in this scenario");
 
@@ -234,6 +246,31 @@ namespace LMLocal.Tests.Unit.Internal
         }
 
         [Test]
+        public async Task Overflow_StoppedWhenTheCompactionSucceeds_KeepsTheHistory()
+        {
+            SetupRounds(Overflow(), Success());
+            var orchestrator = CreateOrchestrator();
+            _compactorMock
+                .Setup(c => c.CompactForcedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => orchestrator.StopSession())
+                .ReturnsAsync((CompactionOutcome.Success, (IReadOnlyList<ChatMessage>)new List<ChatMessage> { new ChatMessage("user", "pruned") }));
+
+            await orchestrator.RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg =>
+                {
+                    _messages.Add(msg);
+                    return Task.CompletedTask;
+                },
+                CancellationToken.None).ConfigureAwait(false);
+
+            _historyMock.Verify(h => h.ReplaceHistoryWithNewSessionAsync(It.IsAny<IEnumerable<ChatMessage>>()), Times.Never);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.True);
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.CompactionEnd), Is.False);
+            Assert.That(_retryFlags.Count, Is.EqualTo(1), "a stopped session must not retry");
+        }
+
+        [Test]
         public async Task NonOverflowError_DoesNotCompact()
         {
             SetupRounds(new StreamCompletionResult
@@ -257,7 +294,9 @@ namespace LMLocal.Tests.Unit.Internal
             // The history was already compacted during recovery. Running the threshold-based end-of-session
             // compaction afterwards would summarize it a second time and add a second entry to the chat history.
             SetupRounds(Overflow(), Success());
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(true);
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
             _compactorMock
                 .Setup(c => c.CompactForcedAsync("m", It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((CompactionOutcome.Success, (IReadOnlyList<ChatMessage>)new List<ChatMessage>
@@ -269,7 +308,7 @@ namespace LMLocal.Tests.Unit.Internal
             await RunSessionAsync().ConfigureAwait(false);
 
             _compactorMock.Verify(
-                c => c.CompactIfNeededAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
                 Times.Never,
                 "a compacted session must not be compacted again at its end");
         }
@@ -279,13 +318,69 @@ namespace LMLocal.Tests.Unit.Internal
         {
             // The flag must only suppress the second compaction, never the normal one.
             SetupRounds(Success());
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(true);
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock
+                .Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((SummaryResult)null);
 
             await RunSessionAsync().ConfigureAwait(false);
 
             _compactorMock.Verify(
-                c => c.CompactIfNeededAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()),
                 Times.Once);
+        }
+
+        [Test]
+        public async Task LengthStop_WithUnknownWindow_DoesNotCompact()
+        {
+            SetupRounds(new StreamCompletionResult
+            {
+                ContentResponse = "partial",
+                FinishReason = "length",
+                ErrorMessage = "\n\nResponse truncated — token limit reached.",
+                TokenUsage = new TokenUsageMetadata { PromptTokens = 12000, CompletionTokens = 4000, TotalTokens = 16000 }
+            });
+
+            await RunSessionAsync().ConfigureAwait(false);
+
+            _compactorMock.Verify(
+                c => c.CompactForcedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                "without a known window the 16000-token length stop is not provably an overflow");
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.True);
+        }
+
+        [Test]
+        public async Task LengthStop_WithWindowFromCompactor_RecoversAndRetries()
+        {
+            SetupRounds(new StreamCompletionResult
+            {
+                ContentResponse = "partial",
+                FinishReason = "length",
+                ErrorMessage = "\n\nResponse truncated — token limit reached.",
+                TokenUsage = new TokenUsageMetadata { PromptTokens = 12000, CompletionTokens = 4000, TotalTokens = 16000 }
+            }, Success());
+            _compactorMock.Setup(c => c.GetKnownContext()).Returns(16384);
+            _compactorMock
+                .Setup(c => c.CompactForcedAsync("m", It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((CompactionOutcome.Success, (IReadOnlyList<ChatMessage>)new List<ChatMessage>
+                {
+                    new ChatMessage("user", "Summary of the earlier part of this session:"),
+                    new ChatMessage("assistant", "summary")
+                }));
+
+            await RunSessionAsync().ConfigureAwait(false);
+
+            _compactorMock.Verify(
+                c => c.CompactForcedAsync("m", 0, It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the window reported by the compactor must reach the overflow detector");
+            Assert.That(_retryFlags.Count, Is.EqualTo(2));
+            Assert.That(_messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
         }
     }
 }
+
+

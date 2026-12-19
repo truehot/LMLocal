@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Core.Models;
 
@@ -61,6 +62,11 @@ namespace LMLocal.Application.ChatSession
         /// True once the history has been compacted in this session.
         /// </summary>
         public bool HistoryCompacted { get; set; }
+
+        /// <summary>
+        /// Plan of the summary that follows the answer; null when the model is not asked for one.
+        /// </summary>
+        public AfterAnswerCompaction AfterAnswerPlan { get; set; }
 
         /// <summary>
         /// Cancellation token for the session. Used to propagate cancellation to service methods.

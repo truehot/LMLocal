@@ -8,6 +8,9 @@
  * FINISHING → COMPACTING → PROCESSING (context overflow: history compacted, the same session retries,
  * COMPACTING → ERROR on failure: the terminal error event replaces the compaction end)
  * IDLE → COMPACTING → IDLE
+ * FINISHING → STOPPING → IDLE (Stop after the answer was already complete)
+ * COMPACTING → STOPPING → IDLE (Stop during the summary after the answer or during the manual one)
+ * COMPACTING → STOPPING → ERROR (Stop during the overflow recovery: the terminal error event replaces the compaction end)
  * IDLE → CLEARING → IDLE
  */
 

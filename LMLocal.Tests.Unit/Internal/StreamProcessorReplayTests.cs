@@ -7,6 +7,7 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using LMLocal.Infrastructure.Streaming;
 using Moq;
 using NUnit.Framework;
@@ -88,7 +89,7 @@ namespace LMLocal.Tests.Unit
             var processor = new StreamProcessor(Mock.Of<ITokenSpeedCalculator>(), CreateSettings(), guard);
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sse.ToString())))
             {
-                return await processor.ProcessStreamAsync(stream, CancellationToken.None,
+                return await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None,
                     async (chunk, stats) => { await Task.CompletedTask; }, batchIntervalMs: 1);
             }
         }

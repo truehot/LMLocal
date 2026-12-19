@@ -1,6 +1,7 @@
 using LMLocal.Core.Models;
 using System.Collections.Generic;
 using LMLocal.Infrastructure.LlmApi.Converter;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using LMLocal.Infrastructure.Tooling;
 using NUnit.Framework;
 
@@ -12,11 +13,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void ConvertToOpenAiFormat_NullOrEmpty_ReturnsEmptyList()
         {
-            var resNull = ToolDefinitionConverter.ConvertToOpenAiFormat(null);
+            var resNull = ChatCompletionsTools.ConvertToOpenAiFormat(null);
             Assert.That(resNull, Is.Not.Null);
             Assert.That(resNull.Count, Is.EqualTo(0));
 
-            var resEmpty = ToolDefinitionConverter.ConvertToOpenAiFormat(new List<ToolDefinition>());
+            var resEmpty = ChatCompletionsTools.ConvertToOpenAiFormat(new List<ToolDefinition>());
             Assert.That(resEmpty, Is.Not.Null);
             Assert.That(resEmpty.Count, Is.EqualTo(0));
         }
@@ -40,7 +41,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 }
             };
 
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(new List<ToolDefinition> { internalTool });
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(new List<ToolDefinition> { internalTool });
 
             Assert.That(result, Is.Not.Null);
             Assert.That(result.Count, Is.EqualTo(1));
@@ -103,7 +104,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -172,7 +173,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -229,7 +230,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -272,7 +273,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -305,7 +306,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -346,7 +347,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -383,7 +384,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -435,7 +436,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
 
             // Act
-            var result = ToolDefinitionConverter.ConvertToOpenAiFormat(
+            var result = ChatCompletionsTools.ConvertToOpenAiFormat(
                 new List<ToolDefinition> { internalTool });
 
             // Assert
@@ -457,6 +458,16 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var cellRequired = innerItems["required"] as List<string>;
             Assert.That(cellRequired, Is.Not.Null);
             Assert.That(cellRequired, Contains.Item("value"));
+        }
+
+        [Test]
+        public void ConvertParameters_NullParameters_ReturnsEmptyObjectSchema()
+        {
+            var schema = ToolDefinitionConverter.ConvertParameters(null);
+
+            Assert.That(schema.Type, Is.EqualTo("object"));
+            Assert.That(schema.Properties, Is.Empty);
+            Assert.That(schema.Required, Is.Empty);
         }
     }
 }

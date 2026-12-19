@@ -111,8 +111,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 if (dialog.Show(owner) != 0)
                     return null;
 
-                IShellItem result;
-                if (dialog.GetResult(out result) != 0 || result == null)
+                if (dialog.GetResult(out IShellItem result) != 0 || result == null)
                     return null;
 
                 try

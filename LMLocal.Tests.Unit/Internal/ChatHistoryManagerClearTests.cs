@@ -5,7 +5,6 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi.Provider;
-using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling;
 using Moq;

@@ -36,23 +36,52 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
         [JsonProperty("file_path")]
         public string FilePath { get; set; }
 
+        [JsonIgnore]
+        public string AbsolutePath { get; set; }
+
         /// <summary>
         /// Line count of the file (the scan reads it in full), so a following read_file_lines can stay within it.
         /// </summary>
         [JsonProperty("total_lines", NullValueHandling = NullValueHandling.Ignore)]
         public int? TotalLines { get; set; }
 
-        [JsonProperty("matches")]
+        /// <summary>Null when <see cref="Hunks"/> is returned instead.</summary>
+        [JsonProperty("matches", NullValueHandling = NullValueHandling.Ignore)]
         public List<SearchMatch> Matches { get; set; }
 
         [JsonProperty("match_count")]
         public int MatchCount { get; set; }
+
+        /// <summary>Set only when context_lines was requested.</summary>
+        [JsonProperty("hunks", NullValueHandling = NullValueHandling.Ignore)]
+        public List<SearchHunk> Hunks { get; set; }
 
         /// <summary>
         /// Internal relevance score used only for ranking. Not part of the response.
         /// </summary>
         [JsonIgnore]
         public int Score { get; set; }
+    }
+
+    /// <summary>A window of one file around its matches.</summary>
+    public class SearchHunk
+    {
+        [JsonProperty("start_line")]
+        public int StartLine { get; set; }
+
+        [JsonProperty("end_line")]
+        public int EndLine { get; set; }
+
+        [JsonProperty("match_lines")]
+        public List<int> MatchLines { get; set; }
+
+        /// <summary>[line, text] pairs in ascending order.</summary>
+        [JsonProperty("lines")]
+        public List<object[]> Lines { get; set; }
+
+        /// <summary>Requested context size, used to cut a hunk that is split between pages.</summary>
+        [JsonIgnore]
+        public int ContextLines { get; set; }
     }
 
     /// <summary>
@@ -62,6 +91,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
     {
         [JsonProperty("file_path")]
         public string FilePath { get; set; }
+
+        [JsonIgnore]
+        public string AbsolutePath { get; set; }
 
         [JsonProperty("lines")]
         public List<int> Lines { get; set; }

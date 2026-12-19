@@ -155,8 +155,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
 
         private static object Get(Dictionary<string, object> parameters, string name)
         {
-            object value;
-            return parameters != null && parameters.TryGetValue(name, out value) ? value : null;
+            return parameters != null && parameters.TryGetValue(name, out object value) ? value : null;
         }
     }
 }

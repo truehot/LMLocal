@@ -50,7 +50,6 @@ namespace LMLocal.Application.ChatSession
         private readonly IHistoryCompactor _compactor;
         private readonly IChatHistoryManager _history;
         private readonly ChatToolRoundRunner _toolRoundRunner;
-        private readonly IActiveModelContext _activeModelContext;
         private readonly ChatUsageWriter _usageWriter;
         private readonly IProjectInstructionsProvider _projectInstructions;
         private readonly object _resetLock = new object();
@@ -77,8 +76,8 @@ namespace LMLocal.Application.ChatSession
                 { ChatSessionState.Generating, (self, ctx, gen, msg, ct) => self.HandleGeneratingStateAsync(ctx, gen, msg) },
                 { ChatSessionState.ProcessingResult, (self, ctx, gen, msg, ct) => self.HandleProcessingResultStateAsync(ctx, gen, msg, ct) },
                 { ChatSessionState.ExecutingTools, (self, ctx, gen, msg, ct) => self.HandleExecutingToolsStateAsync(ctx, msg, ct) },
-                { ChatSessionState.Completing, (self, ctx, gen, msg, ct) => self.HandleCompletingStateAsync(ctx, msg) },
-                { ChatSessionState.CompactingHistory, (self, ctx, gen, msg, ct) => self.HandleCompactingHistoryStateAsync(ctx, gen, msg, ct) },
+                { ChatSessionState.Completing, (self, ctx, gen, msg, ct) => self.HandleCompletingStateAsync(ctx, gen, msg, ct) },
+                { ChatSessionState.CompactingHistory, (self, ctx, gen, msg, ct) => self.HandleCompactingHistoryStateAsync(ctx, msg, ct) },
                 { ChatSessionState.Error, (self, ctx, gen, msg, ct) => self.HandleErrorStateAsync(ctx, msg) },
                 { ChatSessionState.Cancelled, (self, ctx, gen, msg, ct) => self.HandleCancelledStateAsync(msg) }
             };
@@ -90,7 +89,6 @@ namespace LMLocal.Application.ChatSession
             IHistoryCompactor compactor,
             IChatHistoryManager history,
             ChatToolRoundRunner toolRoundRunner,
-            IActiveModelContext activeModelContext,
             ChatUsageWriter usageWriter,
             IProjectInstructionsProvider projectInstructions)
         {
@@ -98,9 +96,9 @@ namespace LMLocal.Application.ChatSession
             _compactor = compactor ?? throw new ArgumentNullException(nameof(compactor));
             _history = history ?? throw new ArgumentNullException(nameof(history));
             _toolRoundRunner = toolRoundRunner ?? throw new ArgumentNullException(nameof(toolRoundRunner));
-            _activeModelContext = activeModelContext ?? throw new ArgumentNullException(nameof(activeModelContext));
             _usageWriter = usageWriter ?? throw new ArgumentNullException(nameof(usageWriter));
-            _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));        }
+            _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));
+        }
 
         public async Task RunSessionAsync(
             GenerateStreamContext context,
@@ -189,7 +187,7 @@ namespace LMLocal.Application.ChatSession
 
                     try
                     {
-                        if (sessionContext.CurrentState != ChatSessionState.Error && sessionContext.CurrentState != ChatSessionState.Cancelled)
+                        if (CanBeCancelled(sessionContext))
                         {
                             sessionToken.ThrowIfCancellationRequested();
                         }
@@ -253,6 +251,24 @@ namespace LMLocal.Application.ChatSession
                     .ConfigureAwait(false);
 
                 usageScope?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// False once the answer is complete: a Stop then only ends the summary that follows it, the answer keeps its statistics.
+        /// </summary>
+        private static bool CanBeCancelled(SessionStateContext context)
+        {
+            switch (context.CurrentState)
+            {
+                case ChatSessionState.Error:
+                case ChatSessionState.Cancelled:
+                case ChatSessionState.CompactingHistory:
+                    return false;
+                case ChatSessionState.Completing:
+                    return context.LastResult?.ToolCalls?.Count > 0;
+                default:
+                    return true;
             }
         }
 
@@ -410,7 +426,7 @@ namespace LMLocal.Application.ChatSession
             if (!ContextOverflowDetector.IsContextOverflow(
                     context.LastResult,
                     null,
-                    _activeModelContext.MaxContextLength > 0 ? _activeModelContext.MaxContextLength : (int?)null))
+                    _compactor.GetKnownContext()))
             {
                 return null;
             }
@@ -435,7 +451,11 @@ namespace LMLocal.Application.ChatSession
             CompactionOutcome outcome;
             IReadOnlyList<ChatMessage> compactedHistory = null;
 
-            _history.DiscardLastAssistantFromFailedRound();
+            // A round that wrote no answer must not cost the answer of the round before it, which Continue was extending.
+            if (context.LastResult.PartialAnswerCommitted)
+                _history.DiscardLastAssistantFromFailedRound();
+            else
+                _history.DiscardPendingAssistant();
 
             await onMessage(new SessionMessage
             {
@@ -447,7 +467,7 @@ namespace LMLocal.Application.ChatSession
                 .CompactForcedAsync(generateContext.ModelId, context.ContextOverflowRetryCount, ct)
                 .ConfigureAwait(false);
 
-            if (outcome == CompactionOutcome.Cancelled)
+            if (outcome == CompactionOutcome.Cancelled || ct.IsCancellationRequested)
                 return ChatSessionState.Cancelled;
 
             if (outcome != CompactionOutcome.Success)
@@ -593,12 +613,21 @@ namespace LMLocal.Application.ChatSession
         }
 
         /// <summary>
-        /// Completing state: Sends ChatSessionComplete message with metadata.
+        /// Completing state: decides whether a history summary follows, then sends ChatSessionComplete message with metadata.
         /// </summary>
         private async Task<ChatSessionState> HandleCompletingStateAsync(
             SessionStateContext context,
-            Func<SessionMessage, Task> onMessage)
+            GenerateStreamContext generateContext,
+            Func<SessionMessage, Task> onMessage,
+            CancellationToken ct)
         {
+            // Decided before the message: it opens the input, and a prompt sent before the summary starts would be rejected.
+            if (!context.HistoryCompacted)
+            {
+                var plan = await PrepareAfterAnswerPlanAsync(generateContext, ct).ConfigureAwait(false);
+                context.AfterAnswerPlan = ct.IsCancellationRequested ? null : plan;
+            }
+
             if (context.AllResults.Count > 0)
             {
                 var finalResult = context.AllResults[context.AllResults.Count - 1];
@@ -624,7 +653,8 @@ namespace LMLocal.Application.ChatSession
                         RequestCachedTokens = Cached,
                         ReasoningTokens = finalResult.TokenUsage?.ReasoningTokens,
                         CachedTokens = finalResult.TokenUsage?.CachedTokens,
-                        TokensPerSecond = finalResult.TokensPerSecond
+                        TokensPerSecond = finalResult.TokensPerSecond,
+                        SummaryFollows = context.AfterAnswerPlan != null
                     };
 
                     await onMessage(completeMsg).ConfigureAwait(false);
@@ -726,18 +756,42 @@ namespace LMLocal.Application.ChatSession
         }
 
         /// <summary>
-        /// CompactingHistory state: Performs history compaction if needed and sends status messages.
+        /// Prunes the history after the answer and returns the plan of its summary, or null when the model is not asked; a failure never turns the finished answer into an error.
+        /// </summary>
+        private async Task<AfterAnswerCompaction> PrepareAfterAnswerPlanAsync(GenerateStreamContext generateContext, CancellationToken ct)
+        {
+            try
+            {
+                return await _compactor.PrepareAfterAnswerAsync(generateContext.ModelId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                InternalLogger.Info("ChatSessionOrchestrator: History compaction preparation cancelled");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("ChatSessionOrchestrator: History compaction preparation failed", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// CompactingHistory state: runs the summary planned in the Completing state; the status messages are only sent when the model is actually asked.
         /// </summary>
         private async Task<ChatSessionState> HandleCompactingHistoryStateAsync(
             SessionStateContext context,
-            GenerateStreamContext generateContext,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
-            if (!_compactor.NeedsCompaction())
+            AfterAnswerCompaction plan = context.AfterAnswerPlan;
+
+            if (plan == null)
             {
                 return ChatSessionState.Terminated;
             }
+
+            SummaryResult summary = null;
 
             try
             {
@@ -747,7 +801,7 @@ namespace LMLocal.Application.ChatSession
                     Payload = null
                 }).ConfigureAwait(false);
 
-                await _compactor.CompactIfNeededAsync(generateContext.ModelId, ct).ConfigureAwait(false);
+                summary = await _compactor.CompactAfterAnswerAsync(plan, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -763,7 +817,11 @@ namespace LMLocal.Application.ChatSession
                 {
                     Type = SessionMessageType.CompactionEnd,
                     Payload = null,
-                    Continues = false
+                    Continues = false,
+                    TotalTokens = summary?.Usage?.TotalTokens,
+                    ReasoningTokens = summary?.Usage?.ReasoningTokens,
+                    CachedTokens = summary?.Usage?.CachedTokens,
+                    DurationMs = summary?.DurationMs ?? 0
                 }).ConfigureAwait(false);
             }
 

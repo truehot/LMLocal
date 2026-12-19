@@ -584,7 +584,8 @@
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Summarize long conversations</span>
                                     <span class="checkbox-description">
-                                        When the conversation gets long, older messages are summarized into a concise overview to save tokens.
+                                        When the conversation gets long, old tool results are shortened first without a model call, and only then are older messages summarized into a concise overview to save tokens.
+                                        The summary runs only when the model's context window is known (from the provider or from the model profile in Models).
                                         The chat also recovers automatically when a request no longer fits the model's context window.
                                     </span>
                                 </span>
@@ -855,81 +856,110 @@
     </dialog>
 
     <dialog id="scripts-settings-dialog">
-        <div class="modal-header">C# Scripts (Beta)</div>
+        <div class="modal-header">C# Scripts</div>
         <div class="modal-body">
-            <form id="scripts-settings-form">
-                <div class="settings-group checkbox-group">
-                    <label class="checkbox-container">
-                        <input type="checkbox" data-setting="EnableScripts" id="scripts-dialog-enable-checkbox">
-                        <span class="checkbox-content-wrapper">
-                            <span class="checkbox-title">Let the AI run C# scripts</span>
-                            <span class="checkbox-description">
-                                The AI can write a short C# script to count, group or measure something and run it in an isolated process with no network and no direct file access. Turning this on checks that the isolation works on this computer. Scripts also need <strong>Enable built-in AI tools (write/modify)</strong> in Settings, like building and running tests.
+            <div id="scripts-settings-view">
+                <form id="scripts-settings-form">
+                    <div class="settings-group checkbox-group">
+                        <label class="checkbox-container">
+                            <input type="checkbox" data-setting="EnableScripts" id="scripts-dialog-enable-checkbox">
+                            <span class="checkbox-content-wrapper">
+                                <span class="checkbox-title">Let the AI run C# scripts</span>
+                                <span class="checkbox-description">
+                                    The AI can write a short C# script to count, group or measure something and run it in an isolated process with no network and no direct file access. Turning this on checks that the isolation works on this computer. Scripts also need <strong>Enable built-in AI tools (write/modify)</strong> in Settings, like building and running tests.
+                                </span>
                             </span>
-                        </span>
-                    </label>
-                </div>
-                <div id="scripts-dialog-config-container" class="mcp-sub-group" style="display: none;">
-                    <div class="settings-group">
-                        <span class="settings-label">Isolation</span>
-                        <div class="scripts-sandbox-row">
-                            <span id="scripts-dialog-sandbox-status" class="mcp-badge"></span>
-                            <button type="button" id="scripts-dialog-check-btn" class="btn-secondary btn-small">Check</button>
-                            <button type="button" id="scripts-dialog-reset-btn" class="btn-secondary btn-small" title="Delete the isolation profile and the saved script results, then set the isolation up again">Reset</button>
-                        </div>
-                    </div>
-                    <div class="settings-group">
-                        <label for="scripts-dialog-approval-mode" class="settings-label">Script runs</label>
-                        <span class="settings-description">
-                            When the AI runs a script: ask on every run, ask once per session, or run it without asking. Sub-agents can run scripts only with <strong>Allow all</strong>.
-                        </span>
-                        <select id="scripts-dialog-approval-mode" data-setting="ApprovalMode" class="settings-select">
-                            <option value="ask">Ask every time</option>
-                            <option value="session">Ask once per session</option>
-                            <option value="allow">Allow all</option>
-                        </select>
+                        </label>
                     </div>
                     <div class="settings-group">
                         <label for="scripts-dialog-folder-preset" class="settings-label">Saved scripts folder</label>
                         <span class="settings-description">
                             Folder with saved .cs scripts the AI can list, read and run via <code>script_files</code> and <code>csharp_script</code>. Created on Save if it does not exist. A saved script starts with a <code>///</code> header describing its arguments. Scripts in a solution folder come from the repository: use only with code you trust.
                         </span>
-                        <select id="scripts-dialog-folder-preset" class="settings-select">
-                            <option value="">Off (none)</option>
-                            <option value="auto">Auto (first folder found)</option>
-                            <option value=".lmlocal/scripts">.lmlocal/scripts (in solution)</option>
-                            <option value=".claude/scripts">.claude/scripts (in solution)</option>
-                            <option value=".github/scripts">.github/scripts (in solution)</option>
-                            <option value=".agents/scripts">.agents/scripts (in solution)</option>
-                            <option value="custom">Custom folder...</option>
-                        </select>
+                        <div class="scripts-folder-toolbar">
+                            <select id="scripts-dialog-folder-preset" class="settings-select">
+                                <option value="">Off (none)</option>
+                                <option value="auto">Auto (first folder found)</option>
+                                <option value=".lmlocal/scripts">.lmlocal/scripts (in solution)</option>
+                                <option value=".claude/scripts">.claude/scripts (in solution)</option>
+                                <option value=".github/scripts">.github/scripts (in solution)</option>
+                                <option value=".agents/scripts">.agents/scripts (in solution)</option>
+                                <option value="custom">Custom folder...</option>
+                            </select>
+                            <button type="button" id="scripts-dialog-scripts-btn" class="btn-secondary btn-small" title="Show scripts" aria-label="Show scripts" style="display: none;">
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></svg>
+                            </button>
+                        </div>
                         <div id="scripts-dialog-custom-folder-row" class="scripts-folder-row" style="display: none;">
                             <input type="text" id="scripts-dialog-folder" class="settings-input" placeholder="C:\Scripts or Tools/Scripts">
                             <button type="button" id="scripts-dialog-browse-btn" class="btn-secondary btn-small">Browse...</button>
                         </div>
                     </div>
-                    <div class="settings-group">
-                        <label for="scripts-dialog-read-folders" class="settings-label">Read-only folders</label>
-                        <span class="settings-description">
-                            One <code>alias = folder</code> or just a folder per line; a script reads them as <code>alias:file</code>. Without an alias the folder name is used, or <code>parent_folder</code> when it repeats. An optional <code> # comment</code> after the path tells the AI what the folder holds. Inside LMLocalChat only the log folders are allowed.
-                        </span>
-                        <textarea id="scripts-dialog-read-folders" data-setting="ReadFolders" rows="5" spellcheck="false"></textarea>
+                    <div id="scripts-dialog-config-container" class="mcp-sub-group" style="display: none;">
+                        <div class="settings-group">
+                            <span class="settings-label">Isolation</span>
+                            <div class="scripts-sandbox-row">
+                                <span id="scripts-dialog-sandbox-status" class="mcp-badge"></span>
+                                <button type="button" id="scripts-dialog-check-btn" class="btn-secondary btn-small">Check</button>
+                                <button type="button" id="scripts-dialog-reset-btn" class="btn-secondary btn-small" title="Delete the isolation profile and the saved script results, then set the isolation up again">Reset</button>
+                            </div>
+                        </div>
+                        <div class="settings-group">
+                            <label for="scripts-dialog-approval-mode" class="settings-label">Script runs</label>
+                            <span class="settings-description">
+                                When the AI runs a script: ask on every run, ask once per session, or run it without asking. Sub-agents can run scripts only with <strong>Allow all</strong>.
+                            </span>
+                            <select id="scripts-dialog-approval-mode" data-setting="ApprovalMode" class="settings-select">
+                                <option value="ask">Ask every time</option>
+                                <option value="session">Ask once per session</option>
+                                <option value="allow">Allow all</option>
+                            </select>
+                        </div>
+                        <div class="settings-group">
+                            <label for="scripts-dialog-read-folders" class="settings-label">Read-only folders</label>
+                            <span class="settings-description">
+                                One <code>alias = folder</code> or just a folder per line; a script reads them as <code>alias:file</code>. Without an alias the folder name is used, or <code>parent_folder</code> when it repeats. An optional <code> # comment</code> after the path tells the AI what the folder holds. Inside LMLocalChat only the log folders are allowed.
+                            </span>
+                            <textarea id="scripts-dialog-read-folders" data-setting="ReadFolders" rows="5" spellcheck="false"></textarea>
+                        </div>
+                        <div class="settings-group">
+                            <label for="scripts-dialog-timeout" class="settings-label">Time limit, seconds</label>
+                            <input type="number" id="scripts-dialog-timeout" data-setting="TimeoutSeconds" class="settings-input" min="5" max="600" step="1">
+                        </div>
+                        <div class="settings-group">
+                            <label for="scripts-dialog-memory" class="settings-label">Memory limit, MB</label>
+                            <input type="number" id="scripts-dialog-memory" data-setting="MemoryLimitMb" class="settings-input" min="64" max="4096" step="64">
+                        </div>
                     </div>
-                    <div class="settings-group">
-                        <label for="scripts-dialog-timeout" class="settings-label">Time limit, seconds</label>
-                        <input type="number" id="scripts-dialog-timeout" data-setting="TimeoutSeconds" class="settings-input" min="5" max="600" step="1">
+                    <pre id="scripts-dialog-error" class="mcp-log-output" style="display: none;"></pre>
+                </form>
+            </div>
+            <div id="scripts-list-view" class="hidden">
+                <div class="modal-toolbar">
+                    <div class="toolbar-left">
+                        <input type="text" id="scripts-dialog-filter" placeholder="Filter scripts..." autocomplete="off">
                     </div>
-                    <div class="settings-group">
-                        <label for="scripts-dialog-memory" class="settings-label">Memory limit, MB</label>
-                        <input type="number" id="scripts-dialog-memory" data-setting="MemoryLimitMb" class="settings-input" min="64" max="4096" step="64">
+                    <div class="toolbar-right">
+                        <span id="scripts-dialog-count" class="scripts-list-count"></span>
+                        <button type="button" id="scripts-dialog-refresh-btn" class="ui-icon-btn" title="Refresh list" aria-label="Refresh list">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11.53 2.3A6.995 6.995 0 0 0 8 1a7 7 0 1 0 7 7h-1.5a5.5 5.5 0 1 1-1.39-3.64l-1.24 1.24H15V1.47l-1.35 1.35z" /></svg>
+                        </button>
                     </div>
                 </div>
-                <pre id="scripts-dialog-error" class="mcp-log-output" style="display: none;"></pre>
-            </form>
+                <div id="scripts-dialog-scripts-note" class="scripts-list-note"></div>
+                <div class="modal-container">
+                    <div id="scripts-dialog-scripts-list" class="scripts-cards"></div>
+                </div>
+            </div>
         </div>
         <div class="modal-footer">
-            <button type="button" id="scripts-dialog-cancel" class="btn-secondary">Cancel</button>
-            <button type="button" id="scripts-dialog-confirm" class="btn-primary">Save</button>
+            <div id="scripts-settings-actions">
+                <button type="button" id="scripts-dialog-cancel" class="btn-secondary">Cancel</button>
+                <button type="button" id="scripts-dialog-confirm" class="btn-primary">Save</button>
+            </div>
+            <div id="scripts-list-actions" class="hidden">
+                <button type="button" id="scripts-list-back-btn" class="btn-secondary">Back</button>
+            </div>
         </div>
     </dialog>
 

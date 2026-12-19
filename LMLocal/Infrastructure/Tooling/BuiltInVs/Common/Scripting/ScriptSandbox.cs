@@ -69,6 +69,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         public bool TimedOut { get; set; }
 
+        /// <summary>False when the run ended before a process started, such as the time limit expiring while waiting for a free slot.</summary>
+        public bool ProcessStarted { get; set; }
+
         public uint? ExitCode { get; set; }
 
         /// <summary>What the host wrote to stderr, such as the runtime's message about a stack overflow.</summary>
@@ -78,6 +81,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         /// <summary>Why the host stopped the run itself, such as a message too large to read; null otherwise.</summary>
         public string HostError { get; set; }
+
+        /// <summary>A problem while stopping the run and releasing its resources; null when the cleanup finished as expected.</summary>
+        public string CleanupError { get; set; }
     }
 
     internal interface IScriptSandbox
@@ -112,6 +118,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         /// <summary>The 10 MB output the host keeps, JSON-escaped, plus the largest scratch write.</summary>
         private const int MaxMessageChars = 64 * 1024 * 1024;
+
+        /// <summary>Time the host gets to exit after the exchange ended before it is killed.</summary>
+        private const int ProcessExitWaitMs = 3000;
+
+        /// <summary>Time a killed host gets to be gone before the cleanup reports an error.</summary>
+        private const int KillWaitMs = 3000;
+
+        /// <summary>Window to read the last completion message after the process exited before stdout is closed.</summary>
+        private const int LastMessageGraceMs = 1000;
+
+        /// <summary>Time the cleanup gives the watcher on top of its own exit and kill waits.</summary>
+        private const int WatcherSlackMs = 1000;
+
+        /// <summary>Buffer of the host's stdin writer and stdout reader, the size of the pipe buffer, so a large message takes few pipe operations.</summary>
+        private const int PipeBufferSize = 64 * 1024;
+
         private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(20);
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
@@ -223,7 +245,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string failure = await ProbeAsync(hostPath, sid).ConfigureAwait(false);
+                string failure = await ProbeAsync(hostPath, sid, cancellationToken).ConfigureAwait(false);
                 if (failure != null)
                     return new ScriptSandboxStatus(ScriptSandboxState.Failed, failure);
 
@@ -241,17 +263,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         }
 
         /// <summary>Starts the host with <c>--probe</c>; null when it answered and exited cleanly.</summary>
-        private async Task<string> ProbeAsync(string hostPath, string sid)
+        private async Task<string> ProbeAsync(string hostPath, string sid, CancellationToken cancellationToken)
         {
-            using (ISandboxProcess process = _host.Start(hostPath, "--probe", sid, 0))
+            using (ISandboxProcess process = _host.Start(hostPath, "--probe", sid, 0, cancellationToken))
             {
                 Task<string> stderr = ReadBoundedAsync(process.StandardError);
                 Task<string> stdout = ReadBoundedAsync(process.StandardOutput);
 
-                if (!process.WaitForExit((int)ProbeTimeout.TotalMilliseconds))
+                SandboxWaitResult exit = process.WaitForExit((int)ProbeTimeout.TotalMilliseconds, cancellationToken.CanBeCanceled ? cancellationToken.WaitHandle : null);
+                if (exit != SandboxWaitResult.Exited)
                 {
                     process.Kill();
-                    return "The script host did not answer the probe within " + ProbeTimeout.TotalSeconds + " s.";
+                    process.WaitForExit(KillWaitMs);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return exit == SandboxWaitResult.TimedOut
+                        ? "The script host did not answer the probe within " + ProbeTimeout.TotalSeconds + " s."
+                        : "The script host process could not be waited for during the probe.";
                 }
 
                 string text = await AwaitWithinAsync(stdout, TimeSpan.FromSeconds(2)).ConfigureAwait(false) ?? string.Empty;
@@ -313,10 +340,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 {
                     await _runSlots.WaitAsync(linked.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     return new ScriptHostRunResult
                     {
+                        TimedOut = true,
                         HostError = $"The script did not start: {MaxParallelRuns} other scripts ran for the whole time limit. Run it again when they end.",
                         DurationMs = watch.ElapsedMilliseconds
                     };
@@ -331,11 +361,26 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                     if (sid == null || hostPath == null)
                         throw new InvalidOperationException("The sandbox is not ready; check it first.");
 
-                    ScriptHostRunResult result = await RunHostAsync(hostPath, sid, assembly, pdb, args, memoryLimitBytes, handler, linked.Token).ConfigureAwait(false);
+                    ScriptHostRunResult result;
+                    try
+                    {
+                        result = await RunHostAsync(hostPath, sid, assembly, pdb, args, memoryLimitBytes, handler, linked.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        return new ScriptHostRunResult
+                        {
+                            TimedOut = true,
+                            HostError = $"The script did not start within the time limit of {(int)Math.Round(timeout.TotalSeconds)} s.",
+                            DurationMs = watch.ElapsedMilliseconds
+                        };
+                    }
 
                     cancellationToken.ThrowIfCancellationRequested();
-                    result.TimedOut = result.Completion == null && timeoutSource.IsCancellationRequested;
-                    if (result.TimedOut && result.HostError == null && waitedMs >= 1000)
+                    result.TimedOut = result.Completion == null && result.HostError == null && timeoutSource.IsCancellationRequested;
+                    if (result.TimedOut && waitedMs >= 1000)
                         result.HostError = $"The script was stopped at the time limit of {(int)Math.Round(timeout.TotalSeconds)} s, {waitedMs / 1000} s of which went to waiting for other scripts to end.";
                     result.DurationMs = watch.ElapsedMilliseconds;
                     return result;
@@ -352,87 +397,159 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             long memoryLimitBytes, IScriptCallHandler handler, CancellationToken stop)
         {
             var result = new ScriptHostRunResult();
+            ISandboxProcess process = _host.Start(hostPath, null, sid, memoryLimitBytes, stop);
+            result.ProcessStarted = true;
 
-            using (ISandboxProcess process = _host.Start(hostPath, null, sid, memoryLimitBytes))
-            using (stop.Register(process.Kill))
+            var finished = new ManualResetEvent(false);
+            CancellationTokenRegistration registration = default;
+            Task<string> stderr = null;
+            Task<SandboxWaitResult> watcher = null;
+            StreamWriter writer = null;
+            BoundedLineReader reader = null;
+
+            try
             {
-                Task<string> stderr = ReadBoundedAsync(process.StandardError);
-                var writer = new StreamWriter(process.StandardInput, Utf8) { NewLine = "\n" };
-                var reader = new BoundedLineReader(new StreamReader(process.StandardOutput, Utf8), MaxMessageChars);
-                var finished = new ManualResetEventSlim(false);
+                stderr = ReadBoundedAsync(process.StandardError);
+                writer = new StreamWriter(process.StandardInput, Utf8, PipeBufferSize) { NewLine = "\n" };
+                reader = new BoundedLineReader(new StreamReader(process.StandardOutput, Utf8, false, PipeBufferSize), MaxMessageChars, stop);
 
-                // A pipe handle inherited by an unrelated process would keep stdout open after the host died; close it ourselves.
-                Task watcher = Task.Run(() =>
+                registration = stop.Register(state =>
                 {
-                    if (!process.WaitForExit(Timeout.Infinite) || finished.Wait(1000))
-                        return;
-                    try { process.StandardOutput.Dispose(); }
-                    catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { InternalLogger.Debug("Script host stdout already closed: " + ex.Message); }
-                });
+                    var sandboxProcess = (ISandboxProcess)state;
+                    sandboxProcess.Kill();
+                    sandboxProcess.StopIo();
+                }, process, useSynchronizationContext: false);
+
+                watcher = Task.Factory.StartNew(() => WatchForExit(process, finished), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
                 try
                 {
-                    var start = new ScriptStartMessage
+                    if (!stop.IsCancellationRequested)
                     {
-                        Assembly = Convert.ToBase64String(assembly),
-                        Pdb = pdb == null ? null : Convert.ToBase64String(pdb),
-                        Args = args == null ? new List<string>() : new List<string>(args)
-                    };
-
-                    await writer.WriteLineAsync(JsonConvert.SerializeObject(start, Formatting.None)).ConfigureAwait(false);
-                    await writer.FlushAsync().ConfigureAwait(false);
-
-                    while (true)
-                    {
-                        BoundedLine line = await reader.ReadLineAsync().ConfigureAwait(false);
-                        if (line == null)
-                            break;
-
-                        if (line.IsCut)
+                        var start = new ScriptStartMessage
                         {
-                            result.HostError = $"The script sent a message of {line.Length} characters, over the limit of {MaxMessageChars}; write large text to Scratch in parts.";
-                            process.Kill();
-                            break;
-                        }
+                            Assembly = Convert.ToBase64String(assembly),
+                            Pdb = pdb == null ? null : Convert.ToBase64String(pdb),
+                            Args = args == null ? new List<string>() : new List<string>(args)
+                        };
 
-                        JObject message = TryParse(line.Text);
-                        if (message == null)
-                            continue;
-
-                        if (message["done"] != null)
-                        {
-                            result.Completion = message.ToObject<ScriptCompletionMessage>();
-                            break;
-                        }
-
-                        if (message["call"] == null)
-                            continue;
-
-                        ScriptCallMessage call = message.ToObject<ScriptCallMessage>();
-                        ScriptReplyMessage reply = HandleSafely(handler, call, stop);
-
-                        await writer.WriteLineAsync(JsonConvert.SerializeObject(reply, Formatting.None)).ConfigureAwait(false);
+                        await writer.WriteLineAsync(JsonConvert.SerializeObject(start, Formatting.None)).ConfigureAwait(false);
                         await writer.FlushAsync().ConfigureAwait(false);
+
+                        while (!stop.IsCancellationRequested)
+                        {
+                            BoundedLine line = await reader.ReadLineAsync().ConfigureAwait(false);
+                            if (line == null)
+                                break;
+
+                            if (line.IsCut)
+                            {
+                                result.HostError = $"The script sent a message of {line.Length} characters, over the limit of {MaxMessageChars}; write large text to Scratch in parts.";
+                                process.Kill();
+                                break;
+                            }
+
+                            JObject message = TryParse(line.Text);
+                            if (message == null)
+                                continue;
+
+                            if (message["done"] != null)
+                            {
+                                result.Completion = message.ToObject<ScriptCompletionMessage>();
+                                break;
+                            }
+
+                            if (message["call"] == null)
+                                continue;
+
+                            ScriptCallMessage call = message.ToObject<ScriptCallMessage>();
+                            ScriptReplyMessage reply = HandleSafely(handler, call, stop);
+                            if (reply == null || stop.IsCancellationRequested)
+                                break;
+
+                            await writer.WriteLineAsync(JsonConvert.SerializeObject(reply, Formatting.None)).ConfigureAwait(false);
+                            await writer.FlushAsync().ConfigureAwait(false);
+                        }
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    InternalLogger.Debug("The script host exchange was cancelled.");
                 }
                 catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException)
                 {
                     InternalLogger.Debug("Script host pipe closed: " + ex.Message);
                 }
+                catch (JsonException ex)
+                {
+                    InternalLogger.Warn("A script host message could not be read or written: " + ex.Message);
+                }
+            }
+            finally
+            {
+                finished.Set();
+
+                try
+                {
+                    SandboxWaitResult exit;
+                    if (watcher == null)
+                    {
+                        process.Kill();
+                        exit = process.WaitForExit(KillWaitMs);
+                    }
+                    else if (await WaitWithinAsync(watcher, TimeSpan.FromMilliseconds(ProcessExitWaitMs + KillWaitMs + WatcherSlackMs)).ConfigureAwait(false))
+                    {
+                        exit = await watcher.ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        process.Kill();
+                        exit = SandboxWaitResult.TimedOut;
+                        result.CleanupError = "The script host output watcher did not stop in time.";
+                    }
+
+                    if (exit != SandboxWaitResult.Exited && result.CleanupError == null)
+                        result.CleanupError = "The script host process did not confirm its exit after it was stopped.";
+
+                    process.StopIo();
+                    DisposeQuietly(reader);
+                    DisposeQuietly(writer);
+                    result.ExitCode = process.ExitCode;
+                    if (stderr != null)
+                        result.StandardError = await AwaitWithinAsync(stderr, TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                }
                 finally
                 {
-                    finished.Set();
+                    registration.Dispose();
+                    process.Dispose();
+                    if (watcher == null)
+                        finished.Dispose();
+                    else
+                        _ = watcher.ContinueWith((_, state) => ((ManualResetEvent)state).Dispose(), finished, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
-
-                if (!process.WaitForExit(3000))
-                    process.Kill();
-
-                await Task.WhenAny(watcher, Task.Delay(3000)).ConfigureAwait(false);
-
-                result.ExitCode = process.ExitCode;
-                result.StandardError = await AwaitWithinAsync(stderr, TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-                return result;
             }
+
+            return result;
+        }
+
+        /// <summary>Runs on its own thread: stops the pipes of a host that exited without a completion message, then gives the host time to exit and kills it.</summary>
+        private static SandboxWaitResult WatchForExit(ISandboxProcess process, ManualResetEvent finished)
+        {
+            SandboxWaitResult wait = process.WaitForExit(Timeout.Infinite, finished);
+            if (wait == SandboxWaitResult.Failed)
+                return wait;
+
+            if (wait == SandboxWaitResult.Exited && !finished.WaitOne(LastMessageGraceMs))
+                process.StopIo();
+
+            wait = process.WaitForExit(ProcessExitWaitMs);
+            if (wait == SandboxWaitResult.TimedOut)
+            {
+                process.Kill();
+                wait = process.WaitForExit(KillWaitMs);
+            }
+
+            return wait;
         }
 
         /// <summary>The text of a stream read, or null when it is not done within <paramref name="limit"/>; a failed read counts as empty.</summary>
@@ -449,18 +566,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 return await read.ConfigureAwait(false);
             }
 #pragma warning restore VSTHRD003
-            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException)
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is OperationCanceledException)
             {
                 InternalLogger.Debug("Script host stream read failed: " + ex.Message);
                 return string.Empty;
             }
         }
 
+        /// <summary>Answers a call; null means the run was stopped and the exchange with the host must end without writing a reply.</summary>
         private static ScriptReplyMessage HandleSafely(IScriptCallHandler handler, ScriptCallMessage call, CancellationToken stop)
         {
             try
             {
                 return handler.Handle(call, stop) ?? ScriptReplyMessage.Failure(call.Id, "The host has no answer for '" + call.Call + "'.");
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                return null;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is InvalidOperationException || ex is NotSupportedException)
             {
@@ -469,6 +591,30 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             catch (OperationCanceledException)
             {
                 return ScriptReplyMessage.Failure(call.Id, "The run was stopped.");
+            }
+        }
+
+        /// <summary>True when the task ends within <paramref name="limit"/>.</summary>
+        private static async Task<bool> WaitWithinAsync(Task task, TimeSpan limit)
+        {
+#pragma warning disable VSTHRD003
+            Task first = await Task.WhenAny(task, Task.Delay(limit)).ConfigureAwait(false);
+#pragma warning restore VSTHRD003
+            return first == task;
+        }
+
+        private static void DisposeQuietly(IDisposable disposable)
+        {
+            if (disposable == null)
+                return;
+
+            try
+            {
+                disposable.Dispose();
+            }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is OperationCanceledException)
+            {
+                InternalLogger.Debug("A script host stream was already closed: " + ex.Message);
             }
         }
 
@@ -502,7 +648,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                     }
                 }
             }
-            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException)
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is OperationCanceledException)
             {
                 // The process was killed; what arrived so far is enough.
             }

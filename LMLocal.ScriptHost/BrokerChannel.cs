@@ -19,11 +19,8 @@ namespace LMLocal.ScriptHost
 
         internal static void Initialize(StreamWriter output, TextReader input)
         {
-            if (output == null) throw new ArgumentNullException(nameof(output));
-            if (input == null) throw new ArgumentNullException(nameof(input));
-
-            _output = output;
-            _input = input;
+            _output = output ?? throw new ArgumentNullException(nameof(output));
+            _input = input ?? throw new ArgumentNullException(nameof(input));
         }
 
         /// <summary>
@@ -48,13 +45,9 @@ namespace LMLocal.ScriptHost
                 _output.WriteLine(JsonConvert.SerializeObject(request, Formatting.None));
                 _output.Flush();
 
-                string line = _input.ReadLine();
-                if (line == null)
-                    throw new ScriptApiException("The host closed the broker channel.");
+                string line = _input.ReadLine() ?? throw new ScriptApiException("The host closed the broker channel.");
 
-                BrokerReply reply = JsonConvert.DeserializeObject<BrokerReply>(line);
-                if (reply == null)
-                    throw new ScriptApiException("The host sent an empty broker answer.");
+                BrokerReply reply = JsonConvert.DeserializeObject<BrokerReply>(line) ?? throw new ScriptApiException("The host sent an empty broker answer.");
 
                 if (reply.Id != id)
                     throw new ScriptApiException("The host answered a different call.");

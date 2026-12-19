@@ -7,6 +7,7 @@ import { createUserMessage } from '@app/chat/user.message.js';
 import { createAiMessage } from '@app/chat/ai.message.js';
 import { createAiCollapsibleMessage } from '@app/chat/ai.collapsible.message.js';
 import { createAiCollapsedMessage } from '@app/chat/ai.collapsed.message.js';
+import { toSummaryTokenStats } from '@app/lib/token.stats.js';
 import {
     closeToolApproval,
     getToolApprovalCallId,
@@ -61,6 +62,7 @@ class ChatController {
         this._sessionStartedAt = 0;
         this.pipelineBuilder = null;
         this._pendingFinishPromise = null;
+        this._answerFinalizePromise = null;
         this._editDimmed = false;
     }
 
@@ -242,6 +244,7 @@ class ChatController {
             case AppStatus.PROCESSING:
 
                 this._pendingFinishPromise = null;
+                this._answerFinalizePromise = null;
 
                 if (state.roundNumber === 0) {
                     detachExchangeActions(this.container);
@@ -336,7 +339,7 @@ class ChatController {
                 break;
 
             case AppStatus.IDLE:
-                if (this.currentAi && appSelectors.isGenerating(prev.status)) {
+                if (this.currentAi && this._isAnswerFinished(prev.status)) {
                     attachCopyAction(this.currentAi.root, state.accumulatedText);
                     attachMessageTime(this.currentAi.root, new Date());
                     this.currentAi.stopLoadingIndicator();
@@ -349,17 +352,25 @@ class ChatController {
                         this.scrollManager.scrollToBottom();
                     };
 
-                    if (this.currentAi.isCollapsible) {
-                        this.currentAi.finalizeResult().then(showStatsAndScroll);
-                    } else {
-                        awaitFinalize().then(showStatsAndScroll);
-                    }
+                    this._answerFinalizePromise = this.currentAi.isCollapsible
+                        ? this.currentAi.finalizeResult()
+                        : awaitFinalize();
+
+                    this._answerFinalizePromise.then(showStatsAndScroll);
                 }
 
                 this._attachLastExchangeActions();
                 break;
 
         }
+    }
+
+    /**
+     * True when the IDLE transition ends an answer: after generation, or after a Stop that came too late to interrupt it; an answer is finished only once.
+     */
+    _isAnswerFinished(prevStatus) {
+        return appSelectors.isGenerating(prevStatus) ||
+            (prevStatus === AppStatus.STOPPING && !this._answerFinalizePromise);
     }
 
     /**
@@ -551,6 +562,25 @@ class ChatController {
         });
     }
 
+    /**
+     * Adds the line of the summary written after the answer, under the answer and its own statistics; it waits for the answer to finalize, because finalizing a collapsible message rebuilds its final block.
+     */
+    showSummaryStats(stats) {
+        if (!this.currentAi || !this.showTokenStats) return;
+
+        const tokenStats = toSummaryTokenStats(stats);
+        if (!tokenStats) return;
+
+        const ai = this.currentAi;
+        const finalized = this._answerFinalizePromise || Promise.resolve();
+
+        finalized.catch(() => { }).then(() => {
+            if (this.currentAi !== ai) return;
+            ai.showSummaryStats(tokenStats);
+            this.scrollManager?.scrollToBottom();
+        });
+    }
+
     reset() {
         this._clearTimeouts();
         this._detachEvents();
@@ -562,6 +592,7 @@ class ChatController {
         this.pipelineBuilder = null;
         this._sessionStartedAt = 0;
         this._pendingFinishPromise = null;
+        this._answerFinalizePromise = null;
         this._editDimmed = false;
     }
 
@@ -678,12 +709,13 @@ class ChatController {
         setExchangeActionsDisabled(this.container, this._editDimmed);
     }
 
-    renderHistory(messages) {
+    renderHistory(messages, lastAnswerStats) {
         if (!this.container || !messages || messages.length === 0) return;
 
         let stepCount = 0;
         let cotModels = [];
         let pending = [];
+        let lastAnswer = null;
 
         for (let i = 0; i < messages.length; i++) {
             let msg = messages[i];
@@ -709,7 +741,9 @@ class ChatController {
                     if (note) {
                         content = '`' + note + '`\n\n' + content;
                     }
-                    pending.push(this._renderHistoryFinal(content, msg.content || '', msg.timestamp));
+                    const rendered = this._renderHistoryFinal(content, msg.content || '', msg.timestamp);
+                    lastAnswer = rendered.ai;
+                    pending.push(rendered.done);
                     stepCount = 0;
                     cotModels = [];
                 }
@@ -717,9 +751,22 @@ class ChatController {
         }
 
         Promise.all(pending).then(() => {
+            this._showLoadedSummaryStats(lastAnswer, lastAnswerStats);
             this.scrollManager?.scrollToBottom(true);
             this._attachLastExchangeActions();
         });
+    }
+
+    /**
+     * Draws the statistics line under the last answer of a loaded history, when that history is the fresh summary of the manual Summarize and the setting is on.
+     */
+    _showLoadedSummaryStats(lastAnswer, lastAnswerStats) {
+        if (!lastAnswer || !this.showTokenStats) return;
+
+        const tokenStats = toSummaryTokenStats(lastAnswerStats);
+        if (!tokenStats) return;
+
+        lastAnswer.showTokenStats(tokenStats);
     }
 
     markAsFinalRound() {
@@ -741,7 +788,7 @@ class ChatController {
         localAi.updateStreaming(content);
         attachCopyAction(localAi.root, rawContent);
         attachMessageTime(localAi.root, timestamp);
-        return localAi.finishStreaming();
+        return { ai: localAi, done: localAi.finishStreaming() };
     }
 }
 

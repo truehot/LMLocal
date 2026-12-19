@@ -1,4 +1,4 @@
-﻿import { formatTokenStats } from '@app/lib/token.stats.js';
+﻿import { formatTokenStats, formatSummaryStats } from '@app/lib/token.stats.js';
 import { startTooling as startToolStatus, stepTooling as stepToolStatus, finishTooling as finishToolStatus, updateToolGroup as updateToolGroupStatus, showToolCode as showToolCodeBlock, stopRunningTools } from '@app/chat/tool.status.js';
 import { describeToolCall, stepActivity, formatAgentNames } from '@app/lib/tool.activity.js';
 import { createGenerationStopped } from '@app/chat/generation.stopped.js';
@@ -524,6 +524,15 @@ export function createAiCollapsibleMessage(container, highlightWorkerClient, cur
             const div = document.createElement('div');
             div.className = 'token-stats';
             div.innerHTML = formatTokenStats(stats);
+            finalResponseEl.appendChild(div);
+        },
+
+        showSummaryStats: (stats) => {
+            if (!finalResponseEl) return;
+            if (finalResponseEl.querySelector('.summary-stats')) return;
+            const div = document.createElement('div');
+            div.className = 'summary-stats';
+            div.innerHTML = formatSummaryStats(stats);
             finalResponseEl.appendChild(div);
         },
 

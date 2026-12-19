@@ -50,7 +50,6 @@ namespace LMLocal.Tests.Unit.Internal
             _historyMessages = new List<ChatMessage>();
 
             _compactor.Setup(c => c.IsCompactionEnabled()).Returns(true);
-            _compactor.Setup(c => c.NeedsCompaction()).Returns(false);
 
             _history.Setup(h => h.GetHistoryCopy()).Returns(() => _historyMessages);
             _history

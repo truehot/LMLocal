@@ -18,50 +18,76 @@ namespace LMLocal.Application.Chat
         private const int StageATrimTailLines = 20;
 
         /// <summary>
-        /// Formats the fragment that is about to be summarized.
+        /// Marker appended to a block shortened character by character when the head and the tail do not fit either.
+        /// </summary>
+        private const string TruncatedBlockMarker = ToolHistoryPruner.Marker + "\u27E7";
+
+        /// <summary>
+        /// Formats the fragment that is about to be summarized; the result never exceeds <paramref name="inputLimit"/> estimated tokens.
         /// </summary>
         internal static string Format(IReadOnlyList<ChatMessage> messages, int inputLimit)
         {
+            if (inputLimit <= 0)
+                return string.Empty;
+
             var blocks = BuildSummaryBlocks(messages);
             if (blocks.Count == 0)
                 return string.Empty;
 
+            // The gap marker together with the line breaks around one block; the extra token covers the rounding of the two estimates.
+            int markerReserve = EstimateTextTokens(JoinBlocks(new List<string>(), new List<string> { string.Empty }, blocks.Count)) + 1;
+            if (markerReserve > inputLimit)
+                return string.Empty;
+
+            int blockLimit = Math.Max(1, inputLimit - markerReserve);
+
             for (int i = 0; i < blocks.Count; i++)
-                blocks[i] = FitBlockToLimit(blocks[i], inputLimit);
+                blocks[i] = FitBlockToLimit(blocks[i], blockLimit);
 
-            if (EstimateTextTokens(JoinBlocks(blocks, null, 0)) <= inputLimit)
-                return JoinBlocks(blocks, null, 0);
+            string full = JoinBlocks(blocks, null, 0);
+            if (EstimateTextTokens(full) <= inputLimit)
+                return full;
 
+            var tail = new List<string> { blocks[blocks.Count - 1] };
             int tailStart = blocks.Count - 1;
-            int tailTokens = EstimateTextTokens(blocks[tailStart]);
 
-            while (tailStart > 0 && tailTokens + EstimateTextTokens(blocks[tailStart - 1]) <= inputLimit / 2)
+            while (tailStart > 0)
             {
+                var candidate = new List<string> { blocks[tailStart - 1] };
+                candidate.AddRange(tail);
+
+                if (EstimateTextTokens(JoinBlocks(new List<string>(), candidate, 0)) + markerReserve > inputLimit / 2)
+                    break;
+
                 tailStart--;
-                tailTokens += EstimateTextTokens(blocks[tailStart]);
+                tail = candidate;
             }
 
             var kept = new List<string>();
-
-            int used = EstimateTextTokens(OmittedStepsMarker(blocks.Count));
-            int headEnd = 0;
-
-            while (headEnd < tailStart && used + EstimateTextTokens(blocks[headEnd]) <= inputLimit)
+            for (int i = 0; i < tailStart; i++)
             {
-                kept.Add(blocks[headEnd]);
-                used += EstimateTextTokens(blocks[headEnd]);
-                headEnd++;
+                var candidate = new List<string>(kept) { blocks[i] };
+                int omitted = blocks.Count - candidate.Count - tail.Count;
+
+                if (EstimateTextTokens(JoinBlocks(candidate, tail, omitted)) > inputLimit)
+                    break;
+
+                kept = candidate;
             }
 
-            var tail = new List<string>();
-            for (int i = tailStart; i < blocks.Count; i++)
-                tail.Add(blocks[i]);
+            string result = JoinBlocks(kept, tail, blocks.Count - kept.Count - tail.Count);
 
-            return JoinBlocks(kept, tail, blocks.Count - kept.Count - tail.Count);
+            while (kept.Count > 0 && EstimateTextTokens(result) > inputLimit)
+            {
+                kept.RemoveAt(kept.Count - 1);
+                result = JoinBlocks(kept, tail, blocks.Count - kept.Count - tail.Count);
+            }
+
+            return EstimateTextTokens(result) > inputLimit ? string.Empty : result;
         }
 
         /// <summary>
-        /// Trims one block until it fits the budget, using the stage A shape (head, gap marker, tail).
+        /// Trims one block until it fits the budget, using the stage A shape (head, gap marker, tail) and character trimming checked with the estimator.
         /// </summary>
         private static string FitBlockToLimit(string block, int limit)
         {
@@ -84,10 +110,23 @@ namespace LMLocal.Application.Chat
                 tail /= 2;
             }
 
-            int maxChars = Math.Max(1, limit * 4);
-            return block.Length <= maxChars
-                ? block
-                : block.Substring(0, maxChars) + ToolHistoryPruner.Marker.TrimStart('\u27E6') + "\u27E7";
+            if (EstimateTextTokens(TruncatedBlockMarker) > limit)
+                return string.Empty;
+
+            int low = 0;
+            int high = block.Length;
+
+            while (low < high)
+            {
+                int mid = (low + high + 1) / 2;
+
+                if (EstimateTextTokens(block.Substring(0, mid) + TruncatedBlockMarker) <= limit)
+                    low = mid;
+                else
+                    high = mid - 1;
+            }
+
+            return block.Substring(0, low) + TruncatedBlockMarker;
         }
 
         /// <summary>

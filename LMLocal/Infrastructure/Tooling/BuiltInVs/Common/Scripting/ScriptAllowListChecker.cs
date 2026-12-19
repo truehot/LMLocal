@@ -112,8 +112,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// </summary>
         private static bool IsMemberAccessQualifier(SyntaxNode node)
         {
-            var memberAccess = node.Parent as MemberAccessExpressionSyntax;
-            return memberAccess != null && ReferenceEquals(memberAccess.Expression, node);
+            return node.Parent is MemberAccessExpressionSyntax memberAccess && ReferenceEquals(memberAccess.Expression, node);
         }
 
         /// <summary>
@@ -122,9 +121,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// </summary>
         private static bool IsQualifyingTypeName(SyntaxNode node, ISymbol symbol)
         {
-            var memberAccess = node.Parent as MemberAccessExpressionSyntax;
             return symbol is ITypeSymbol &&
-                   memberAccess != null &&
+                   node.Parent is MemberAccessExpressionSyntax memberAccess &&
                    ReferenceEquals(memberAccess.Name, node) &&
                    IsMemberAccessQualifier(memberAccess);
         }
@@ -180,8 +178,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                     return;
             }
 
-            var method = symbol as IMethodSymbol;
-            if (method != null && (method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction))
+            if (symbol is IMethodSymbol method && (method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction))
                 return;
 
             ISymbol denied = _allowList.FindDeniedMember(symbol, scriptTree);
@@ -217,8 +214,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// </summary>
         private ISymbol FindDeniedImplicit(ISymbol symbol, SyntaxTree scriptTree)
         {
-            var method = symbol as IMethodSymbol;
-            if (method == null || method.MethodKind != MethodKind.Constructor || method.ContainingType == null)
+            if (!(symbol is IMethodSymbol method) || method.MethodKind != MethodKind.Constructor || method.ContainingType == null)
                 return null;
 
             return _allowList.FindDeniedType(method.ContainingType, scriptTree);
@@ -229,8 +225,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// </summary>
         private static string Describe(ISymbol symbol)
         {
-            var method = symbol as IMethodSymbol;
-            if (method != null)
+            if (symbol is IMethodSymbol method)
             {
                 string name = method.MethodKind == MethodKind.Constructor && method.ContainingType != null
                     ? method.ContainingType.Name
@@ -247,8 +242,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 return owner + name + "(" + string.Join(", ", parameters) + ")";
             }
 
-            var named = symbol as INamedTypeSymbol;
-            if (named != null)
+            if (symbol is INamedTypeSymbol named)
                 return named.ToDisplayString(TypeFormat);
 
             if (symbol.ContainingType != null)

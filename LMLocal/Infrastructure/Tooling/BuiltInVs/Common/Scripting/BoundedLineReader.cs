@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
@@ -30,17 +31,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
     internal sealed class BoundedLineReader : IDisposable
     {
         private readonly TextReader _reader;
+        private readonly CancellationToken _stop;
         private readonly char[] _buffer = new char[8192];
         private int _position;
         private int _length;
         private bool _skipLineFeed;
 
-        public BoundedLineReader(TextReader reader, int maxLineChars)
+        public BoundedLineReader(TextReader reader, int maxLineChars, CancellationToken stop = default)
         {
             _reader = reader ?? throw new ArgumentNullException(nameof(reader));
             if (maxLineChars <= 0)
                 throw new ArgumentOutOfRangeException(nameof(maxLineChars));
             MaxLineChars = maxLineChars;
+            _stop = stop;
         }
 
         public int MaxLineChars { get; }
@@ -147,6 +150,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private bool Fill()
         {
+            _stop.ThrowIfCancellationRequested();
             _position = 0;
             _length = _reader.Read(_buffer, 0, _buffer.Length);
             return AfterFill();
@@ -154,6 +158,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private async Task<bool> FillAsync()
         {
+            _stop.ThrowIfCancellationRequested();
             _position = 0;
             _length = await _reader.ReadAsync(_buffer, 0, _buffer.Length).ConfigureAwait(false);
             return AfterFill();

@@ -1226,14 +1226,24 @@
         color: var(--text-color);
     }
 
-    #mcp-settings-dialog .modal-body,
-    #scripts-settings-dialog .modal-body {
+    #mcp-settings-dialog .modal-body {
         padding: 20px;
         max-height: 70vh;
         overflow-y: auto;
         background: var(--bg-color);
         flex-grow: 1;
         max-height: none;
+    }
+
+    #scripts-settings-dialog .modal-body {
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        max-height: none;
+        overflow: hidden;
+        background: var(--bg-color);
     }
 
     #mcp-settings-dialog .modal-footer,
@@ -2753,6 +2763,37 @@
         white-space: nowrap;
     }
 
+    #subagents-dialog .subagent-agent-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: auto;
+    }
+
+    #subagents-dialog .subagent-agent-btn {
+        background: none;
+        border: none;
+        padding: 2px 4px;
+        border-radius: 3px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted-color);
+        transition: background-color 0.1s ease, color 0.1s ease;
+    }
+
+        #subagents-dialog .subagent-agent-btn:hover {
+            background-color: var(--hover-bg-alpha);
+            color: var(--text-color);
+        }
+
+        #subagents-dialog .subagent-agent-btn svg {
+            display: block;
+            width: 14px;
+            height: 14px;
+        }
+
     #subagents-dialog .switch-control {
         position: relative;
         display: inline-block;
@@ -3950,6 +3991,224 @@
     #scripts-settings-dialog .scripts-folder-row .settings-input {
         flex-grow: 1;
     }
+
+#scripts-settings-dialog .scripts-folder-toolbar {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+
+    #scripts-settings-dialog .scripts-folder-toolbar .settings-select {
+        flex-grow: 1;
+        min-width: 0;
+    }
+
+#scripts-settings-dialog #scripts-dialog-scripts-btn {
+    flex-shrink: 0;
+    width: 40px;
+    height: auto;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+    #scripts-settings-dialog #scripts-dialog-scripts-btn svg {
+        display: block;
+        width: 16px;
+        height: 16px;
+        color: var(--btn-icon-color);
+    }
+
+    #scripts-settings-dialog #scripts-dialog-scripts-btn:hover:not(:disabled) svg {
+        color: var(--btn-icon-hover);
+    }
+
+#scripts-settings-dialog #scripts-settings-view {
+    padding: 20px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+}
+
+#scripts-settings-dialog #scripts-list-view {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#scripts-settings-dialog .modal-footer > div {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+#scripts-settings-dialog .modal-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background-color: var(--bg-color);
+    border-bottom: 1px solid var(--border-color);
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+#scripts-settings-dialog .toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-grow: 1;
+    min-width: 0;
+}
+
+#scripts-settings-dialog .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+#scripts-settings-dialog #scripts-dialog-filter {
+    background: var(--input-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-color);
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 12px;
+    outline: none;
+    flex-grow: 1;
+    max-width: 220px;
+    box-sizing: border-box;
+    height: 28px;
+}
+
+    #scripts-settings-dialog #scripts-dialog-filter:focus {
+        border-color: var(--accent-color);
+    }
+
+#scripts-settings-dialog .scripts-list-count {
+    font-size: 12px;
+    color: var(--muted-color);
+    white-space: nowrap;
+}
+
+#scripts-settings-dialog .scripts-list-note {
+    padding: 8px 16px;
+    font-size: 12px;
+    color: var(--muted-color);
+    word-break: break-all;
+    flex-shrink: 0;
+}
+
+    #scripts-settings-dialog .scripts-list-note:empty {
+        display: none;
+    }
+
+#scripts-settings-dialog .modal-container {
+    padding: 8px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background-color: var(--bg-color);
+    display: flex;
+    flex-direction: column;
+    max-height: none;
+}
+
+#scripts-settings-dialog .scripts-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px;
+    flex: 1;
+}
+
+#scripts-settings-dialog .script-card {
+    background-color: var(--surface-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    position: relative;
+    box-sizing: border-box;
+    transition: background 0.2s, border-color 0.2s;
+    animation: fadeIn 0.2s ease-out;
+}
+
+    #scripts-settings-dialog .script-card:hover {
+        background-color: var(--hover-bg-alpha);
+        border-color: var(--muted-color);
+    }
+
+        #scripts-settings-dialog .script-card:hover::before {
+            content: "";
+            position: absolute;
+            left: -1px;
+            top: -1px;
+            bottom: -1px;
+            width: 3px;
+            background-color: var(--accent-color);
+            border-radius: 4px 0 0 4px;
+        }
+
+#scripts-settings-dialog .script-card-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--strong-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#scripts-settings-dialog .script-card-folder {
+    font-size: 11px;
+    color: var(--muted-color);
+    opacity: 0.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#scripts-settings-dialog .script-card-summary {
+    font-size: 12px;
+    color: var(--muted-color);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+    #scripts-settings-dialog .script-card-summary.is-empty {
+        font-style: italic;
+        opacity: 0.55;
+    }
+
+#scripts-settings-dialog .loading-placeholder {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    color: var(--muted-color);
+    gap: 12px;
+    text-align: center;
+    font-size: 12px;
+}
+
+#scripts-settings-dialog .spinner {
+    width: 24px;
+    height: 24px;
+    border: 2px solid var(--border-color);
+    border-top: 2px solid var(--accent-color);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
 
 #scripts-settings-dialog #scripts-dialog-read-folders {
     width: 100%;

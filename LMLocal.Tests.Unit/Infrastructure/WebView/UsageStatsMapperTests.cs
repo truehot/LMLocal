@@ -77,6 +77,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         }
 
         [Test]
+        public void ResponsesProvider_HasAReadableCaption()
+        {
+            UsageStatsResponse response = UsageStatsMapper.From(
+                WithModels(Model("a", "openairesponses", "https://api.openai.com"), Model("b", "openai", "https://api.openai.com")),
+                UsagePeriod.Today);
+
+            Assert.That(response.Models[0].ProviderLabel, Is.EqualTo("OpenAI Responses"));
+            Assert.That(response.Models[1].ProviderLabel, Is.EqualTo("OpenAI"));
+        }
+
+        [Test]
+        public void AnthropicMessagesProvider_HasAReadableCaption()
+        {
+            UsageStatsResponse response = UsageStatsMapper.From(
+                WithModels(Model("a", "anthropicmessages", "https://api.anthropic.com"), Model("b", "openai", "https://api.openai.com")),
+                UsagePeriod.Today);
+
+            Assert.That(response.Models[0].ProviderLabel, Is.EqualTo("Anthropic"));
+        }
+
+        [Test]
         public void OneProviderTwoAddresses_CaptionAddsTheHost()
         {
             UsageStatsResponse response = UsageStatsMapper.From(

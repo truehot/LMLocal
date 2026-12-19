@@ -176,7 +176,7 @@ const __mockBridge = {
         // Session complete
         _timers.push(setTimeout(() => {
             _listeners.forEach(fn => fn({
-                data: { Type: 'ChatSessionComplete', Payload: { TotalTokens: 800, ReasoningTokens: 0 } }
+                data: { Type: 'ChatSessionComplete', TotalTokens: 800, ReasoningTokens: 0 }
             }));
         }, 700));
     },

@@ -46,8 +46,18 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         {
             try
             {
-                var config = await _configManager.GetAsync().ConfigureAwait(false);
-                var response = new SubAgentsListResponse();
+                var snapshot = await _configManager.GetForDialogAsync().ConfigureAwait(false);
+                var config = snapshot?.Effective ?? new SubAgentsConfig();
+
+                var response = new SubAgentsListResponse
+                {
+                    Defaults = new SubAgentRootDefaults
+                    {
+                        ProviderType = string.IsNullOrWhiteSpace(config.ProviderType) ? "lmstudio" : config.ProviderType,
+                        CustomBaseUrl = config.CustomBaseUrl,
+                        Model = config.Model
+                    }
+                };
 
                 foreach (var agent in config.Agents)
                 {
@@ -64,6 +74,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                         MaxRounds = agent.MaxRounds,
                         MaxTokens = agent.MaxTokens,
                         ReasoningEffort = agent.ReasoningEffort,
+                        OwnProvider = agent.OwnProvider == true,
 
                         AllowedTools = agent.AllowedTools != null
                             ? new List<string>(agent.AllowedTools)

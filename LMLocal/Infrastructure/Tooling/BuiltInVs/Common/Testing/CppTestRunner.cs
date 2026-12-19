@@ -64,9 +64,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                 throw new ArgumentNullException(nameof(target));
 
             var stopwatch = Stopwatch.StartNew();
-            TimeSpan remaining;
-
-            if (!TryGetRemaining(timeout, stopwatch, cancellationToken, out remaining))
+            if (!TryGetRemaining(timeout, stopwatch, cancellationToken, out TimeSpan remaining))
                 return TimedOut(timeout);
 
             CppTestFrameworkDetection detection = await _detector
@@ -87,7 +85,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                 CppToolchainLocateResult located = await _locator
                     .TryLocateVsTestAsync(remaining, cancellationToken)
                     .ConfigureAwait(false);
-                if (!TryGetRemaining(timeout, stopwatch, cancellationToken, out remaining))
+                if (!TryGetRemaining(timeout, stopwatch, cancellationToken, out _))
                     return TimedOut(timeout);
                 if (!located.Success)
                     return Failure(located.Error);

@@ -24,8 +24,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
 
         public override object Parse(Dictionary<string, object> parameters, out string error)
         {
-            var request = new Request();
-            request.Revision = ReadRevision(parameters, "revision", out error);
+            var request = new Request
+            {
+                Revision = ReadRevision(parameters, "revision", out error)
+            };
             if (error != null) return null;
             if (request.Revision == null)
             {

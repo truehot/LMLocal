@@ -103,7 +103,7 @@ namespace LMLocal.Application.SubAgents
 
             var response = new SubAgentsRunResponse { RunId = runId };
 
-            var tokenReporter = new SubAgentTokenReporter(request == null ? null : request.Progress, _timeProvider);
+            var tokenReporter = new SubAgentTokenReporter(request?.Progress, _timeProvider);
 
             int? lastRound = null;
             Guid? chatSessionId = null;

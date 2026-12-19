@@ -111,9 +111,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
-            PythonExecutable python;
-            string locateError;
-            if (!_locator.TryLocate(target.WorkingDirectory, target.SolutionDirectory, target.PyProjectPath, out python, out locateError))
+            if (!_locator.TryLocate(target.WorkingDirectory, target.SolutionDirectory, target.PyProjectPath, out PythonExecutable python, out string locateError))
                 return Failure(locateError ?? PythonExecutableLocator.MissingPythonError);
 
             PythonTestRunnerKind kind = await _detector

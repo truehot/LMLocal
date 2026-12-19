@@ -26,6 +26,10 @@ namespace LMLocal.Infrastructure.LlmApi.Provider
                     return ModelProvider.Ollama;
                 case "openai":
                     return ModelProvider.OpenAi;
+                case "openairesponses":
+                    return ModelProvider.OpenAiResponses;
+                case "anthropicmessages":
+                    return ModelProvider.AnthropicMessages;
                 case "jan":
                     return ModelProvider.Jan;
                 case "togetherai":
@@ -83,6 +87,8 @@ namespace LMLocal.Infrastructure.LlmApi.Provider
                 return ApiEndpoints.LmStudioListModels;
             else if (provider == ModelProvider.Ollama)
                 return ApiEndpoints.OllamaRunningModels;
+            else if (provider == ModelProvider.AnthropicMessages)
+                return ApiEndpoints.AnthropicListModels;
             else if (provider == ModelProvider.Jan)
                 return ApiEndpoints.ListModels;
             else if (provider == ModelProvider.TogetherAi)

@@ -515,12 +515,12 @@ line six - foxtrot";
                 Absent("LMLocal", "GeminiThoughtSignaturePolicyEnforcer")));
 
             const string chatMessageFile = @"LMLocal\Core\Models\ChatMessage.cs";
-            const string apiRequestBuilderFile = @"LMLocal\Infrastructure\LlmApi\ApiRequestBuilder.cs";
+            const string requestBuilderFile = @"LMLocal\Infrastructure\LlmApi\Protocols\ChatCompletions\ChatCompletionsRequestBuilder.cs";
             var a126 = Sc("A1.26", Explorer,
                 "Find references to ChatMessage.ToolCalls in LMLocal/Core/Models/ChatMessage.cs. " +
                 "Follow each next_page_token until there are no more pages. " +
                 "Report the overall count from total_references as 'Total references: N'. " +
-                "Give the declaration and one usage in ApiRequestBuilder.cs as file:line coordinates.");
+                "Give the declaration and one usage in ChatCompletionsRequestBuilder.cs as file:line coordinates.");
             a126.ReferenceSymbol = "ChatMessage.ToolCalls";
             a126.ReferenceFilePath = chatMessageFile;
             a126.ReportReferenceCount = true;
@@ -528,7 +528,7 @@ line six - foxtrot";
             a126.ExpectedLocations = new[]
             {
                 chatMessageFile + ":" + LineOf(chatMessageFile, "public IReadOnlyList<ChatToolCall> ToolCalls { get; set; }"),
-                apiRequestBuilderFile + ":" + LineOf(apiRequestBuilderFile, "ToolCalls = ToolCallProjection.ToWire(msg.ToolCalls),")
+                requestBuilderFile + ":" + LineOf(requestBuilderFile, "ToolCalls = ToolCallProjection.ToWire(msg.ToolCalls),")
             };
             list.Add(a126);
 

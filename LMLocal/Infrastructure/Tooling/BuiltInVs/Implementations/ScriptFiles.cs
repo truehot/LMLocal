@@ -271,9 +271,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     case GetScriptAction:
                         return ReadSavedScript(parameters, config, solutionDirectory, cancellationToken);
                     case ListScratchAction:
-                        return ListScratchFiles(config);
+                        return ListScratchFiles();
                     case ReadScratchAction:
-                        return ReadScratchFile(parameters, config, cancellationToken);
+                        return ReadScratchFile(parameters, cancellationToken);
                     case ListFoldersAction:
                         return ListReadFolders(config, cancellationToken);
                     case GetApiAction:
@@ -294,9 +294,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private object ListSavedScripts(Dictionary<string, object> parameters, ScriptsConfigFile config, string solutionDirectory, CancellationToken cancellationToken)
         {
-            string configured = (config.ScriptFolder ?? string.Empty).Trim();
+            ScriptCatalogue catalogue = ScriptCatalogue.Resolve(config.ScriptFolder, solutionDirectory);
 
-            if (configured.Length == 0)
+            if (!catalogue.Configured)
             {
                 return new ListResponse
                 {
@@ -307,9 +307,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 };
             }
 
-            string folder = ScriptLibrary.ResolveFolder(configured, solutionDirectory, out string error);
-            if (error != null)
-                return ListFailure(error);
+            if (catalogue.Error != null)
+                return ListFailure(catalogue.Error);
 
             int limit = GitParams.GetInt(parameters, LimitParameter, DefaultListLimit, 1, MaxListLimit, out string limitError);
             if (limitError != null)
@@ -319,10 +318,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (offsetError != null)
                 return ListFailure(offsetError);
 
-            if (folder == null)
-                return new ListResponse { Success = true, Configured = true, Folder = configured, Scripts = new List<ScriptEntry>() };
+            if (catalogue.Folder == null)
+                return new ListResponse { Success = true, Configured = true, Folder = catalogue.ConfiguredFolder, Scripts = new List<ScriptEntry>() };
 
-            List<string> names = ScriptLibrary.ListScriptPaths(folder, cancellationToken, out bool truncated);
+            catalogue.List(cancellationToken);
+
+            List<string> names = catalogue.Names;
             List<string> page = names.Skip(offset).Take(limit).ToList();
             bool hasMore = offset + page.Count < names.Count;
 
@@ -330,12 +331,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 Success = true,
                 Configured = true,
-                Folder = configured,
-                Truncated = truncated,
+                Folder = catalogue.ConfiguredFolder,
+                Truncated = catalogue.Truncated,
                 Total = names.Count,
                 HasMore = hasMore,
                 NextOffset = hasMore ? offset + page.Count : (int?)null,
-                Scripts = page.Select(name => DescribeSummary(folder, name, cancellationToken)).ToList()
+                Scripts = page.Select(name => DescribeSummary(catalogue.Folder, name, cancellationToken)).ToList()
             };
         }
 
@@ -504,7 +505,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
-        private object ListScratchFiles(ScriptsConfigFile config)
+        private object ListScratchFiles()
         {
             string folder = ScriptScratch.GetSessionFolder(_config.ChatFolder, _chatPersistence.CurrentSessionId);
             var files = new List<ScratchEntry>();
@@ -533,7 +534,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ScratchResponse { Success = true, Files = files };
         }
 
-        private object ReadScratchFile(Dictionary<string, object> parameters, ScriptsConfigFile config, CancellationToken cancellationToken)
+        private object ReadScratchFile(Dictionary<string, object> parameters, CancellationToken cancellationToken)
         {
             string raw = GitParams.GetString(parameters, NameParameter);
             if (raw == null)
@@ -842,7 +843,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private static bool TryGetFileInfo(string path, out long sizeBytes, out DateTime modifiedUtc)
         {
             sizeBytes = 0;
-            modifiedUtc = default(DateTime);
+            modifiedUtc = default;
 
             try
             {

@@ -348,8 +348,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                     continue;
 
                 string baseName = match.Groups["base"].Value;
-                int existing;
-                countsByBaseTest[baseName] = countsByBaseTest.TryGetValue(baseName, out existing) ? existing + 1 : 1;
+                countsByBaseTest[baseName] = countsByBaseTest.TryGetValue(baseName, out int existing) ? existing + 1 : 1;
             }
 
             int duplicates = 0;
@@ -438,8 +437,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 
         private static int ParseCount(string value)
         {
-            int count;
-            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) ? count : 0;
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : 0;
         }
 
         private static string FirstMeaningfulLine(string text)

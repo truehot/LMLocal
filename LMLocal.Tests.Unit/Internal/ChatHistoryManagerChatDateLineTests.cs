@@ -177,18 +177,5 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + LineThreeHoursLater));
         }
-
-        [Test]
-        public void ReplaceHistoryInMemory_KeepsTheLine()
-        {
-            var manager = CreateManager();
-            manager.EnsureChatDateLine();
-
-            manager.ReplaceHistoryInMemory(new List<ChatMessage> { new ChatMessage("user", "summary placeholder") });
-            _clock.Advance(TimeSpan.FromHours(3));
-            manager.EnsureChatDateLine();
-
-            Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + Line));
-        }
     }
 }

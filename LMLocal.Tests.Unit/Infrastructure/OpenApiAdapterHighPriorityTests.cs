@@ -91,7 +91,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
             var toolQueueProvider = EmptyQueueProviderMock().Object;
 
-            var adapter = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var adapter = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
 
             var messageContext = new MessageContext(new ChatMessage[0]);
             var modelContext = new ModelContext("test-model");
@@ -124,7 +124,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
             var toolQueueProvider = EmptyQueueProviderMock().Object;
 
-            var adapter = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var adapter = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
 
             var messageContext = new MessageContext(new ChatMessage[0]);
             var modelContext = new ModelContext("test-model");
@@ -153,7 +153,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockSettings.Setup(s => s.Current).Returns(new AppSettings { LmStudioBaseUrl = "http://example.com:8080/" });
             var toolQueueProvider = EmptyQueueProviderMock().Object;
 
-            var adapter = new OpenApiAdapter(mockWrapper.Object, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var adapter = OpenApiAdapterTestFactory.Create(mockWrapper.Object, mockSettings.Object, toolQueueProvider: toolQueueProvider);
 
             var messageContext = new MessageContext(new ChatMessage[0]);
             var modelContext = new ModelContext("mymodel");
@@ -180,11 +180,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
             var toolQueueProvider = EmptyQueueProviderMock().Object;
 
-            var adapter = new OpenApiAdapter(
+            var adapter = OpenApiAdapterTestFactory.Create(
                 Mock.Of<IHttpClientWrapper>(),
                 mockSettings.Object,
-                new ApiRequestBuilder(mockSettings.Object, toolQueueProvider),
-                factory.Object);
+                temporaryHttpClientFactory: factory.Object,
+                toolQueueProvider: toolQueueProvider);
 
             var json = await adapter.ListModelsRawAsync(
                 "/v1/models", "https://localhost:8443", "sk", CancellationToken.None, "C:\\certs\\server.cer");
@@ -212,11 +212,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
             var toolQueueProvider = EmptyQueueProviderMock().Object;
 
-            var adapter = new OpenApiAdapter(
+            var adapter = OpenApiAdapterTestFactory.Create(
                 mockWrapper.Object,
                 mockSettings.Object,
-                new ApiRequestBuilder(mockSettings.Object, toolQueueProvider),
-                factory.Object);
+                temporaryHttpClientFactory: factory.Object,
+                toolQueueProvider: toolQueueProvider);
 
             var json = await adapter.ListModelsRawAsync("/v1/models", "https://api.openai.com", "sk", CancellationToken.None);
 
@@ -298,58 +298,6 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(m.SupportsVision, Is.True);
         }
 
-        [Test]
-        public async Task FunctionCallHandling_WhenToolInvocationReturned_IncludesToolsInRequest()
-        {
-            string capturedBody = null;
-
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("{}", Encoding.UTF8, "application/json")
-            };
-
-            var mockWrapper = new Mock<IHttpClientWrapper>();
-            mockWrapper
-                .Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<HttpCompletionOption>(), It.IsAny<CancellationToken>()))
-                .Callback<HttpRequestMessage, HttpCompletionOption, CancellationToken>((req, opt, ct) =>
-                {
-                    // capture request body synchronously to avoid reading a disposed content later
-                    try { capturedBody = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult(); } catch { capturedBody = null; }
-                })
-                .ReturnsAsync(response);
-
-            var settings = new AppSettings { EnableAiTools = true, LmStudioBaseUrl = "http://localhost:1234" };
-            var mockSettings = new Mock<ISettingsManager>();
-            mockSettings.Setup(s => s.Current).Returns(settings);
-
-            var toolDef = new ToolDefinition
-            {
-                Name = "search",
-                Description = "Search files",
-                Parameters = new ToolParameters { Type = "object" }
-            };
-
-            var mockToolQueueProvider = new Mock<IToolQueueProvider>();
-            mockToolQueueProvider
-                .Setup(p => p.GetMainQueue())
-                .Returns(ToolQueue.Main(new System.Collections.Generic.List<ToolDefinition> { toolDef }));
-
-            var adapter = new OpenApiAdapter(mockWrapper.Object, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, mockToolQueueProvider.Object), new Mock<ITemporaryHttpClientFactory>().Object);
-
-            var messageContext = new MessageContext(new ChatMessage[0]);
-            var modelContext = new ModelContext("mymodel");
-
-            // use streaming call which passes useTools = true in BuildRequest
-            using (var streaming = await adapter.SendChatStreamingAsync(messageContext, modelContext, CancellationToken.None))
-            {
-                // dispose immediately; body already captured in mock
-            }
-
-            Assert.That(capturedBody, Is.Not.Null.And.Not.Empty);
-            Assert.That(capturedBody, Does.Contain("\"tools\""));
-            Assert.That(capturedBody, Does.Contain("search"));
-        }
-
         // --- retry-after header propagation (rate-limit handling) ---
 
         private static OpenApiAdapter CreateAdapterForResponse(HttpResponseMessage response)
@@ -360,11 +308,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
 
-            return new OpenApiAdapter(
-                wrapper,
-                mockSettings.Object,
-                new ApiRequestBuilder(mockSettings.Object, EmptyQueueProviderMock().Object),
-                new Mock<ITemporaryHttpClientFactory>().Object);
+            return OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: EmptyQueueProviderMock().Object);
         }
 
         [Test]
@@ -497,11 +441,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 ApiKey = ApiKeyProtection.ValuePrefix + "AAAA"
             });
 
-            var adapter = new OpenApiAdapter(
-                mockWrapper.Object,
-                mockSettings.Object,
-                new ApiRequestBuilder(mockSettings.Object, EmptyQueueProviderMock().Object),
-                new Mock<ITemporaryHttpClientFactory>().Object);
+            var adapter = OpenApiAdapterTestFactory.Create(mockWrapper.Object, mockSettings.Object);
 
             var ex = Assert.ThrowsAsync<ApiException>(async () => await adapter.SendChatAsync(
                 new MessageContext(new ChatMessage[0]), new ModelContext("test-model"), CancellationToken.None));
@@ -522,11 +462,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 ApiKey = "sk-main"
             });
 
-            var adapter = new OpenApiAdapter(
-                mockWrapper.Object,
-                mockSettings.Object,
-                new ApiRequestBuilder(mockSettings.Object, EmptyQueueProviderMock().Object),
-                new Mock<ITemporaryHttpClientFactory>().Object);
+            var adapter = OpenApiAdapterTestFactory.Create(mockWrapper.Object, mockSettings.Object);
 
             var provider = new LMLocal.Infrastructure.LlmApi.ProviderContext
             {

@@ -78,22 +78,19 @@ namespace LMLocal.Tests.Architecture
 
             foreach (var ins in m.Body.Instructions)
             {
-                var typeRef = ins.Operand as TypeReference;
-                if (typeRef != null)
+                if (ins.Operand is TypeReference typeRef)
                 {
                     Add(typeRef, into);
                     continue;
                 }
 
-                var methodRef = ins.Operand as MethodReference;
-                if (methodRef != null)
+                if (ins.Operand is MethodReference methodRef)
                 {
                     AddMethodReference(methodRef, into);
                     continue;
                 }
 
-                var fieldRef = ins.Operand as FieldReference;
-                if (fieldRef != null)
+                if (ins.Operand is FieldReference fieldRef)
                 {
                     Add(fieldRef.DeclaringType, into);
                     Add(fieldRef.FieldType, into);
@@ -108,8 +105,7 @@ namespace LMLocal.Tests.Architecture
             foreach (var p in m.Parameters)
                 Add(p.ParameterType, into);
 
-            var generic = m as GenericInstanceMethod;
-            if (generic != null)
+            if (m is GenericInstanceMethod generic)
             {
                 foreach (var a in generic.GenericArguments)
                     Add(a, into);
@@ -140,8 +136,7 @@ namespace LMLocal.Tests.Architecture
         {
             while (type != null)
             {
-                var genericInstance = type as GenericInstanceType;
-                if (genericInstance != null)
+                if (type is GenericInstanceType genericInstance)
                 {
                     foreach (var a in genericInstance.GenericArguments)
                         Add(a, into);
@@ -149,8 +144,7 @@ namespace LMLocal.Tests.Architecture
                     continue;
                 }
 
-                var spec = type as TypeSpecification;
-                if (spec != null)
+                if (type is TypeSpecification spec)
                 {
                     type = spec.ElementType;
                     continue;

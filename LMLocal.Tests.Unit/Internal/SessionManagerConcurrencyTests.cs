@@ -52,6 +52,34 @@ namespace LMLocal.Tests.Unit.Internal
         }
 
         [Test]
+        public async Task WaitForSessionEnd_WaitsForTheRunningSession_AndLetsTheNextOneStart()
+        {
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var orchestrator = new Mock<IChatSessionOrchestrator>();
+            orchestrator
+                .Setup(o => o.RunSessionAsync(It.IsAny<GenerateStreamContext>(), It.IsAny<System.Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Returns(gate.Task);
+
+            var manager = new SessionManager(orchestrator.Object, new Mock<ISessionResetter>().Object, new Mock<IAttentionNotifier>().Object);
+
+            var session = manager.TryStartSessionAsync(new GenerateStreamContext { Prompt = "one", ModelId = "m" }, _ => Task.CompletedTask, CancellationToken.None);
+            var wait = manager.WaitForSessionEndAsync();
+
+            await Task.Delay(50);
+            Assert.That(wait.IsCompleted, Is.False);
+
+            gate.SetResult(true);
+
+            Assert.That(await wait, Is.True);
+            Assert.That(manager.IsSessionRunning, Is.False);
+            Assert.That(await session, Is.True);
+
+            var next = await manager.TryStartSessionAsync(new GenerateStreamContext { Prompt = "two", ModelId = "m" }, _ => Task.CompletedTask, CancellationToken.None);
+            Assert.That(next, Is.True, "waiting must not keep the session lock");
+        }
+
+        [Test]
         public async Task SecondStart_AfterStop_IsNotLost()
         {
             // The realistic shape of the problem: the user presses Stop and immediately sends a new prompt. The old

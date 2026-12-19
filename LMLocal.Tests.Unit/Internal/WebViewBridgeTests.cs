@@ -171,6 +171,22 @@ namespace LMLocal.Tests.Unit
             mockSession.Verify(s => s.TryStopSession(), Times.Once);
         }
 
+        [Test]
+        public async Task StopExecutionAsync_StopsTheSessionAndCancelsTheSummarize()
+        {
+            var mockSession = new Mock<ISessionManager>();
+            var mockHistoryService = new Mock<IChatHistoryService>();
+
+            var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, mockSession.Object,
+                mockHistoryService.Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object,
+                () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object, new Mock<ISkillPromptExpander>().Object);
+
+            await bridge.StopExecutionAsync().ConfigureAwait(false);
+
+            mockSession.Verify(s => s.TryStopSession(), Times.Once);
+            mockHistoryService.Verify(h => h.CancelSummarize(), Times.Once, "Stop during the manual summarize has no session to stop");
+        }
+
 
         [Test]
         public async Task ResetHistoryWithAction_DelegatesToHistoryService()
@@ -195,7 +211,7 @@ namespace LMLocal.Tests.Unit
 
 
         [Test]
-        public async Task SummarizeAndCompact_DelegatesToHistoryService()
+        public async Task SummarizeAndCompact_DelegatesToHistoryService_AndReturnsJson()
         {
             var mockScript = new Mock<IWebViewScriptExecutor>();
             var mockActiveDoc = new Mock<IGetActiveDocument>();
@@ -204,14 +220,40 @@ namespace LMLocal.Tests.Unit
             var mockSnapshotManager = new Mock<ISnapshotManager>();
 
 
-            mockHistoryService.Setup(h => h.SummarizeAndCompactAsync("model1")).ReturnsAsync(true);
+            mockHistoryService.Setup(h => h.SummarizeAndCompactAsync("model1")).ReturnsAsync(new SummarizeOutcome(
+                true,
+                new TokenUsageMetadata { PromptTokens = 1781, CompletionTokens = 2330, TotalTokens = 4111, ReasoningTokens = 1110, CachedTokens = 1536 },
+                20000));
 
             var bridge = new WebViewBridge(mockScript.Object, mockActiveDoc.Object, mockSession.Object, mockHistoryService.Object, mockSnapshotManager.Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object, () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object, new Mock<ISkillPromptExpander>().Object);
 
             var result = await bridge.SummarizeAndCompactAsync("model1").ConfigureAwait(false);
 
-            Assert.That(result, Is.True);
+            var json = Newtonsoft.Json.Linq.JObject.Parse(result);
+            Assert.That((bool)json["success"], Is.True);
+            Assert.That((int?)json["totalTokens"], Is.EqualTo(4111));
+            Assert.That((int?)json["reasoningTokens"], Is.EqualTo(1110));
+            Assert.That((int?)json["cachedTokens"], Is.EqualTo(1536));
+            Assert.That((long?)json["durationMs"], Is.EqualTo(20000));
             mockHistoryService.Verify(h => h.SummarizeAndCompactAsync("model1"), Times.Once);
+        }
+
+        [Test]
+        public async Task SummarizeAndCompact_FailedOutcome_ReportsNoTokens()
+        {
+            var mockHistoryService = new Mock<IChatHistoryService>();
+            mockHistoryService.Setup(h => h.SummarizeAndCompactAsync("model1")).ReturnsAsync(SummarizeOutcome.Failed);
+
+            var bridge = new WebViewBridge(new Mock<IWebViewScriptExecutor>().Object, new Mock<IGetActiveDocument>().Object, new Mock<ISessionManager>().Object,
+                mockHistoryService.Object, new Mock<ISnapshotManager>().Object, new Mock<IVsDependencies>().Object, new Mock<ISettingsManager>().Object,
+                () => new Mock<IReviewWindowService>().Object, new Mock<IToolApprovalService>().Object, new Mock<ISkillPromptExpander>().Object);
+
+            var result = await bridge.SummarizeAndCompactAsync("model1").ConfigureAwait(false);
+
+            var json = Newtonsoft.Json.Linq.JObject.Parse(result);
+            Assert.That((bool)json["success"], Is.False);
+            Assert.That(json["totalTokens"], Is.Null, "a failed summary has no statistics line");
+            Assert.That((long?)json["durationMs"], Is.EqualTo(0));
         }
 
         [TestCase(ReviewModes.Combined, false)]

@@ -17,10 +17,7 @@ namespace LMLocal.ScriptHost.Api
         /// <summary>Parses one JSON value; dates are kept as strings.</summary>
         public static JToken Parse(string text)
         {
-            if (text == null)
-                throw new ArgumentNullException(nameof(text));
-
-            using (var reader = new StringReader(text))
+            using (var reader = new StringReader(text ?? throw new ArgumentNullException(nameof(text))))
             using (var json = CreateReader(reader))
             {
                 JToken token = JToken.ReadFrom(json);

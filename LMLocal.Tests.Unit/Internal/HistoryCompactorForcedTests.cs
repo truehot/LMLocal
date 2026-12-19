@@ -5,11 +5,8 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Requests;
-using LMLocal.Infrastructure.LlmApi.Responses;
 using Moq;
 using NUnit.Framework;
-using ToolCall = LMLocal.Infrastructure.LlmApi.Requests.ToolCall;
 
 namespace LMLocal.Tests.Unit
 {
@@ -44,20 +41,14 @@ namespace LMLocal.Tests.Unit
                     var systemMessage = ctx?.Input?.FirstOrDefault(m => m.Role == "system");
                     _capturedSystemPrompt = systemMessage?.Content as string;
                 })
-                .ReturnsAsync(new SendChatResponse
-                {
-                    Choices = new List<ChatChoice>
-                    {
-                        new ChatChoice { Message = new AssistantMessage { Content = "summary text" } }
-                    }
-                });
+                .ReturnsAsync(new ChatCompletionResult { Text = "summary text" });
         }
 
-        private HistoryCompactor CreateCompactor()
+        private HistoryCompactor CreateCompactor(IContextCalibration calibration = null)
         {
             var activeModelContext = new Mock<IActiveModelContext>();
             activeModelContext.SetupGet(a => a.MaxContextLength).Returns(16384);
-            return new HistoryCompactor(_history.Object, _client.Object, _settings.Object, activeModelContext.Object);
+            return new HistoryCompactor(_history.Object, _client.Object, _settings.Object, activeModelContext.Object, calibration);
         }
 
         /// <summary>
@@ -222,19 +213,100 @@ namespace LMLocal.Tests.Unit
         {
             _client
                 .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new SendChatResponse
-                {
-                    Choices = new List<ChatChoice>
-                    {
-                        new ChatChoice { Message = new AssistantMessage { Content = "   " } }
-                    }
-                });
+                .ReturnsAsync(new ChatCompletionResult { Text = "   " });
             _history.Setup(h => h.GetHistoryCopy()).Returns(Steps(5));
 
             var (outcome, messages) = Run();
 
             Assert.That(outcome, Is.EqualTo(CompactionOutcome.Failed));
             Assert.That(messages, Is.Null);
+        }
+
+        [Test]
+        public void CompactForced_RefusedSummary_ReturnsFailed()
+        {
+            _client
+                .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ChatCompletionResult { Text = "I can't help with that.", FinishReason = "content_filter" });
+            _history.Setup(h => h.GetHistoryCopy()).Returns(Steps(5));
+
+            var (outcome, messages) = Run();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Failed));
+            Assert.That(messages, Is.Null);
+        }
+
+        [Test]
+        public void CompactForced_UnfinishedAnswerThatFits_IsKeptVerbatim()
+        {
+            var history = Steps(3);
+            history.Add(new ChatMessage("user", "long question"));
+            history.Add(new ChatMessage("assistant", "first part"));
+            _history.Setup(h => h.GetHistoryCopy()).Returns(history);
+
+            var (outcome, messages) = Run();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Success));
+            Assert.That(messages.Select(m => (string)m.Content).Skip(1),
+                Is.EqualTo(new[] { "summary text", "long question", "first part" }),
+                "the model must be able to resume exactly where it stopped");
+        }
+
+        [TestCase(0)]
+        [TestCase(3)]
+        public void CompactForced_UnfinishedAnswerTooLong_IsSummarizedBehindThePrompt(int earlierSteps)
+        {
+            var history = Steps(earlierSteps);
+            history.Add(new ChatMessage("user", "long question"));
+            history.Add(new ChatMessage("assistant", "first part " + new string('f', 80000)) { ModelId = "old-model" });
+            _history.Setup(h => h.GetHistoryCopy()).Returns(history);
+
+            var (outcome, messages) = Run();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Success));
+            Assert.That(messages.Select(m => (string)m.Content),
+                Is.EqualTo(new[] { "long question", "Progress so far: summary text" }),
+                "a summary in front of the prompt would make the model start the answer again");
+            Assert.That(messages[1].ModelId, Is.EqualTo("m"), "the summary got the model that wrote it, not the old answer");
+        }
+
+        [Test]
+        public void CompactForced_SummaryBeforePrompt_CarriesTheSummaryModel()
+        {
+            var history = Steps(5);
+            history[history.Count - 1].ModelId = "old-model";
+            history.Add(new ChatMessage("user", "retry prompt"));
+            _history.Setup(h => h.GetHistoryCopy()).Returns(history);
+
+            var (outcome, messages) = Run();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Success));
+            Assert.That((string)messages[1].Content, Is.EqualTo("summary text"));
+            Assert.That(messages[1].ModelId, Is.EqualTo("m"), "the summary was written by another model than the old answer");
+        }
+
+        [Test]
+        public void CompactForced_LargeFixedOverhead_LongestSummaryIsKept()
+        {
+            var calibration = new ContextCalibration();
+            calibration.RecordEnvelope(1000, 9000);
+            string summary = null;
+            _client
+                .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((MessageContext ctx, ModelContext model, CancellationToken ct) =>
+                {
+                    summary = new string('s', model.MaxOutputTokens.Value * 4);
+                    return new ChatCompletionResult { Text = summary, FinishReason = "stop" };
+                });
+            var history = Steps(5);
+            history.Add(new ChatMessage("user", "question " + new string('q', 400)));
+            _history.Setup(h => h.GetHistoryCopy()).Returns(history);
+
+            var (outcome, messages) = CreateCompactor(calibration).CompactForcedAsync("m", 0, CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.That(outcome, Is.EqualTo(CompactionOutcome.Success));
+            Assert.That(messages, Has.Count.EqualTo(3), "a summary within its budget must not be dropped together with the past");
+            Assert.That(messages[1].Content, Is.EqualTo(summary));
         }
 
         [Test]
@@ -270,10 +342,8 @@ namespace LMLocal.Tests.Unit
 
             Run();
 
-            _history.Verify(h => h.ReplaceHistoryInMemory(It.IsAny<IEnumerable<ChatMessage>>()), Times.Never,
-                "the compactor returns history, the caller applies it");
             _history.Verify(
-                h => h.ReplaceHistoryAndPersistAsync(It.IsAny<string>(), It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<int>()),
+                h => h.ReplaceHistoryAndPersistAsync(It.IsAny<string>(), It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<int>(), It.IsAny<string>()),
                 Times.Never);
         }
 
@@ -299,6 +369,7 @@ namespace LMLocal.Tests.Unit
             for (int i = 1; i <= 6; i++)
             {
                 var call = AssistantWithToolCalls("c" + i, "{\"file_path\":\"src/A" + i + ".cs\"}");
+                call.ModelId = "old-model";
 
                 history.Add(call);
                 history.Add(new ChatMessage("tool", "body " + i, "c" + i));
@@ -312,6 +383,8 @@ namespace LMLocal.Tests.Unit
             Assert.That(messages, Is.Not.Null);
             Assert.That((string)messages[1].Content, Does.StartWith("Progress so far:"),
                 "the summary rides on a rewritten assistant message, which is one of the copies");
+            Assert.That(messages[1].ModelId, Is.EqualTo("old-model"),
+                "the summary inside the tool-call message leaves the model of the calls alone");
         }
     }
 }

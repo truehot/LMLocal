@@ -53,12 +53,9 @@ namespace LMLocal.Infrastructure.Persistence
         {
             if (settingsManager == null)
                 throw new ArgumentNullException(nameof(settingsManager));
-            if (solutionDirectory == null)
-                throw new ArgumentNullException(nameof(solutionDirectory));
-
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _fileLockManager = fileLockManager ?? throw new ArgumentNullException(nameof(fileLockManager));
-            _solutionDirectory = solutionDirectory;
+            _solutionDirectory = solutionDirectory ?? throw new ArgumentNullException(nameof(solutionDirectory));
             _timeProvider = timeProvider ?? new Time.SystemTimeProvider();
 
             _directory = Path.Combine(
@@ -86,7 +83,7 @@ namespace LMLocal.Infrastructure.Persistence
 
             try
             {
-                DateTime timestamp = entry.Timestamp == default(DateTime) ? _timeProvider.UtcNow : entry.Timestamp;
+                DateTime timestamp = entry.Timestamp == default ? _timeProvider.UtcNow : entry.Timestamp;
 
                 string filePath = Path.Combine(_directory, BuildFileName(timestamp, entry.Journal));
                 byte[] data = Encoding.UTF8.GetBytes(BuildLine(entry, timestamp, CurrentSolutionDirectory()));

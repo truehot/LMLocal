@@ -45,7 +45,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             _processor = new Mock<IStreamProcessor>();
             _processor
-                .Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
+                .Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "ok", StopReason = StreamStopReason.Completed, FinishReason = "stop" });
 
             _factory = new Mock<IStreamProcessorFactory>();
@@ -311,7 +311,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .ReturnsAsync(() => NewStreamingResponse());
 
             _processor
-                .Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
+                .Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ThrowsAsync(RateLimited(0));
 
             Assert.ThrowsAsync<ApiException>(async () => await Service.RunAsync(NewRequest(), CancellationToken.None).ConfigureAwait(false));

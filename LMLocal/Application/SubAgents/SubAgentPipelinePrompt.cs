@@ -35,8 +35,7 @@ namespace LMLocal.Application.SubAgents
                 if (token.StartsWith(SubAgentPipelinePlaceholders.StepRefPrefix, StringComparison.Ordinal))
                 {
                     var id = token.Substring(SubAgentPipelinePlaceholders.StepRefPrefix.Length);
-                    string value;
-                    if (stepOutputs != null && id.Length > 0 && stepOutputs.TryGetValue(id, out value))
+                    if (stepOutputs != null && id.Length > 0 && stepOutputs.TryGetValue(id, out string value))
                         return value ?? string.Empty;
                 }
 

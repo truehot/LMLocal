@@ -61,9 +61,7 @@ namespace LMLocal.Application.Solutions
 
                 foreach (string folder in FoldersOf(reference.Directory, file))
                 {
-                    List<SolutionIdentity> known;
-
-                    if (!solutionsOfFolder.TryGetValue(folder, out known))
+                    if (!solutionsOfFolder.TryGetValue(folder, out List<SolutionIdentity> known))
                     {
                         known = new List<SolutionIdentity>();
                         solutionsOfFolder.Add(folder, known);
@@ -97,9 +95,7 @@ namespace LMLocal.Application.Solutions
             if (folder.Length == 0)
                 return null;
 
-            SolutionIdentity known;
-
-            if (_byFolder.TryGetValue(folder, out known))
+            if (_byFolder.TryGetValue(folder, out SolutionIdentity known))
                 return known;
 
             if (!_byFolderAlone.TryGetValue(folder, out known))
@@ -140,9 +136,7 @@ namespace LMLocal.Application.Solutions
 
         private SolutionIdentity GetOrAddFile(string file)
         {
-            SolutionIdentity identity;
-
-            if (_byFile.TryGetValue(file, out identity))
+            if (_byFile.TryGetValue(file, out SolutionIdentity identity))
                 return identity;
 
             identity = new SolutionIdentity { Key = file, Name = NameOfFile(file), Path = file, Folder = CleanPath(FolderOf(file)) };

@@ -10,5 +10,11 @@ namespace LMLocal.Infrastructure.LlmApi.Provider
         {
             return ProviderResolver.ResolveProvider(providerName) == ModelProvider.LlamaCpp;
         }
+
+        /// <summary>"low" for the OpenAI Responses API, where some models reject "none" with a 400; "none" for every other provider, resolved like everywhere else.</summary>
+        public string GetSummaryReasoningEffort(string providerName)
+        {
+            return ProviderResolver.ResolveProvider(providerName) == ModelProvider.OpenAiResponses ? "low" : "none";
+        }
     }
 }

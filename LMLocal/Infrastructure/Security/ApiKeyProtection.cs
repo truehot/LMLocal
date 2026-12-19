@@ -81,7 +81,7 @@ namespace LMLocal.Infrastructure.Security
                 return null;
 
             var flag = settings[ModePropertyName];
-            return flag != null && flag.Type == JTokenType.Boolean ? (bool)flag : false;
+            return flag != null && flag.Type == JTokenType.Boolean && (bool)flag;
         }
 
         /// <summary>Writes the ProtectApiKeysOnDisk flag into the settings JSON text; null when the text cannot be parsed.</summary>
@@ -129,10 +129,7 @@ namespace LMLocal.Infrastructure.Security
         public static async Task<bool> ResolveWriteModeAsync(IFileSystem fileSystem, string settingsPath, CancellationToken cancellationToken = default)
         {
             bool? mode = await TryReadModeAsync(fileSystem, settingsPath, cancellationToken).ConfigureAwait(false);
-            if (mode == null)
-                throw new IOException("The API key protection mode cannot be read from settings.json.");
-
-            return mode.Value;
+            return mode ?? throw new IOException("The API key protection mode cannot be read from settings.json.");
         }
 
         /// <summary>Counts the API key values that do not match the mode and the encrypted ones that cannot be decrypted here; false when the text cannot be parsed.</summary>

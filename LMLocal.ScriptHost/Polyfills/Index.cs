@@ -46,7 +46,7 @@ namespace System
 
         public bool Equals(Index other) => _value == other._value;
 
-        public override bool Equals(object value) => value is Index && Equals((Index)value);
+        public override bool Equals(object value) => value is Index other && Equals(other);
 
         public override int GetHashCode() => _value;
 

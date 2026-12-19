@@ -53,11 +53,28 @@ namespace LMLocal.Core.Models
         /// </summary>
         public string ReasoningContent { get; set; }
 
+        /// <summary>Original provider answer of this assistant message. Kept in memory only, not written to the chat log.</summary>
+        public ProviderState ProviderState { get; set; }
+
         public ChatMessage(string role, object content, string toolCallId = null)
         {
             Role = role;
             Content = content;
             ToolCallId = toolCallId;
+        }
+
+        /// <summary>Returns a copy with the given content and tool calls and without the provider state, which no longer matches an edited message.</summary>
+        public ChatMessage CopyWith(object content, IReadOnlyList<ChatToolCall> toolCalls)
+        {
+            return new ChatMessage(Role, content, ToolCallId)
+            {
+                ToolCalls = toolCalls,
+                ModelId = ModelId,
+                Timestamp = Timestamp,
+                DisplayText = DisplayText,
+                SkillName = SkillName,
+                ReasoningContent = ReasoningContent
+            };
         }
     }
 }

@@ -15,6 +15,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
         {
             var byText = new Dictionary<string, Dictionary<string, List<int>>>(StringComparer.Ordinal);
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var absolutePaths = new Dictionary<string, string>(StringComparer.Ordinal);
 
             if (results != null)
             {
@@ -22,6 +23,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
                 {
                     if (result?.Matches == null)
                         continue;
+
+                    string file = result.FilePath ?? string.Empty;
+                    absolutePaths[file] = result.AbsolutePath;
 
                     foreach (var match in result.Matches)
                     {
@@ -36,7 +40,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
 
                         counts[text]++;
 
-                        string file = result.FilePath ?? string.Empty;
                         if (!byFile.TryGetValue(file, out var lines))
                         {
                             lines = new List<int>();
@@ -58,6 +61,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
                     files.Add(new SearchTextGroupFileInfo
                     {
                         FilePath = filePair.Key,
+                        AbsolutePath = absolutePaths[filePair.Key],
                         Lines = filePair.Value
                     });
                 }

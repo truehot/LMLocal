@@ -92,12 +92,12 @@ namespace LMLocal.ScriptHost.Api
                 return;
 
             var results = new List<BenchResult>(cases.Length);
-            foreach (var item in cases)
+            foreach (var (name, action) in cases)
             {
-                if (item.action == null)
+                if (action == null)
                     continue;
 
-                results.Add(MeasureCore(item.name, item.action, 0));
+                results.Add(MeasureCore(name, action, 0));
             }
 
             PrintTable(results);
@@ -110,13 +110,12 @@ namespace LMLocal.ScriptHost.Api
                 return;
 
             var results = new List<BenchResult>(cases.Length);
-            foreach (var item in cases)
+            foreach (var (name, func) in cases)
             {
-                if (item.func == null)
+                if (func == null)
                     continue;
 
-                Func<T> func = item.func;
-                results.Add(MeasureCore(item.name, () => Consume(func()), 0));
+                results.Add(MeasureCore(name, () => Consume(func()), 0));
             }
 
             PrintTable(results);

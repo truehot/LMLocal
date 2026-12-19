@@ -15,5 +15,21 @@ namespace LMLocal.Infrastructure.WebView
         /// </summary>
         [JsonProperty("Continues")]
         public bool Continues { get; set; }
+
+        /// <summary>Prompt plus completion tokens of the applied summary; null when there is no summary or the provider reported no usage.</summary>
+        [JsonProperty("TotalTokens")]
+        public int? TotalTokens { get; set; }
+
+        /// <summary>Reasoning tokens of the applied summary; null when there is none.</summary>
+        [JsonProperty("ReasoningTokens")]
+        public int? ReasoningTokens { get; set; }
+
+        /// <summary>Prompt tokens served from the provider's cache; null when there is none.</summary>
+        [JsonProperty("CachedTokens")]
+        public int? CachedTokens { get; set; }
+
+        /// <summary>Time from the start of the first attempt to the end of the last one, in milliseconds; 0 when there is no summary.</summary>
+        [JsonProperty("DurationMs")]
+        public long DurationMs { get; set; }
     }
 }

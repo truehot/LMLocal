@@ -1,55 +1,14 @@
 using System;
 using System.Collections.Generic;
-using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.LlmApi.Converter;
-using LMLocal.Infrastructure.LlmApi.Requests;
-using LMLocal.Infrastructure.Tooling;
-using Newtonsoft.Json.Linq;
 
-namespace LMLocal.Infrastructure.LlmApi
+namespace LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions
 {
-    internal interface IApiRequestBuilder
+    /// <summary>Builds the body of a Chat Completions request from a format-free call.</summary>
+    internal class ChatCompletionsRequestBuilder
     {
-        /// <summary>
-        /// Builds a request using the main chat tool queue.
-        /// </summary>
-        SendChatRequest BuildRequest(MessageContext messageContext, ModelContext modelContext, bool stream, bool useTools = true);
-
-        /// <summary>
-        /// Builds a request with an explicit tool set.
-        /// </summary>
-        SendChatRequest BuildRequest(MessageContext messageContext, ModelContext modelContext, bool stream, IReadOnlyList<ToolDefinition> tools);
-    }
-
-    internal class ApiRequestBuilder : IApiRequestBuilder
-    {
-        private readonly ISettingsManager _settingsManager;
-        private readonly IToolQueueProvider _toolQueueProvider;
-
-        public ApiRequestBuilder(ISettingsManager settingsManager, IToolQueueProvider toolQueueProvider)
-        {
-            _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
-            _toolQueueProvider = toolQueueProvider ?? throw new ArgumentNullException(nameof(toolQueueProvider));
-        }
-
-        public SendChatRequest BuildRequest(MessageContext messageContext, ModelContext modelContext, bool stream, bool useTools = true)
-        {
-            if (messageContext == null) throw new ArgumentNullException(nameof(messageContext));
-            if (modelContext == null) throw new ArgumentNullException(nameof(modelContext));
-
-            var request = CreateRequest(messageContext, modelContext, stream);
-
-            if (_settingsManager.Current.EnableAiTools && useTools)
-            {
-                AddTools(request, _toolQueueProvider.GetMainQueue().Definitions);
-            }
-
-            ApplyReasoningEchoGate(request);
-            return request;
-        }
-
+        /// <summary>Builds the request with the given tools; null or empty sends no tools and drops the reasoning echo.</summary>
         public SendChatRequest BuildRequest(MessageContext messageContext, ModelContext modelContext, bool stream, IReadOnlyList<ToolDefinition> tools)
         {
             if (messageContext == null) throw new ArgumentNullException(nameof(messageContext));
@@ -100,14 +59,14 @@ namespace LMLocal.Infrastructure.LlmApi
 
             try
             {
-                var openAiTools = ToolDefinitionConverter.ConvertToOpenAiFormat(tools);
+                var openAiTools = ChatCompletionsTools.ConvertToOpenAiFormat(tools);
                 request.Tools = openAiTools;
                 request.ToolChoice = "auto";
                 request.ParallelToolCalls = true;
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn("ApiRequestBuilder: failed to add tools to request", ex);
+                InternalLogger.Warn("ChatCompletionsRequestBuilder: failed to add tools to request", ex);
             }
         }
 
@@ -140,6 +99,5 @@ namespace LMLocal.Infrastructure.LlmApi
             if (messages > 0)
                 InternalLogger.Info($"[ReasoningEcho] attached to {messages} message(s), {chars} chars, tools: {request.Tools.Count}.");
         }
-
     }
 }

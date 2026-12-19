@@ -81,6 +81,14 @@ namespace LMLocal.Infrastructure.Streaming
         }
 
         /// <summary>
+        /// Replaces the streamed argument fragments of the call with its complete arguments.
+        /// </summary>
+        public void SetFinalArguments(int index, string arguments)
+        {
+            GetEntry(index).Arguments.Clear().Append(arguments);
+        }
+
+        /// <summary>
         /// The start of the call's arguments, for logs.
         /// </summary>
         public string GetArgumentsPreview(int index, int maxLength)

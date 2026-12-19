@@ -115,7 +115,7 @@ namespace LMLocal.Application.SubAgents
                     Output = pipeline.OutputsAllSteps
                         ? SubAgentPipelineDefinition.OutputAll
                         : SubAgentPipelineDefinition.OutputLast,
-                    MaxParallel = FirstPositive(pipeline.MaxParallel, config == null ? null : config.MaxParallel),
+                    MaxParallel = FirstPositive(pipeline.MaxParallel, config?.MaxParallel),
                     Steps = steps,
                     Progress = progress,
                     ParentSessionId = parentSessionId,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Core.Models;
 
@@ -40,13 +41,19 @@ namespace LMLocal.Application.ChatSessionStream
         private readonly IStreamingRoundService _roundService;
         private readonly IChatHistoryManager _history;
         private readonly IContextCalibration _calibration;
+        private readonly ISettingsManager _settingsManager;
         private readonly SemaphoreSlim _requestLock = new SemaphoreSlim(1, 1);
 
-        public ChatStreamService(IStreamingRoundService roundService, IChatHistoryManager history, IContextCalibration calibration)
+        public ChatStreamService(
+            IStreamingRoundService roundService,
+            IChatHistoryManager history,
+            IContextCalibration calibration,
+            ISettingsManager settingsManager)
         {
             _roundService = roundService ?? throw new ArgumentNullException(nameof(roundService));
             _history = history ?? throw new ArgumentNullException(nameof(history));
             _calibration = calibration ?? throw new ArgumentNullException(nameof(calibration));
+            _settingsManager = settingsManager;
         }
 
         public Task GenerateStreamAsync(
@@ -72,7 +79,8 @@ namespace LMLocal.Application.ChatSessionStream
 
             try
             {
-                _calibration.ResetForModel(context.ModelId);
+                var currentSettings = _settingsManager?.Current;
+                _calibration.ResetForModel(context.ModelId, currentSettings?.Provider, currentSettings?.ProviderId);
 
                 var request = new StreamRoundRequest
                 {

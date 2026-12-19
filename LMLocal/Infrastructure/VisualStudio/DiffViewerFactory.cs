@@ -289,8 +289,9 @@ namespace LMLocal.Infrastructure.VisualStudio
 
                 var iid = typeof(IVsTextLines).GUID;
                 ErrorHandler.ThrowOnFailure(editor.GetDocData(0, ref iid, out docData));
-                var lines = Marshal.GetObjectForIUnknown(docData) as IVsTextLines;
-                return lines == null ? null : cm.GetService<IVsEditorAdaptersFactoryService>().GetDocumentBuffer(lines);
+                return Marshal.GetObjectForIUnknown(docData) is IVsTextLines lines
+                    ? cm.GetService<IVsEditorAdaptersFactoryService>().GetDocumentBuffer(lines)
+                    : null;
             }
             catch (Exception ex)
             {

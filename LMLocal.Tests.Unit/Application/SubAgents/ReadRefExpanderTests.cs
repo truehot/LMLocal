@@ -533,5 +533,211 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(result.UnresolvedRefs, Is.EqualTo(new[] { "@src\\Other.cs:-10" }));
             Assert.That(result.Content, Is.EqualTo("@src\\Other.cs:-10"));
         }
+
+        private static int CountBlocks(string content)
+            => content.Split(new[] { "````csharp\n" }, System.StringSplitOptions.None).Length - 1;
+
+        [Test]
+        public async Task Expand_ConsecutiveSingleLineMarkersOfOneFile_RendersOneBlock()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 80);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 72, 80, AbsolutePath));
+
+            var answer = string.Join("\n", Enumerable.Range(72, 9).Select(line => "@src\\Program.cs:" + line));
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(9));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(1));
+            Assert.That(result.Content, Does.StartWith("File: src\\Program.cs, lines 72-80\n````csharp\nline 72\n"));
+            Assert.That(result.Content, Does.EndWith("line 80\n````"));
+        }
+
+        [Test]
+        public async Task Expand_ConsecutiveMarkersWithListBullets_RendersOneBlock()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 80);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 72, 80, AbsolutePath));
+
+            var answer = string.Join("\n", Enumerable.Range(72, 9).Select(line => "- @src\\Program.cs:" + line));
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(answer, CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(9));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(1));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 72-80"));
+            Assert.That(result.Content, Does.EndWith("line 80\n````"));
+            Assert.That(result.Content, Does.Not.Contain("\n- "), "list bullets between grouped markers are dropped");
+        }
+
+        [Test]
+        public async Task Expand_MarkersWithGap_RendersSeparateBlocks()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 30);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 30, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:10\n@src\\Program.cs:20", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 10-10\n````csharp\nline 10\n"));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 20-20\n````csharp\nline 20\n"));
+        }
+
+        [Test]
+        public async Task Expand_MarkersInDescendingOrderWithGap_KeepAnswerOrder()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 30);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 30, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("- @src\\Program.cs:20\n- @src\\Program.cs:5", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            int first = result.Content.IndexOf("lines 20-20", System.StringComparison.Ordinal);
+            int second = result.Content.IndexOf("lines 5-5", System.StringComparison.Ordinal);
+            Assert.That(first, Is.GreaterThanOrEqualTo(0));
+            Assert.That(second, Is.GreaterThan(first), "blocks keep the order of the answer");
+            Assert.That(result.Content, Does.Contain("\n- File: src\\Program.cs, lines 5-5"), "the bullet of a separate item is kept");
+        }
+
+        [Test]
+        public async Task Expand_AdjacentMarkersInDescendingOrder_RendersOneBlock()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 30);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 30, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:21\n@src\\Program.cs:20", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(1));
+            Assert.That(result.Content, Does.StartWith("File: src\\Program.cs, lines 20-21\n````csharp\nline 20\nline 21\n"));
+        }
+
+        [Test]
+        public async Task Expand_MarkersOfDifferentFiles_RendersSeparateBlocks()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 10);
+            fileSystem.WriteAllBytesAsync(@"C:\sol\src\Other.cs", Encoding.UTF8.GetBytes("other 1\nother 2")).Wait();
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 10, AbsolutePath));
+            ledger.Add(new ReadRecord(@"src\Other.cs", 1, 2, @"C:\sol\src\Other.cs"));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:1\n@src\\Other.cs:1", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 1-1"));
+            Assert.That(result.Content, Does.Contain("File: src\\Other.cs, lines 1-1"));
+        }
+
+        [Test]
+        public async Task Expand_MarkersSeparatedByProse_RendersSeparateBlocks()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 20);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 20, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(
+                "@src\\Program.cs:1-5\nThe next range:\n@src\\Program.cs:6-10", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            Assert.That(result.Content, Does.Contain("The next range:"));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 1-5"));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 6-10"));
+        }
+
+        [Test]
+        public async Task Expand_MarkerWithAdjacentRanges_RendersOneBlock()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 30);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 30, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync("@src\\Program.cs:10-20,21-30", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(1));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(1));
+            Assert.That(result.Content, Does.StartWith("File: src\\Program.cs, lines 10-30\n````csharp\nline 10\n"));
+            Assert.That(result.Content, Does.EndWith("line 30\n````"));
+        }
+
+        [Test]
+        public async Task Expand_RepeatedMarker_SaysShownAbove()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 20);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 20, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(
+                "@src\\Program.cs:10-20\nAs noted earlier:\n@src\\Program.cs:10-20", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(0));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(1));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 10-20 (shown above)"));
+        }
+
+        [Test]
+        public async Task Expand_PartlyRepeatedMarker_RendersOnlyNewLines()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 30);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 30, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(
+                "@src\\Program.cs:10-20\nAs noted earlier:\n@src\\Program.cs:15-25", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 21-25\n````csharp\nline 21\n"));
+            Assert.That(result.Content, Does.EndWith("line 25\n````"));
+        }
+
+        [Test]
+        public async Task Expand_UnresolvedMarkerInsideRun_KeepsItAndSplitsTheGroup()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            WriteFile(fileSystem, 10);
+
+            var ledger = new ReadLedger();
+            ledger.Add(new ReadRecord(RelativePath, 1, 10, AbsolutePath));
+
+            var result = await CreateExpander(ledger, fileSystem).ExpandAsync(
+                "@src\\Program.cs:1\n@missing.cs:1\n@src\\Program.cs:2", CancellationToken.None);
+
+            Assert.That(result.ExpandedRefCount, Is.EqualTo(2));
+            Assert.That(result.UnresolvedRefCount, Is.EqualTo(1));
+            Assert.That(result.UnresolvedRefs, Is.EqualTo(new[] { "@missing.cs:1" }));
+            Assert.That(result.Content, Does.Contain("@missing.cs:1"));
+            Assert.That(CountBlocks(result.Content), Is.EqualTo(2));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 1-1"));
+            Assert.That(result.Content, Does.Contain("File: src\\Program.cs, lines 2-2"));
+        }
     }
 }

@@ -769,5 +769,38 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.Models[1].InputPricePerMillion, Is.EqualTo(2m));
         }
 
+        [Test]
+        public void ConvertOpenAiResponseToUnified_MaxInputTokens_UsedWhenContextLengthAbsent()
+        {
+            const string json = @"{""object"":""list"",""data"":[{""id"":""claude-sonnet-5-5"",""display_name"":""Claude Sonnet 5.5"",""max_input_tokens"":200000}]}";
+
+            var result = ModelResponseConverter.ConvertOpenAiResponseToUnified(json);
+
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Models.Count, Is.EqualTo(1));
+            Assert.That(result.Models[0].Name, Is.EqualTo("Claude Sonnet 5.5"));
+            Assert.That(result.Models[0].MaxTokens, Is.EqualTo(200000));
+            Assert.That(result.Models[0].SupportsMaxTokens, Is.True);
+        }
+
+        [Test]
+        public void ConvertOpenAiResponseToUnified_OtherContextFields_PrecedeMaxInputTokens()
+        {
+            var resp = new ListModelsResponse
+            {
+                Object = "list",
+                Data = new List<OpenAiModelInfo>
+                {
+                    new OpenAiModelInfo { Id = "both-length", ContextLength = 128000, MaxInputTokens = 200000 },
+                    new OpenAiModelInfo { Id = "both-window", ContextWindow = 256000, MaxInputTokens = 200000 }
+                }
+            };
+
+            var result = ModelResponseConverter.ConvertOpenAiResponseToUnified(JsonConvert.SerializeObject(resp));
+
+            Assert.That(result.Models[0].MaxTokens, Is.EqualTo(128000));
+            Assert.That(result.Models[1].MaxTokens, Is.EqualTo(256000));
+        }
+
     }
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -340,8 +340,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         {
             args = new List<string>();
 
-            object value;
-            if (!parameters.TryGetValue(ArgsParameter, out value) || ToolParameter.IsMissing(value))
+            if (!parameters.TryGetValue(ArgsParameter, out object value) || ToolParameter.IsMissing(value))
                 return null;
 
             if (value is string || (value is JValue single && single.Type == JTokenType.String))
@@ -475,15 +474,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private static bool HasValue(Dictionary<string, object> parameters, string name)
         {
-            object value;
-            if (!parameters.TryGetValue(name, out value) || value == null)
+            if (!parameters.TryGetValue(name, out object value) || value == null)
                 return false;
 
             if (value is JValue jValue)
                 return jValue.Type != JTokenType.Null && jValue.Type != JTokenType.Undefined;
 
-            string text = value as string;
-            return text == null || !string.IsNullOrWhiteSpace(text);
+            return !(value is string text) || !string.IsNullOrWhiteSpace(text);
         }
 
         /// <summary>True when the call carries at least one value, so an empty array does not count as arguments.</summary>
@@ -496,8 +493,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (value is string)
                 return true;
 
-            var items = value as IEnumerable;
-            if (items == null)
+            if (!(value is IEnumerable items))
                 return true;
 
             foreach (object item in items)

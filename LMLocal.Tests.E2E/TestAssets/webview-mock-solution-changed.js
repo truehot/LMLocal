@@ -7,6 +7,7 @@ const _timers = [];
 window._listeners = _listeners;
 window._mock_timers = _timers;
 window.__resetAction = null;
+window.__resetResult = true;
 window.__stopCalls = 0;
 window.__lastSessionCalls = 0;
 
@@ -65,7 +66,7 @@ const __mockBridge = {
     },
     ResetHistoryWithActionAsync: async (action) => {
         window.__resetAction = action;
-        return true;
+        return window.__resetResult;
     },
     CopyToClipboardAsync: async (text) => true,
     GetInstructionsAsync: async () => JSON.stringify({ tabs: [] }),

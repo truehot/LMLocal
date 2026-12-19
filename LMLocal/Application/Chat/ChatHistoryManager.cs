@@ -35,14 +35,14 @@ namespace LMLocal.Application.Chat
         IReadOnlyList<ChatMessage> GetHistoryCopy();
 
         /// <summary>
-        /// Atomically replaces history (summary + recent) only if size matches expectedSize, then persists the new session to disk.
+        /// Atomically replaces history (summary + recent) only if size matches expectedSize, then persists the new session to disk; the summary answer carries <paramref name="summaryModelId"/> as its model.
         /// </summary>
-        Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize);
+        Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize, string summaryModelId);
 
         /// <summary>
-        /// Replaces the in-memory history without touching persistence. The disk log keeps the full conversation.
+        /// Replaces the in-memory history when its size still matches <paramref name="expectedSize"/>; nothing is written to disk.
         /// </summary>
-        void ReplaceHistoryInMemory(IEnumerable<ChatMessage> messages);
+        bool ReplaceHistoryInMemory(IReadOnlyList<ChatMessage> messages, int expectedSize);
 
         /// <summary>
         /// Builds a message list for the current provider.
@@ -101,11 +101,8 @@ namespace LMLocal.Application.Chat
         /// </summary>
         void DiscardPendingAssistant();
 
-        /// <summary>
-        /// Reasoning text for the next assistant message committed to history (AddAssistantMessage, directly or through
-        /// SetPendingAssistant); null clears it. Kept in memory only.
-        /// </summary>
-        void SetNextAssistantReasoning(string reasoning);
+        /// <summary>Reasoning text and provider state for the next assistant message committed to history (AddAssistantMessage, directly or through SetPendingAssistant); null clears them. Kept in memory only.</summary>
+        void SetNextAssistantMetadata(string reasoning, ProviderState providerState);
 
         /// <summary>
         /// Clears history and starts a new session, carrying over the last completed step 1:1 (user message + assistant reply with text + tool calls/results in between).
@@ -170,6 +167,7 @@ namespace LMLocal.Application.Chat
         private IReadOnlyList<ToolCallRecord> _pendingAssistantToolCalls;
         private string _pendingAssistantModelId;
         private string _nextAssistantReasoning;
+        private ProviderState _nextAssistantProviderState;
 
         private string _chatDateLine;
 
@@ -357,7 +355,9 @@ namespace LMLocal.Application.Chat
             bool hasToolCalls = toolCalls?.Count > 0;
 
             string reasoning = _nextAssistantReasoning;
+            ProviderState providerState = _nextAssistantProviderState;
             _nextAssistantReasoning = null;
+            _nextAssistantProviderState = null;
 
             if (!hasContent && !hasToolCalls) return;
 
@@ -382,7 +382,8 @@ namespace LMLocal.Application.Chat
                 ToolCalls = toolCallObjects,
                 ModelId = modelId,
                 Timestamp = DateTime.UtcNow,
-                ReasoningContent = reasoning
+                ReasoningContent = reasoning,
+                ProviderState = providerState
             };
 
             lock (_lock)
@@ -402,41 +403,79 @@ namespace LMLocal.Application.Chat
             _pendingAssistantModelId = modelId;
         }
 
-        /// <summary>
-        /// Drops the queued assistant tool call without committing it.
-        /// </summary>
+        /// <summary>Drops the queued assistant state and the metadata of the next assistant message.</summary>
         public void DiscardPendingAssistant()
         {
             _pendingAssistantContent = null;
             _pendingAssistantToolCalls = null;
             _pendingAssistantModelId = null;
             _nextAssistantReasoning = null;
+            _nextAssistantProviderState = null;
         }
 
-        public void SetNextAssistantReasoning(string reasoning)
+        public void SetNextAssistantMetadata(string reasoning, ProviderState providerState)
         {
             _nextAssistantReasoning = string.IsNullOrEmpty(reasoning) ? null : reasoning;
+            _nextAssistantProviderState = providerState;
+        }
+
+        /// <summary>Replaces the in-memory history; unless <paramref name="keepProviderState"/> is set, messages with a provider state are stored as copies without it.</summary>
+        private void ReplaceHistoryLocked(IEnumerable<ChatMessage> messages, bool keepProviderState = false)
+        {
+            _history.Clear();
+
+            foreach (var message in messages)
+                _history.Add(keepProviderState || message?.ProviderState == null ? message : message.CopyWith(message.Content, message.ToolCalls));
+
+            InvalidateCacheLocked();
         }
 
         /// <summary>
         /// Replaces the in-memory history and writes it as a new session.
         /// </summary>
-        public async Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages)
+        public Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages)
+        {
+            return ReplaceHistoryWithNewSessionAsync(messages, keepProviderState: false);
+        }
+
+        /// <summary>
+        /// Replaces the in-memory history under the lock when its size still matches <paramref name="expectedSize"/>; the persisted session is left untouched.
+        /// </summary>
+        public bool ReplaceHistoryInMemory(IReadOnlyList<ChatMessage> messages, int expectedSize)
+        {
+            if (messages == null)
+                return false;
+
+            var replacement = new List<ChatMessage>(messages.Count);
+            foreach (var message in messages)
+            {
+                if (message != null)
+                    replacement.Add(message);
+            }
+
+            lock (_lock)
+            {
+                if (_history.Count != expectedSize)
+                    return false;
+
+                ReplaceHistoryLocked(replacement);
+            }
+
+            return true;
+        }
+
+        /// <summary>Replaces the in-memory history and writes it as a new session, with or without the provider state of the messages.</summary>
+        private async Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages, bool keepProviderState)
         {
             var replacement = messages == null
                 ? new List<ChatMessage>()
                 : messages.Where(m => m != null).ToList();
 
-            _pendingAssistantContent = null;
-            _pendingAssistantToolCalls = null;
-            _pendingAssistantModelId = null;
-            _nextAssistantReasoning = null;
+            DiscardPendingAssistant();
 
             lock (_lock)
             {
-                _history.Clear();
-                _history.AddRange(replacement);
-                InvalidateCacheLocked();
+                ReplaceHistoryLocked(replacement, keepProviderState);
             }
 
             return await _persistence.StartSessionWithMessagesAsync(replacement, CancellationToken.None).ConfigureAwait(false);
@@ -466,7 +505,7 @@ namespace LMLocal.Application.Chat
                 truncated = _history.GetRange(0, lastUserIndex + (keepUserMessage ? 1 : 0));
             }
 
-            if (!await ReplaceHistoryWithNewSessionAsync(truncated).ConfigureAwait(false))
+            if (!await ReplaceHistoryWithNewSessionAsync(truncated, keepProviderState: true).ConfigureAwait(false))
                 InternalLogger.Warn("ChatHistoryManager: the replaced history was not written to the chat log");
 
             return TruncateLastExchangeOutcome.Replaced;
@@ -512,9 +551,7 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public void DiscardLastAssistantFromFailedRound()
         {
-            _pendingAssistantContent = null;
-            _pendingAssistantToolCalls = null;
-            _nextAssistantReasoning = null;
+            DiscardPendingAssistant();
 
             lock (_lock)
             {
@@ -538,9 +575,7 @@ namespace LMLocal.Application.Chat
             if (_pendingAssistantToolCalls?.Count > 0)
             {
                 AddAssistantMessage(_pendingAssistantContent, _pendingAssistantToolCalls, _pendingAssistantModelId);
-                _pendingAssistantContent = null;
-                _pendingAssistantToolCalls = null;
-                _pendingAssistantModelId = null;
+                DiscardPendingAssistant();
             }
 
             if (messages == null) return;
@@ -583,15 +618,11 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private void ClearInMemory()
         {
-            _pendingAssistantContent = null;
-            _pendingAssistantToolCalls = null;
-            _pendingAssistantModelId = null;
-            _nextAssistantReasoning = null;
+            DiscardPendingAssistant();
 
             lock (_lock)
             {
-                _history.Clear();
-                InvalidateCacheLocked();
+                ReplaceHistoryLocked(new List<ChatMessage>());
             }
         }
 
@@ -610,8 +641,7 @@ namespace LMLocal.Application.Chat
             {
                 lock (_lock)
                 {
-                    _history.AddRange(list);
-                    InvalidateCacheLocked();
+                    ReplaceHistoryLocked(list);
                 }
             }
 
@@ -639,8 +669,7 @@ namespace LMLocal.Application.Chat
             {
                 lock (_lock)
                 {
-                    _history.AddRange(historyFragment);
-                    InvalidateCacheLocked();
+                    ReplaceHistoryLocked(historyFragment);
                 }
             }
 
@@ -717,8 +746,7 @@ namespace LMLocal.Application.Chat
             {
                 lock (_lock)
                 {
-                    _history.AddRange(consolidatedFragment);
-                    InvalidateCacheLocked();
+                    ReplaceHistoryLocked(consolidatedFragment);
                 }
             }
 
@@ -773,14 +801,14 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Atomically replaces history (summary + recent) only if the current size matches expectedSize, then persists it as a new session.
+        /// Atomically replaces history (summary + recent) only if the current size matches expectedSize, then persists it as a new session; the summary answer carries <paramref name="summaryModelId"/> as its model.
         /// </summary>
-        public async Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize)
+        public async Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize, string summaryModelId)
         {
             List<ChatMessage> newHistory;
             lock (_lock)
             {
-                if (!TryReplaceHistoryLocked(summary, recent, expectedSize, out newHistory))
+                if (!TryReplaceHistoryLocked(summary, recent, expectedSize, summaryModelId, out newHistory))
                     return false;
             }
 
@@ -789,31 +817,9 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Replaces the in-memory history without touching persistence. The disk log keeps the full conversation.
-        /// </summary>
-        public void ReplaceHistoryInMemory(IEnumerable<ChatMessage> messages)
-        {
-            var replacement = messages == null
-                ? new List<ChatMessage>()
-                : messages.Where(m => m != null).ToList();
-
-            _pendingAssistantContent = null;
-            _pendingAssistantToolCalls = null;
-            _pendingAssistantModelId = null;
-            _nextAssistantReasoning = null;
-
-            lock (_lock)
-            {
-                _history.Clear();
-                _history.AddRange(replacement);
-                InvalidateCacheLocked();
-            }
-        }
-
-        /// <summary>
         /// Builds the replacement message list and swaps it into the in-memory history under the lock.
         /// </summary>
-        private bool TryReplaceHistoryLocked(string summary, IEnumerable<ChatMessage> recent, int expectedSize, out List<ChatMessage> newHistory)
+        private bool TryReplaceHistoryLocked(string summary, IEnumerable<ChatMessage> recent, int expectedSize, string summaryModelId, out List<ChatMessage> newHistory)
         {
             newHistory = null;
 
@@ -825,16 +831,14 @@ namespace LMLocal.Application.Chat
             {
                 DateTime now = DateTime.UtcNow;
                 newHistory.Add(new ChatMessage("user", "Provide a brief summary of our previous session to continue.") { Timestamp = now });
-                newHistory.Add(new ChatMessage("assistant", summary) { Timestamp = now });
+                newHistory.Add(new ChatMessage("assistant", summary) { Timestamp = now, ModelId = summaryModelId });
             }
             if (recent != null)
             {
                 newHistory.AddRange(recent);
             }
 
-            _history.Clear();
-            _history.AddRange(newHistory);
-            InvalidateCacheLocked();
+            ReplaceHistoryLocked(newHistory);
             return true;
         }
 
@@ -953,8 +957,7 @@ namespace LMLocal.Application.Chat
                 if (_history.Count > 0)
                     return;
 
-                _history.AddRange(messages);
-                InvalidateCacheLocked();
+                ReplaceHistoryLocked(messages);
             }
         }
 
@@ -1075,18 +1078,13 @@ namespace LMLocal.Application.Chat
 
             if (messages.Count > 0)
             {
-                _pendingAssistantContent = null;
-                _pendingAssistantToolCalls = null;
-                _pendingAssistantModelId = null;
-                _nextAssistantReasoning = null;
+                DiscardPendingAssistant();
                 _chatDateLine = null;
                 ResetProjectInstructions();
 
                 lock (_lock)
                 {
-                    _history.Clear();
-                    _history.AddRange(messages);
-                    InvalidateCacheLocked();
+                    ReplaceHistoryLocked(messages);
                 }
 
                 await _persistence.StartSessionWithMessagesAsync(messages, CancellationToken.None).ConfigureAwait(false);

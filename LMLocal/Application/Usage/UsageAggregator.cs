@@ -269,9 +269,7 @@ namespace LMLocal.Application.Usage
                 SolutionIdentity identity = solutions.Resolve(ToSolutionReference(record));
                 string key = identity != null ? identity.Key : NoSolutionKey;
 
-                UsageSolutionRow row;
-
-                if (!byKey.TryGetValue(key, out row))
+                if (!byKey.TryGetValue(key, out UsageSolutionRow row))
                 {
                     row = new UsageSolutionRow { Name = identity?.Name, Path = identity?.Path, Folder = identity?.Folder };
                     byKey.Add(key, row);

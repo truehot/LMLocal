@@ -268,7 +268,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
-        public async Task CompactIfNeededAsync_NoToSummarize_DoesNothing()
+        public async Task PrepareAfterAnswerAsync_NothingToSummarize_DoesNothing()
         {
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
@@ -281,7 +281,9 @@ namespace LMLocal.Tests.Unit.Infrastructure
             mockActiveModelContext.SetupGet(a => a.MaxContextLength).Returns(1000);
             var compactor = new HistoryCompactor(history, fakeClient, mockSettings.Object, mockActiveModelContext.Object);
 
-            await compactor.CompactIfNeededAsync(null, CancellationToken.None);
+            var plan = await compactor.PrepareAfterAnswerAsync(null, CancellationToken.None);
+
+            Assert.That(plan, Is.Null);
         }
 
         private class DummyClient : IOpenApiAdapter
@@ -291,8 +293,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null) => Task.FromResult(string.Empty);
             public Task<StreamingResponse> SendChatStreamingAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken) => throw new NotImplementedException();
             public Task<StreamingResponse> SendChatStreamingAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken) => throw new NotImplementedException();
-            public Task<SendChatResponse> SendChatAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken) => Task.FromResult<SendChatResponse>(null);
-            public Task<SendChatResponse> SendChatAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken) => Task.FromResult<SendChatResponse>(null);
+            public Task<ChatCompletionResult> SendChatAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken) => Task.FromResult<ChatCompletionResult>(null);
+            public Task<ChatCompletionResult> SendChatAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken) => Task.FromResult<ChatCompletionResult>(null);
             public Task<string> SendCompletionAsync(CompletionContext context, CancellationToken cancellationToken) => Task.FromResult(string.Empty);
         }
 
@@ -319,7 +321,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolQueueProvider = new Mock<IToolQueueProvider>().Object;
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
-            var lm = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var lm = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
 
             var ex = Assert.ThrowsAsync<ApiException>(async () =>
                 await lm.ListModelsRawAsync("/v1/models", null, null, CancellationToken.None));
@@ -338,7 +340,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolQueueProvider = new Mock<IToolQueueProvider>().Object;
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
-            var lm = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var lm = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
             var cts = new CancellationTokenSource(50);
             Assert.ThrowsAsync<TaskCanceledException>(async () => await lm.SendChatAsync(new MessageContext(new List<ChatMessage>()), new ModelContext("test"), cts.Token));
         }

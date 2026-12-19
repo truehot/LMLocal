@@ -71,11 +71,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
             return config;
         }
 
-        private void SetupGetAsync(SubAgentsConfig config)
+        private void SetupGetAsync(SubAgentsConfig config, SubAgentsConfig raw = null)
         {
             _configManagerMock
-                .Setup(m => m.GetAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(config);
+                .Setup(m => m.GetForDialogAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SubAgentsDialogSnapshot { Effective = config, Raw = raw ?? config });
         }
 
         private static async Task<SubAgentsUpdateResponse> UpdateAsync(SubAgentsController controller, string json)
@@ -120,7 +120,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public async Task GetSubAgentsAsync_WhenManagerThrows_ReturnsSuccessFalseWithError()
         {
             _configManagerMock
-                .Setup(m => m.GetAsync(It.IsAny<CancellationToken>()))
+                .Setup(m => m.GetForDialogAsync(It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("file not found"));
 
             var json = await _controller.GetSubAgentsAsync();
@@ -425,6 +425,101 @@ namespace LMLocal.Tests.Unit.Infrastructure
                     It.IsAny<CancellationToken>(),
                     It.IsAny<SubAgentDefaults>(),
                     null),
+                Times.Once);
+        }
+
+        // =========================================================================
+        // Per-agent provider sets
+        // =========================================================================
+
+        [Test]
+        public async Task GetSubAgentsAsync_ReportsOwnProvider_FromRawConfig()
+        {
+            var raw = new SubAgentsConfig
+            {
+                ProviderType = "lmstudio",
+                CustomBaseUrl = "http://localhost:1234",
+                Model = "root-model"
+            };
+            raw.Agents.Add(new SubAgentDefinition
+            {
+                Id = "researcher",
+                Description = "A",
+                ProviderType = "deepseek",
+                CustomBaseUrl = "https://api.deepseek.com",
+                Model = "deepseek-chat",
+                Enabled = true
+            });
+            raw.Agents.Add(new SubAgentDefinition { Id = "coder", Description = "B", Enabled = true });
+
+            var effective = raw.Clone();
+            effective.ApplyDefaults();
+            SetupGetAsync(effective, raw);
+
+            var response = (await _controller.GetSubAgentsAsync()).FromJson<SubAgentsListResponse>();
+
+            Assert.That(response.Agents.Single(a => a.Id == "researcher").OwnProvider, Is.True);
+            Assert.That(response.Agents.Single(a => a.Id == "coder").OwnProvider, Is.False);
+            Assert.That(response.Agents.Single(a => a.Id == "coder").ProviderType, Is.EqualTo("lmstudio"));
+        }
+
+        [Test]
+        public async Task GetSubAgentsAsync_ReturnsRootDefaults_WithoutApiKey()
+        {
+            var config = new SubAgentsConfig
+            {
+                ProviderType = "openai",
+                CustomBaseUrl = "https://api.openai.com",
+                CustomApiKey = "root-key",
+                Model = "root-model"
+            };
+            config.Agents.Add(new SubAgentDefinition { Id = "coder", Description = "B", Enabled = true });
+
+            SetupGetAsync(config, config);
+
+            var json = await _controller.GetSubAgentsAsync();
+
+            Assert.That(json, Does.Not.Contain("root-key"), "the root api key must never reach the dialog");
+
+            var response = json.FromJson<SubAgentsListResponse>();
+            Assert.That(response.Defaults, Is.Not.Null);
+            Assert.That(response.Defaults.ProviderType, Is.EqualTo("openai"));
+            Assert.That(response.Defaults.CustomBaseUrl, Is.EqualTo("https://api.openai.com"));
+            Assert.That(response.Defaults.Model, Is.EqualTo("root-model"));
+        }
+
+        [Test]
+        public async Task GetSubAgentsAsync_RootWithoutProviderType_DefaultsLmstudio()
+        {
+            var config = new SubAgentsConfig { CustomBaseUrl = "http://localhost:1234", Model = "root-model" };
+
+            SetupGetAsync(config, config);
+
+            var response = (await _controller.GetSubAgentsAsync()).FromJson<SubAgentsListResponse>();
+
+            Assert.That(response.Defaults.ProviderType, Is.EqualTo("lmstudio"));
+        }
+
+        [Test]
+        public async Task UpdateSubAgentsAsync_PassesAgentOverrideAndReset_ToManager()
+        {
+            var json = "{\"agents\":[{\"id\":\"researcher\",\"enabled\":true,\"resetProvider\":true},"
+                + "{\"id\":\"coder\",\"enabled\":true,\"providerType\":\"openai\",\"model\":\"gpt-4o\",\"customBaseUrl\":\"https://api.openai.com\",\"customApiKey\":\"agent-key\"}]}";
+
+            var result = await UpdateAsync(_controller, json);
+
+            Assert.That(result.Success, Is.True);
+            _configManagerMock.Verify(
+                m => m.UpdateEnabledFlagsAsync(
+                    It.Is<IReadOnlyList<SubAgentEnabledFlag>>(flags =>
+                        flags.Count == 2 &&
+                        flags[0].Id == "researcher" && flags[0].ResetProvider &&
+                        flags[1].Id == "coder" && flags[1].ProviderType == "openai" &&
+                        flags[1].Model == "gpt-4o" && flags[1].CustomBaseUrl == "https://api.openai.com" &&
+                        flags[1].CustomApiKey == "agent-key"),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<SubAgentDefaults>(),
+                    It.IsAny<IReadOnlyList<SubAgentEnabledFlag>>()),
                 Times.Once);
         }
     }

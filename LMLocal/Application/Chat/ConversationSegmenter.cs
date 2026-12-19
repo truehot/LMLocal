@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 
 namespace LMLocal.Application.Chat
@@ -54,6 +56,53 @@ namespace LMLocal.Application.Chat
             }
 
             return -1;
+        }
+
+        /// <summary>
+        /// Index of the first user message at or after <paramref name="minIndex"/> whose remainder (the message itself and everything after it) fits; falls back to the last user message, or -1 when no cut leaves a remainder that fits or the only candidate is the first message.
+        /// </summary>
+        public static int FindSummaryCut(IReadOnlyList<ChatMessage> messages, int minIndex, Func<int, bool> tailFits)
+        {
+            if (messages == null || messages.Count == 0 || tailFits == null)
+                return -1;
+
+            int start = Math.Max(0, Math.Min(minIndex, messages.Count));
+
+            for (int i = start; i < messages.Count; i++)
+            {
+                if (!IsSummaryCutCandidate(messages[i]))
+                    continue;
+
+                if (tailFits(i))
+                    return i;
+            }
+
+            int lastUser = -1;
+            for (int i = messages.Count - 1; i >= 0; i--)
+            {
+                if (IsSummaryCutCandidate(messages[i]))
+                {
+                    lastUser = i;
+                    break;
+                }
+            }
+
+            if (lastUser <= 0 || lastUser >= start)
+                return -1;
+
+            return tailFits(lastUser) ? lastUser : -1;
+        }
+
+        /// <summary>
+        /// True when the message can open the remainder of a summary: a real user prompt, not a service text the app wrote.
+        /// </summary>
+        private static bool IsSummaryCutCandidate(ChatMessage message)
+        {
+            if (message?.Role != "user")
+                return false;
+
+            string text = ContentTextExtractor.ExtractTextContent(message.Content)?.Trim();
+            return !ChatMessagePlaceholders.IsServiceText(text);
         }
 
         /// <summary>

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Core.Models;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using LMLocal.Infrastructure.Streaming;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -96,7 +97,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())))
             {
-                return await processor.ProcessStreamAsync(stream, CancellationToken.None,
+                return await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None,
                     async (chunk, stats) => { await Task.CompletedTask; }, batchIntervalMs: 1);
             }
         }

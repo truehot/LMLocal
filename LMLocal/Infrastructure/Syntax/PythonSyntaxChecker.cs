@@ -59,9 +59,7 @@ namespace LMLocal.Infrastructure.Syntax
             if (string.IsNullOrEmpty(sourceCode))
                 return true;
 
-            PythonExecutable python;
-            string locateError;
-            if (!_locator.TryLocateGlobal(out python, out locateError))
+            if (!_locator.TryLocateGlobal(out PythonExecutable python, out string locateError))
             {
                 if (System.Threading.Interlocked.Exchange(ref _missingInterpreterWarned, 1) == 0)
                     InternalLogger.Warn($"PythonSyntaxChecker: {locateError} Python syntax is not checked until an interpreter is available.");
@@ -157,8 +155,7 @@ namespace LMLocal.Infrastructure.Syntax
             if (token == null || token.Type == JTokenType.Null)
                 return fallback;
 
-            int value;
-            return token.Type == JTokenType.Integer && TryRead(token, out value) && value > 0 ? value : fallback;
+            return token.Type == JTokenType.Integer && TryRead(token, out int value) && value > 0 ? value : fallback;
         }
 
         private static bool TryRead(JToken token, out int value)

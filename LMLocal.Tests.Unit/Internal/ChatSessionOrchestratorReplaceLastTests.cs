@@ -62,7 +62,6 @@ namespace LMLocal.Tests.Unit.Internal
                         }
                     });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
         }
 
         private ChatSessionOrchestrator CreateOrchestrator()

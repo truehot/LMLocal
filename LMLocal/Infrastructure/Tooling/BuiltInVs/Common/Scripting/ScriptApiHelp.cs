@@ -231,7 +231,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             text.AppendLine();
             text.AppendLine("Json.Parse reads one value (depth up to " + Count(JsonMaxDepth) + ") and keeps dates as strings, so a log line is compared as text; Json.ParseLines reads JSON Lines and names the broken line.");
             text.AppendLine("Navigate with indexers, Value<T>(), Children(), Properties() and SelectToken; Csv.Parse returns rows of fields and understands quotes, doubled quotes and line breaks inside a quoted field.");
-            text.AppendLine("XML: XDocument.Parse and XElement.Parse with LINQ to XML (elements, attributes, Descendants, Value).");
+            text.AppendLine("XML: XDocument.Parse and XElement.Parse with LINQ to XML (elements, attributes, Descendants, Value); if a root has xmlns, match Name.LocalName or prefix Root.GetDefaultNamespace().");
             text.AppendLine("Use instead of: File.ReadAllText -> Solution.ReadAllText; File.ReadAllLines -> Solution.ReadAllLines; JToken.Parse -> Json.Parse; JsonConvert.DeserializeObject -> Json.Parse + navigation; XDocument.Load -> Solution.ReadAllText + XDocument.Parse.");
             text.AppendLine("Not available: JsonConvert, JsonSerializer, XDocument.Load and its Save, System.IO.File and Directory, streams and readers.");
             return text.ToString().TrimEnd();

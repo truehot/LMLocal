@@ -1,37 +1,27 @@
 using System;
 using System.Collections.Generic;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Requests;
-using LMLocal.Application.Abstractions.Ports;
-using LMLocal.Infrastructure.Tooling;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Moq;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit.Infrastructure
 {
     [TestFixture]
-    public class ApiRequestBuilderTests
+    public class ChatCompletionsRequestBuilderTests
     {
-        private Mock<ISettingsManager> _mockSettings;
-        private Mock<IToolQueueProvider> _mockToolQueueProvider;
-
-        [SetUp]
-        public void SetUp()
+        private static ChatCompletionsRequestBuilder CreateBuilder()
         {
-            _mockSettings = new Mock<ISettingsManager>();
-            _mockSettings.Setup(s => s.Current).Returns(new AppSettings());
-            _mockToolQueueProvider = new Mock<IToolQueueProvider>();
-            _mockToolQueueProvider
-                .Setup(p => p.GetMainQueue())
-                .Returns(ToolQueue.Main(new List<ToolDefinition>()));
+            return new ChatCompletionsRequestBuilder();
         }
 
-        private ApiRequestBuilder CreateBuilder()
+        private static IReadOnlyList<ToolDefinition> Tools(params string[] names)
         {
-            return new ApiRequestBuilder(_mockSettings.Object, _mockToolQueueProvider.Object);
+            var tools = new List<ToolDefinition>();
+            foreach (var name in names)
+                tools.Add(new ToolDefinition { Name = name });
+            return tools;
         }
 
         [Test]
@@ -40,7 +30,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var builder = CreateBuilder();
 
             Assert.That(
-                () => builder.BuildRequest(null, new ModelContext("m"), true),
+                () => builder.BuildRequest(null, new ModelContext("m"), true, null),
                 Throws.ArgumentNullException);
         }
 
@@ -50,17 +40,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var builder = CreateBuilder();
 
             Assert.That(
-                () => builder.BuildRequest(new MessageContext(new ChatMessage[0]), null, true),
+                () => builder.BuildRequest(new MessageContext(new ChatMessage[0]), null, true, null),
                 Throws.ArgumentNullException);
-        }
-
-        private void EnableMainTools(params string[] names)
-        {
-            _mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableAiTools = true });
-            var definitions = new List<ToolDefinition>();
-            foreach (var name in names)
-                definitions.Add(new ToolDefinition { Name = name });
-            _mockToolQueueProvider.Setup(p => p.GetMainQueue()).Returns(ToolQueue.Main(definitions));
         }
 
         private static MessageContext ReasoningHistory(out ChatMessage assistant)
@@ -72,11 +53,10 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void ReasoningEcho_WithTools_KeepsFieldAndCountsChars()
         {
-            EnableMainTools("read_file_lines");
             var builder = CreateBuilder();
             var mc = ReasoningHistory(out ChatMessage assistant);
 
-            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false);
+            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, Tools("read_file_lines"));
 
             Assert.That(JObject.Parse(JsonConvert.SerializeObject(request))["messages"][1]["reasoning_content"].Value<string>(), Is.EqualTo("think"));
             Assert.That(request.ReasoningEchoChars, Is.EqualTo(5));
@@ -88,49 +68,34 @@ namespace LMLocal.Tests.Unit.Infrastructure
         [Test]
         public void ReasoningEcho_ProfileOptOut_NoFieldNoChars()
         {
-            EnableMainTools("read_file_lines");
             var builder = CreateBuilder();
             var mc = ReasoningHistory(out _);
 
-            var request = builder.BuildRequest(mc, new ModelContext("m"), stream: false);
+            var request = builder.BuildRequest(mc, new ModelContext("m"), stream: false, Tools("read_file_lines"));
 
             Assert.That(JsonConvert.SerializeObject(request), Does.Not.Contain("reasoning_content"));
             Assert.That(request.ReasoningEchoChars, Is.EqualTo(0));
         }
 
         [Test]
-        public void ReasoningEcho_UseToolsFalse_NoField()
+        public void ReasoningEcho_NoTools_NoField()
         {
-            EnableMainTools("read_file_lines");
             var builder = CreateBuilder();
             var mc = ReasoningHistory(out _);
 
-            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, useTools: false);
+            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, null);
 
             Assert.That(JsonConvert.SerializeObject(request), Does.Not.Contain("reasoning_content"));
             Assert.That(request.ReasoningEchoChars, Is.EqualTo(0));
         }
 
         [Test]
-        public void ReasoningEcho_EmptyToolQueue_NoField()
-        {
-            EnableMainTools();
-            var builder = CreateBuilder();
-            var mc = ReasoningHistory(out _);
-
-            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false);
-
-            Assert.That(JsonConvert.SerializeObject(request), Does.Not.Contain("reasoning_content"));
-            Assert.That(request.ReasoningEchoChars, Is.EqualTo(0));
-        }
-
-        [Test]
-        public void ReasoningEcho_ExplicitToolsEmpty_NoField()
+        public void ReasoningEcho_EmptyTools_NoField()
         {
             var builder = CreateBuilder();
             var mc = ReasoningHistory(out _);
 
-            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, new List<ToolDefinition>());
+            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, Tools());
 
             Assert.That(JsonConvert.SerializeObject(request), Does.Not.Contain("reasoning_content"));
             Assert.That(request.ReasoningEchoChars, Is.EqualTo(0));
@@ -141,9 +106,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             var builder = CreateBuilder();
             var mc = ReasoningHistory(out _);
-            var tools = new List<ToolDefinition> { new ToolDefinition { Name = "read_file_lines" } };
 
-            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, tools);
+            var request = builder.BuildRequest(mc, new ModelContext("m", echoReasoning: true), stream: false, Tools("read_file_lines"));
 
             Assert.That(JObject.Parse(JsonConvert.SerializeObject(request))["messages"][1]["reasoning_content"].Value<string>(), Is.EqualTo("think"));
             Assert.That(request.ReasoningEchoChars, Is.EqualTo(5));
@@ -155,7 +119,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var builder = CreateBuilder();
             var mc = new MessageContext(new ChatMessage[0]);
 
-            var result = builder.BuildRequest(mc, new ModelContext("gemini-pro"), stream: false);
+            var result = builder.BuildRequest(mc, new ModelContext("gemini-pro"), stream: false, null);
 
             Assert.That(result.Model, Is.EqualTo("gemini-pro"));
         }
@@ -170,7 +134,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 new ChatMessage("assistant", "hi")
             });
 
-            var result = builder.BuildRequest(mc, new ModelContext("m"), stream: false);
+            var result = builder.BuildRequest(mc, new ModelContext("m"), stream: false, null);
 
             Assert.That(result.Messages.Count, Is.EqualTo(2));
             Assert.That(result.Messages[0].Role, Is.EqualTo("user"));
@@ -185,7 +149,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var result = builder.BuildRequest(
                 new MessageContext(new ChatMessage[0]),
                 new ModelContext("m"),
-                stream: true);
+                stream: true,
+                null);
 
             Assert.That(result.Stream, Is.True);
             Assert.That(result.StreamOptions, Is.Not.Null);
@@ -200,71 +165,17 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var result = builder.BuildRequest(
                 new MessageContext(new ChatMessage[0]),
                 new ModelContext("m"),
-                stream: false);
+                stream: false,
+                null);
 
             Assert.That(result.StreamOptions, Is.Null);
-        }
-
-        [Test]
-        public void BuildRequest_ToolsDisabled_NoToolsInRequest()
-        {
-            _mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableAiTools = false });
-            var builder = CreateBuilder();
-
-            var result = builder.BuildRequest(
-                new MessageContext(new ChatMessage[0]),
-                new ModelContext("m"),
-                stream: false,
-                useTools: true);
-
-            Assert.That(result.Tools, Is.Null);
-            _mockToolQueueProvider.Verify(p => p.GetMainQueue(), Times.Never);
-        }
-
-        [Test]
-        public void BuildRequest_UseToolsFalse_NoToolsEvenWhenEnabled()
-        {
-            _mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableAiTools = true });
-            var builder = CreateBuilder();
-
-            var result = builder.BuildRequest(
-                new MessageContext(new ChatMessage[0]),
-                new ModelContext("m"),
-                stream: false,
-                useTools: false);
-
-            Assert.That(result.Tools, Is.Null);
-            _mockToolQueueProvider.Verify(p => p.GetMainQueue(), Times.Never);
-        }
-
-        [Test]
-        public void BuildRequest_MainQueueTools_AddedWhenEnabled()
-        {
-            _mockSettings.Setup(s => s.Current).Returns(new AppSettings { EnableAiTools = true });
-            _mockToolQueueProvider
-                .Setup(p => p.GetMainQueue())
-                .Returns(ToolQueue.Main(new List<ToolDefinition> { new ToolDefinition { Name = "read_file_lines" } }));
-            var builder = CreateBuilder();
-
-            var result = builder.BuildRequest(
-                new MessageContext(new ChatMessage[0]),
-                new ModelContext("m"),
-                stream: false,
-                useTools: true);
-
-            Assert.That(result.Tools, Is.Not.Null);
-            Assert.That(result.Tools.Count, Is.EqualTo(1));
         }
 
         [Test]
         public void BuildRequest_ExplicitTools_AddsTools()
         {
             var builder = CreateBuilder();
-            var tools = new List<ToolDefinition>
-            {
-                new ToolDefinition { Name = "read_file_lines" },
-                new ToolDefinition { Name = "search_file_content" }
-            };
+            var tools = Tools("read_file_lines", "search_file_content");
 
             var result = builder.BuildRequest(
                 new MessageContext(new ChatMessage[0]),
@@ -289,7 +200,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 frequencyPenalty: 0.3,
                 reasoning: "high");
 
-            var result = builder.BuildRequest(new MessageContext(new ChatMessage[0]), model, stream: false);
+            var result = builder.BuildRequest(new MessageContext(new ChatMessage[0]), model, stream: false, null);
 
             Assert.That(result.Temperature, Is.EqualTo(0.7));
             Assert.That(result.TopP, Is.EqualTo(0.9));
@@ -319,7 +230,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolCalls = new List<ChatToolCall> { ExtraContentToolCall("sigA") };
             var chatMessage = new ChatMessage("assistant", null) { ToolCalls = toolCalls };
 
-            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("m"), stream: false);
+            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("m"), stream: false, null);
 
             Assert.That(JToken.DeepEquals(
                 JToken.Parse("{\"google\":{\"thought_signature\":\"sigA\"}}"),
@@ -333,7 +244,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolCalls = new List<ChatToolCall> { ExtraContentToolCall("sigA") };
             var chatMessage = new ChatMessage("assistant", null) { ToolCalls = toolCalls };
 
-            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("gemini-pro"), stream: false);
+            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("gemini-pro"), stream: false, null);
             var json = JsonConvert.SerializeObject(result);
 
             Assert.That(json, Does.Contain("\"extra_content\":{\"google\":{\"thought_signature\":\"sigA\"}}"));
@@ -354,7 +265,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             };
             var chatMessage = new ChatMessage("assistant", null) { ToolCalls = toolCalls };
 
-            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("openai-model"), stream: false);
+            var result = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("openai-model"), stream: false, null);
             var json = JsonConvert.SerializeObject(result);
 
             Assert.That(json, Does.Not.Contain("extra_content"));
@@ -389,7 +300,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 }
             };
 
-            var request = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("m"), stream: false);
+            var request = builder.BuildRequest(new MessageContext(new[] { chatMessage }), new ModelContext("m"), stream: false, null);
             var body = JObject.Parse(JsonConvert.SerializeObject(request));
 
             var expected = JToken.Parse(@"{

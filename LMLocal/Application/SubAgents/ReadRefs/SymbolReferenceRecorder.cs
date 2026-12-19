@@ -28,7 +28,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                 {
                     if (reference == null || string.IsNullOrEmpty(reference.FilePath))
                         continue;
-                    ledger.Add(new SearchRecord(reference.FilePath, reference.LineNumber, reference.LineText));
+                    ledger.Add(new SearchRecord(reference.FilePath, reference.LineNumber, reference.LineText, reference.AbsolutePath));
                     recorded++;
                 }
             }
@@ -54,7 +54,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                         var path = string.IsNullOrEmpty(reference.FilePath) ? group.FilePath : reference.FilePath;
                         if (string.IsNullOrEmpty(path))
                             continue;
-                        ledger.Add(new SearchRecord(path, reference.LineNumber, reference.LineText));
+                        ledger.Add(new SearchRecord(path, reference.LineNumber, reference.LineText, reference.AbsolutePath));
                         recorded++;
                     }
                 }
@@ -71,7 +71,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             {
                 if (definition == null || string.IsNullOrEmpty(definition.FilePath) || string.IsNullOrEmpty(definition.LineText))
                     continue;
-                ledger.Add(new SearchRecord(definition.FilePath, definition.Line, definition.LineText));
+                ledger.Add(new SearchRecord(definition.FilePath, definition.Line, definition.LineText, definition.AbsolutePath));
                 recorded++;
             }
             return recorded;

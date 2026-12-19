@@ -150,6 +150,96 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(request.ExcludedAgentNames, Is.SameAs(excluded));
         }
 
+        private static SubAgentsConfig ConfigWithAgent(SubAgentDefinition agent)
+        {
+            var config = new SubAgentsConfig
+            {
+                ProviderType = "openai",
+                CustomBaseUrl = "https://api.openai.com",
+                CustomApiKey = "root-key",
+                Model = "root-model"
+            };
+            config.Agents.Add(agent);
+            config.ApplyDefaults();
+            return config;
+        }
+
+        [Test]
+        public void Create_OwnProviderType_RootKeyNotUsed()
+        {
+            var config = ConfigWithAgent(new SubAgentDefinition
+            {
+                Id = "a",
+                Description = "d",
+                ProviderType = "deepseek",
+                CustomBaseUrl = "https://api.deepseek.com",
+                Model = "deepseek-chat"
+            });
+
+            var request = SubAgentRunRequestFactory.Create(config.Agents[0], new SubAgentRunRequestOptions { RootDefaults = config });
+
+            Assert.That(config.Agents[0].OwnProvider, Is.True);
+            Assert.That(request.ProviderType, Is.EqualTo("deepseek"));
+            Assert.That(request.BaseUrl, Is.EqualTo("https://api.deepseek.com"));
+            Assert.That(request.ApiKey, Is.Not.EqualTo("root-key"));
+            Assert.That(request.ApiKey, Is.EqualTo(string.Empty));
+        }
+
+        [Test]
+        public void Create_OwnProviderType_RootModelNotUsed()
+        {
+            var config = ConfigWithAgent(new SubAgentDefinition
+            {
+                Id = "a",
+                Description = "d",
+                ProviderType = "deepseek",
+                CustomBaseUrl = "https://api.deepseek.com"
+            });
+
+            var request = SubAgentRunRequestFactory.Create(config.Agents[0], new SubAgentRunRequestOptions { RootDefaults = config });
+
+            Assert.That(config.Agents[0].Model, Is.Null);
+            Assert.That(request.Model, Is.Null);
+        }
+
+        [Test]
+        public void Create_OwnProviderType_NoKey_ApiKeyEmptyString()
+        {
+            var config = ConfigWithAgent(new SubAgentDefinition
+            {
+                Id = "a",
+                Description = "d",
+                ProviderType = "deepseek",
+                CustomBaseUrl = "https://api.deepseek.com",
+                Model = "deepseek-chat"
+            });
+
+            var request = SubAgentRunRequestFactory.Create(config.Agents[0], new SubAgentRunRequestOptions { RootDefaults = config });
+
+            Assert.That(request.ApiKey, Is.EqualTo(string.Empty));
+        }
+
+        [Test]
+        public void Create_SharedProvider_NoKey_ApiKeyNull()
+        {
+            var config = new SubAgentsConfig
+            {
+                ProviderType = "openai",
+                CustomBaseUrl = "https://api.openai.com",
+                Model = "root-model"
+            };
+            config.Agents.Add(new SubAgentDefinition { Id = "a", Description = "d" });
+            config.ApplyDefaults();
+
+            var request = SubAgentRunRequestFactory.Create(config.Agents[0], new SubAgentRunRequestOptions { RootDefaults = config });
+
+            Assert.That(config.Agents[0].OwnProvider, Is.False);
+            Assert.That(request.ProviderType, Is.EqualTo("openai"));
+            Assert.That(request.BaseUrl, Is.EqualTo("https://api.openai.com"));
+            Assert.That(request.Model, Is.EqualTo("root-model"));
+            Assert.That(request.ApiKey, Is.Null);
+        }
+
         [Test]
         public void Create_NullAgent_Throws()
         {

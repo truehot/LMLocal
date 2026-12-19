@@ -17,6 +17,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.VisualStudio;
 using LMLocal.Infrastructure.WebView.Messaging;
+using LMLocal.Infrastructure.WebView.Models;
 using LMLocal.Models;
 using Microsoft.VisualStudio.Shell;
 using Newtonsoft.Json;
@@ -34,8 +35,8 @@ namespace LMLocal.Infrastructure.WebView
         /// <summary>Resets the chat history using the specified action.</summary>
         Task<bool> ResetHistoryWithActionAsync(string action);
 
-        /// <summary>Summarizes and compacts the current chat history via the given model.</summary>
-        Task<bool> SummarizeAndCompactAsync(string modelId);
+        /// <summary>Summarizes and compacts the current chat history via the given model and returns the outcome with the tokens and the time of the summary as JSON.</summary>
+        Task<string> SummarizeAndCompactAsync(string modelId);
 
         /// <summary>Stops the current text generation process and active tools.</summary>
         Task StopExecutionAsync();
@@ -200,20 +201,31 @@ namespace LMLocal.Infrastructure.WebView
         }
 
         /// <summary>
-        /// Summarizes the current chat history via LLM, then replaces it with a compact user instruction + summary assistant pair. 
+        /// Summarizes the current chat history via LLM, then replaces it with a compact user instruction + summary assistant pair; returns the outcome with the tokens and the time of the summary as JSON.
         /// </summary>
-        public Task<bool> SummarizeAndCompactAsync(string modelId)
+        public async Task<string> SummarizeAndCompactAsync(string modelId)
         {
-            return _chatHistoryService.SummarizeAndCompactAsync(modelId);
+            SummarizeOutcome outcome = await _chatHistoryService.SummarizeAndCompactAsync(modelId).ConfigureAwait(false);
+            bool success = outcome?.Success == true;
+
+            return new SummarizeResponse
+            {
+                Success = success,
+                TotalTokens = success ? outcome.Usage?.TotalTokens : null,
+                ReasoningTokens = success ? outcome.Usage?.ReasoningTokens : null,
+                CachedTokens = success ? outcome.Usage?.CachedTokens : null,
+                DurationMs = success ? outcome.DurationMs : 0
+            }.ToJson();
         }
 
         /// <summary>
-        /// Stops the current text generation process and active tools.
+        /// Stops the current text generation process and active tools, and cancels a running manual summarization.
         /// </summary>
         public Task StopExecutionAsync()
         {
             InternalLogger.Info("StopExecutionAsync called");
             _sessionManager.TryStopSession();
+            _chatHistoryService.CancelSummarize();
             return Task.CompletedTask;
         }
 
@@ -223,9 +235,7 @@ namespace LMLocal.Infrastructure.WebView
         /// </summary>
         public Task<bool> ResolveToolApprovalAsync(string callId, string decision)
         {
-            ToolApprovalDecision parsed;
-
-            if (!TryParseApprovalDecision(decision, out parsed))
+            if (!TryParseApprovalDecision(decision, out ToolApprovalDecision parsed))
                 return Task.FromResult(false);
 
             return Task.FromResult(_approvalService.Resolve(callId, parsed));
@@ -248,7 +258,7 @@ namespace LMLocal.Infrastructure.WebView
                     result = ToolApprovalDecision.Deny;
                     return true;
                 default:
-                    result = default(ToolApprovalDecision);
+                    result = default;
                     return false;
             }
         }

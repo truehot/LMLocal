@@ -147,12 +147,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             var statistics = new CppTestRunStatistics();
             string output = run.Combined ?? string.Empty;
 
-            var counts = TestOutputParser.ParseStatisticsUniversal(output);
-            statistics.Total = counts.Total;
-            statistics.Passed = counts.Passed;
-            statistics.Failed = counts.Failed;
-            statistics.Skipped = counts.Skipped;
-            statistics.HasStatistics = counts.Total > 0;
+            var (total, passed, failed, skipped) = TestOutputParser.ParseStatisticsUniversal(output);
+            statistics.Total = total;
+            statistics.Passed = passed;
+            statistics.Failed = failed;
+            statistics.Skipped = skipped;
+            statistics.HasStatistics = total > 0;
             statistics.FailureDetails = TestOutputParser.ExtractFailedDetails(output, maxChars);
 
             if (detailedMaxChars > 0)
@@ -239,8 +239,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
 
         private static int ParseCount(string value)
         {
-            int count;
-            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) ? count : 0;
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : 0;
         }
 
         private static string Limit(string value, int maxChars)

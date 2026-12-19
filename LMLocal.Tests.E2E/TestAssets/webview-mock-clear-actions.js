@@ -9,6 +9,7 @@ window._listeners = _listeners;
 window._mock_timers = _timers;
 window.__resetAction = null;
 window.__summarizeModel = null;
+window.__summarized = false;
 
 window.__emitBridgeMessage = (msg) => {
     try {
@@ -70,7 +71,8 @@ const __mockBridge = {
     },
     SummarizeAndCompactAsync: async (modelId) => {
         window.__summarizeModel = modelId;
-        return true;
+        window.__summarized = true;
+        return JSON.stringify({ success: true, totalTokens: 900, reasoningTokens: 100, cachedTokens: 200, durationMs: 20000 });
     },
     CopyToClipboardAsync: async (text) => true,
     GetInstructionsAsync: async () => {
@@ -139,7 +141,13 @@ function __startMock() {
                     { role: "assistant", content: "moved response" }
                 ]
             }),
-            GetCurrentChatHistoryAsync: async () => JSON.stringify({
+            GetCurrentChatHistoryAsync: async () => JSON.stringify(window.__summarized ? {
+                hasSession: true,
+                messages: [
+                    { role: "user", content: "Provide a brief summary of our previous session to continue." },
+                    { role: "assistant", content: "summary of the conversation", modelId: "test-model-instance" }
+                ]
+            } : {
                 hasSession: true,
                 messages: [
                     { role: "user", content: "moved prompt" },

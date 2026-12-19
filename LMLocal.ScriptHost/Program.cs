@@ -39,7 +39,7 @@ namespace LMLocal.ScriptHost
             if (arguments != null && Array.IndexOf(arguments, ProbeArgument) >= 0)
             {
                 Console.Write("probe " + Environment.Version);
-                WriteCompletion(output, captured, null);
+                WriteCompletion(captured, null);
                 return 0;
             }
 
@@ -54,14 +54,17 @@ namespace LMLocal.ScriptHost
                 if (request == null || string.IsNullOrEmpty(request.Assembly))
                     error = new ScriptError { Type = "ProtocolError", Message = "The host sent no script assembly." };
                 else
+                {
+                    AppDomain.CurrentDomain.AssemblyResolve += ResolveHostAssembly;
                     error = Run(request);
+                }
             }
             catch (Exception ex)
             {
                 error = ScriptError.FromException(ex);
             }
 
-            WriteCompletion(output, captured, error);
+            WriteCompletion(captured, error);
 
             return error == null ? 0 : 1;
         }
@@ -76,9 +79,7 @@ namespace LMLocal.ScriptHost
 
             Assembly assembly = symbols == null ? Assembly.Load(image) : Assembly.Load(image, symbols);
 
-            MethodInfo entryPoint = assembly.EntryPoint;
-            if (entryPoint == null)
-                throw new InvalidOperationException("The compiled script has no entry point.");
+            MethodInfo entryPoint = assembly.EntryPoint ?? throw new InvalidOperationException("The compiled script has no entry point.");
 
             string[] args = request.ToArgumentArray();
             object[] arguments = entryPoint.GetParameters().Length == 0 ? null : new object[] { args };
@@ -95,9 +96,24 @@ namespace LMLocal.ScriptHost
         }
 
         /// <summary>
+        /// Resolves Newtonsoft.Json requests to the version loaded by the script host, even if the script was compiled against another version.
+        /// </summary>
+        private static Assembly ResolveHostAssembly(object sender, ResolveEventArgs args)
+        {
+            if (string.IsNullOrEmpty(args?.Name))
+                return null;
+
+            var requested = new AssemblyName(args.Name);
+            if (string.Equals(requested.Name, "Newtonsoft.Json", StringComparison.OrdinalIgnoreCase))
+                return typeof(JsonConvert).Assembly;
+
+            return null;
+        }
+
+        /// <summary>
         /// Sends the completion message: the captured output and, when the script threw, the error with its script line.
         /// </summary>
-        private static void WriteCompletion(StreamWriter output, CappedTextWriter captured, ScriptError error)
+        private static void WriteCompletion(CappedTextWriter captured, ScriptError error)
         {
             var completion = new ScriptCompletion
             {

@@ -13,7 +13,7 @@ namespace LMLocal.Core.Models
         string CurrentModelId { get; }
 
         /// <summary>
-        /// Gets the maximum context length for current model.
+        /// Gets the maximum context length for current model; 0 when unknown.
         /// </summary>
         int MaxContextLength { get; }
 

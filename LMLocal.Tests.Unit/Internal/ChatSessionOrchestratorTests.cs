@@ -75,8 +75,9 @@ namespace LMLocal.Tests.Unit.Internal
                 }
             });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(true);
-            _compactorMock.Setup(c => c.CompactIfNeededAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _compactorMock.Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock.Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>())).ReturnsAsync((SummaryResult)null);
 
             var orchestrator = CreateOrchestrator();
 
@@ -230,8 +231,9 @@ namespace LMLocal.Tests.Unit.Internal
                 }
             });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(true);
-            _compactorMock.Setup(c => c.CompactIfNeededAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _compactorMock.Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock.Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>())).ReturnsAsync((SummaryResult)null);
 
             var orchestrator = CreateOrchestrator();
 
@@ -565,5 +567,221 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(waits[0].MaxAttempts, Is.EqualTo(2));
             Assert.That(waits[0].Source, Is.EqualTo("header"));
         }
+
+        private void SetupSingleSuccessfulRound()
+        {
+            _chatServiceMock.Setup(s => s.GenerateStreamAsync(
+                It.IsAny<GenerateStreamContext>(),
+                It.IsAny<List<ToolResultMessage>>(),
+                It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(),
+                It.IsAny<Func<StreamCompletionResult, Task>>(),
+                It.IsAny<Func<RateLimitWaitInfo, Task>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<GenerateStreamContext, List<ToolResultMessage>, Func<TextStreamChunk, TokenGenerationStats, Task>, Func<StreamCompletionResult, Task>, Func<RateLimitWaitInfo, Task>, CancellationToken>(async (gctx, toolResults, onChunk, onComplete, onRateLimitWait, ct) =>
+            {
+                if (onComplete != null)
+                {
+                    await onComplete(new StreamCompletionResult
+                    {
+                        StopReason = StreamStopReason.Completed,
+                        FinishReason = "stop",
+                        ToolCalls = Array.Empty<ToolCallRecord>()
+                    }).ConfigureAwait(false);
+                }
+            });
+        }
+
+        [Test]
+        public async Task CompactingHistory_PrepareReturnsNull_SendsNoCompactionStatus()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((AfterAnswerCompaction)null);
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionStart), Is.False,
+                "the status must not appear when the model is not asked");
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionEnd), Is.False);
+            _compactorMock.Verify(
+                c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task Completing_DecidesOnTheSummaryBeforeTheInputOpens(bool summaryPlanned)
+        {
+            var messages = new List<SessionMessage>();
+            bool completeSentBeforeDecision = false;
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Callback(() => completeSentBeforeDecision = messages.Any(m => m.Type == SessionMessageType.ChatSessionComplete))
+                .ReturnsAsync(summaryPlanned ? OrchestratorTestBuilder.CreateAfterAnswerPlan() : null);
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(completeSentBeforeDecision, Is.False, "the message opens the input, and a prompt sent before the summary is rejected");
+            Assert.That(messages.OfType<SessionCompleteMessage>().Single().SummaryFollows, Is.EqualTo(summaryPlanned));
+        }
+
+        [Test]
+        public async Task Completing_PreparationFails_AnswerStillCompletes()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("boom"));
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(messages.OfType<SessionCompleteMessage>().Single().SummaryFollows, Is.False);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionError), Is.False);
+        }
+
+        [Test]
+        public async Task Completing_StopDuringPreparation_KeepsTheFinishedAnswerAndSkipsTheSummary()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            var orchestrator = CreateOrchestrator();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Callback(() => orchestrator.StopSession())
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+
+            await orchestrator.RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(messages.OfType<SessionCompleteMessage>().Single().SummaryFollows, Is.False);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.False, "the answer is complete, there is nothing to continue");
+            _compactorMock.Verify(
+                c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task Stop_OnceTheAnswerIsComplete_DoesNotCancelIt(bool completionSent)
+        {
+            var stopAt = completionSent ? SessionMessageType.ChatSessionComplete : SessionMessageType.StreamEnd;
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            var orchestrator = CreateOrchestrator();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+
+            await orchestrator.RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg =>
+                {
+                    messages.Add(msg);
+                    if (msg.Type == stopAt) orchestrator.StopSession();
+                    return Task.CompletedTask;
+                },
+                CancellationToken.None).ConfigureAwait(false);
+
+            var complete = messages.OfType<SessionCompleteMessage>().Single();
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.ChatSessionCancelled), Is.False);
+            Assert.That(messages.Any(m => m.Type == SessionMessageType.CompactionEnd), Is.EqualTo(complete.SummaryFollows),
+                "an announced summary must be closed, otherwise the page stays busy");
+        }
+
+        [Test]
+        public async Task CompactingHistory_Plan_RunsSummaryBetweenStartAndEnd()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock
+                .Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()))
+                .Callback(() => messages.Add(new SessionMessage { Type = SessionMessageType.StreamEnd }))
+                .ReturnsAsync((SummaryResult)null);
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            int start = messages.FindIndex(m => m.Type == SessionMessageType.CompactionStart);
+            int end = messages.FindIndex(m => m.Type == SessionMessageType.CompactionEnd);
+
+            Assert.That(start, Is.GreaterThanOrEqualTo(0));
+            Assert.That(end, Is.GreaterThan(start));
+            _compactorMock.Verify(
+                c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Test]
+        public async Task CompactingHistory_AppliedSummary_IsReportedInCompactionEnd()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock
+                .Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SummaryResult(
+                    "summary",
+                    new TokenUsageMetadata { PromptTokens = 600, CompletionTokens = 100, TotalTokens = 700, ReasoningTokens = 50, CachedTokens = 200 },
+                    1900));
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            var end = messages.OfType<SessionCompactionEndMessage>().Single();
+            Assert.That(end.Continues, Is.False);
+            Assert.That(end.TotalTokens, Is.EqualTo(700));
+            Assert.That(end.ReasoningTokens, Is.EqualTo(50));
+            Assert.That(end.CachedTokens, Is.EqualTo(200));
+            Assert.That(end.DurationMs, Is.EqualTo(1900));
+        }
+
+        [Test]
+        public async Task CompactingHistory_NoAppliedSummary_CompactionEndCarriesNoStatistics()
+        {
+            var messages = new List<SessionMessage>();
+            SetupSingleSuccessfulRound();
+            _compactorMock
+                .Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock
+                .Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((SummaryResult)null);
+
+            await CreateOrchestrator().RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            var end = messages.OfType<SessionCompactionEndMessage>().Single();
+            Assert.That(end.TotalTokens, Is.Null);
+            Assert.That(end.ReasoningTokens, Is.Null);
+            Assert.That(end.CachedTokens, Is.Null);
+            Assert.That(end.DurationMs, Is.EqualTo(0));
+        }
     }
 }
+

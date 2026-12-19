@@ -523,8 +523,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp
 
         private static string GetValue(Dictionary<string, string> values, string name)
         {
-            string value;
-            return values.TryGetValue(name, out value) ? value : null;
+            return values.TryGetValue(name, out string value) ? value : null;
         }
 
         private static string NormalizeExtension(string targetExt, string configurationType)

@@ -265,6 +265,17 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
+        public void GetCurrentChatHistoryAsync_WhenReadingFails_PassesTheFailureOn()
+        {
+            _chatHistoryManagerMock
+                .Setup(h => h.GetHistoryCopy())
+                .Throws(new InvalidOperationException("boom"));
+
+            Assert.ThrowsAsync<InvalidOperationException>(() => _controller.GetCurrentChatHistoryAsync(),
+                "an empty answer would look like an empty chat");
+        }
+
+        [Test]
         public async Task GetChatSessionsAsync_ReturnsJsonWithSessions()
         {
             _chatHistoryManagerMock

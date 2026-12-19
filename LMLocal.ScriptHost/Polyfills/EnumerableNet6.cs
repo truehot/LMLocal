@@ -21,8 +21,8 @@ namespace System.Linq
 
             comparer = comparer ?? Comparer<TKey>.Default;
 
-            TSource best = default(TSource);
-            TKey bestKey = default(TKey);
+            TSource best = default;
+            TKey bestKey = default;
             bool hasValue = false;
             bool skipNullKeys = default(TKey) == null;
 
@@ -75,8 +75,8 @@ namespace System.Linq
 
             comparer = comparer ?? Comparer<TKey>.Default;
 
-            TSource best = default(TSource);
-            TKey bestKey = default(TKey);
+            TSource best = default;
+            TKey bestKey = default;
             bool hasValue = false;
             bool skipNullKeys = default(TKey) == null;
 

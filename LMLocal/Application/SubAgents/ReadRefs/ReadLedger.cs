@@ -139,9 +139,9 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             if (totalLines.HasValue && end > totalLines.Value)
                 end = totalLines.Value;
 
-            var last = merged[merged.Count - 1];
-            if (last.ReachedEnd && end > last.End)
-                end = last.End;
+            var (_, lastEnd, lastReachedEnd) = merged[merged.Count - 1];
+            if (lastReachedEnd && end > lastEnd)
+                end = lastEnd;
 
             if (end < range.Start)
                 return false;
@@ -166,11 +166,11 @@ namespace LMLocal.Application.SubAgents.ReadRefs
             {
                 if (merged.Count > 0 && read.StartLine <= merged[merged.Count - 1].End + 1)
                 {
-                    var previous = merged[merged.Count - 1];
-                    if (read.EndLine > previous.End)
-                        merged[merged.Count - 1] = (previous.Start, read.EndLine, read.ReachedEnd);
-                    else if (read.EndLine == previous.End && read.ReachedEnd)
-                        merged[merged.Count - 1] = (previous.Start, previous.End, true);
+                    var (previousStart, previousEnd, _) = merged[merged.Count - 1];
+                    if (read.EndLine > previousEnd)
+                        merged[merged.Count - 1] = (previousStart, read.EndLine, read.ReachedEnd);
+                    else if (read.EndLine == previousEnd && read.ReachedEnd)
+                        merged[merged.Count - 1] = (previousStart, previousEnd, true);
                     continue;
                 }
 
@@ -183,10 +183,10 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         private static int CoveredLines(List<(int Start, int End, bool ReachedEnd)> merged, LineRange range)
         {
             int covered = 0;
-            foreach (var interval in merged)
+            foreach (var (intervalStart, intervalEnd, _) in merged)
             {
-                int start = Math.Max(interval.Start, range.Start);
-                int end = Math.Min(interval.End, range.End);
+                int start = Math.Max(intervalStart, range.Start);
+                int end = Math.Min(intervalEnd, range.End);
                 if (end >= start)
                     covered += end - start + 1;
             }

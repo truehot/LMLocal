@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.LlmApi;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;

@@ -18,24 +18,21 @@ namespace LMLocal.Tests.Unit
         /// Charge that never improves, so every eligible message is compressed and the result never fits.
         /// Used to observe the whole ladder in one pass.
         /// </summary>
-        private static int FlatCost(IReadOnlyList<ChatMessage> messages) => messages.Count * 1000;
+        private static int FlatCost(ChatMessage message) => 1000;
 
         /// <summary>
         /// Rough text-only cost, so the budget really drops as bodies shrink.
         /// </summary>
-        private static int TextCost(IReadOnlyList<ChatMessage> messages)
+        private static int TextCost(ChatMessage message)
         {
-            int total = 0;
-            foreach (var message in messages)
-            {
-                total += ((message.Content as string)?.Length ?? 0) / 4 + 1;
+            int total = ((message.Content as string)?.Length ?? 0) / 4 + 1;
 
-                if (message.ToolCalls != null)
-                {
-                    foreach (var call in message.ToolCalls)
-                        total += (call?.Arguments?.Length ?? 0) / 4;
-                }
+            if (message.ToolCalls != null)
+            {
+                foreach (var call in message.ToolCalls)
+                    total += (call?.Arguments?.Length ?? 0) / 4;
             }
+
             return total;
         }
 
@@ -98,9 +95,9 @@ namespace LMLocal.Tests.Unit
             return messages;
         }
 
-        private static PruneOptions Options(int keepRecentRounds = 3)
+        private static PruneOptions Options()
         {
-            return new PruneOptions { KeepRecentRounds = keepRecentRounds };
+            return new PruneOptions();
         }
 
         [Test]
@@ -150,6 +147,22 @@ namespace LMLocal.Tests.Unit
                 Assert.That(arguments.Value<string>("file_path"), Is.Not.Null, "file_path must survive");
                 Assert.That(call.Id, Is.Not.Null);
             }
+        }
+
+        [Test]
+        public void Prune_ShortWriteArguments_AreNotReplacedByALongerMarker()
+        {
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "do the work"),
+                WriteCall(1, "a.cs", 1),
+                new ChatMessage("tool", "{\"success\":true}", "w1")
+            };
+
+            var result = ToolHistoryPruner.Prune(messages, Options(), FlatCost, 0);
+
+            Assert.That(result.Messages[1].ToolCalls.Single().Arguments, Is.EqualTo(messages[1].ToolCalls.Single().Arguments));
+            Assert.That(result.PrunedCount, Is.EqualTo(0));
         }
 
         [Test]
@@ -287,16 +300,40 @@ namespace LMLocal.Tests.Unit
         public void Prune_StopsAsSoonAsTheBudgetIsMet()
         {
             var history = History(4, 200);
-            int before = TextCost(history);
+            int before = history.Sum(TextCost);
 
             var result = ToolHistoryPruner.Prune(history, Options(), TextCost, before / 2);
 
             Assert.That(result.Fits, Is.True);
+            Assert.That(result.Messages.Sum(TextCost), Is.LessThanOrEqualTo(before / 2), "the running total must match the real size of the result");
             Assert.That(result.PrunedCount, Is.GreaterThan(0));
 
             var everything = ToolHistoryPruner.Prune(history, Options(), FlatCost, 0);
             Assert.That(result.PrunedCount, Is.LessThan(everything.PrunedCount),
                 "pruning must stop once the history fits instead of compressing everything");
+        }
+
+        [Test]
+        public void Prune_EstimatesOnlyTheReplacedMessagesAgain()
+        {
+            var history = History(40, 200);
+            int estimates = 0;
+
+            var result = ToolHistoryPruner.Prune(history, Options(), message => { estimates++; return TextCost(message); }, 0);
+
+            Assert.That(result.PrunedCount, Is.GreaterThan(0));
+            Assert.That(estimates, Is.EqualTo(history.Count + result.PrunedCount),
+                "estimating the whole history after every edit makes pruning quadratic");
+        }
+
+        [Test]
+        public void Prune_ComparesTheConvertedSizeWithTheLimit()
+        {
+            var history = History(4, 200);
+            int size = history.Sum(TextCost);
+
+            Assert.That(ToolHistoryPruner.Prune(history, Options(), TextCost, size).PrunedCount, Is.EqualTo(0));
+            Assert.That(ToolHistoryPruner.Prune(history, Options(), TextCost, size, tokens => tokens * 2).PrunedCount, Is.GreaterThan(0));
         }
 
         [Test]
@@ -422,6 +459,64 @@ namespace LMLocal.Tests.Unit
             string trace = ToolHistoryPruner.DescribeTrace("insert_file_lines", "{\"inserts\":[]}", body);
 
             Assert.That(trace, Does.EndWith("→ FAILED: inserts[1]: expected_line not found."));
+        }
+
+        [Test]
+        public void Prune_ShortResult_IsNotReplacedAndNotCounted()
+        {
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "do the work"),
+                ReadCall(1, "src/A.cs"),
+                new ChatMessage("tool", "{\"success\":true}", "c1")
+            };
+
+            var result = ToolHistoryPruner.Prune(messages, Options(), FlatCost, 0);
+
+            Assert.That(result.Messages[2].Content, Is.EqualTo("{\"success\":true}"),
+                "a trace longer than the result must not replace it");
+            Assert.That(result.PrunedCount, Is.EqualTo(0));
+        }
+
+        [TestCase("{\"file_path\":\"src/A.cs\",\"start_line\":\"bad\"}", "{\"success\":\"maybe\",\"content\":[{\"type\":\"text\"}]}")]
+        [TestCase("{\"path\":[\"src/A.cs\"]}", "{\"content\":[1,2,3],\"success\":true}")]
+        [TestCase("{\"file_path\":\"src/A.cs\"}", "{\"files\":[{\"file_path\":[\"x\"],\"status\":\"written\"}]}")]
+        public void DescribeTrace_UnexpectedFieldTypes_DoesNotThrow(string arguments, string body)
+        {
+            string trace = null;
+
+            Assert.DoesNotThrow(() => trace = ToolHistoryPruner.DescribeTrace("read_file_lines", arguments, body));
+            Assert.That(trace, Is.Not.Null);
+        }
+
+        [Test]
+        public void Prune_UnexpectedFieldTypes_DoesNotThrow()
+        {
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "do the work"),
+                new ChatMessage("assistant", null)
+                {
+                    ToolCalls = new List<ChatToolCall>
+                    {
+                        new ChatToolCall { Id = "c1", Name = "read_file_lines", Arguments = "{\"file_path\":\"src/A.cs\",\"start_line\":\"bad\"}" }
+                    }
+                },
+                new ChatMessage("tool", Body(200), "c1"),
+                new ChatMessage("assistant", null)
+                {
+                    ToolCalls = new List<ChatToolCall>
+                    {
+                        new ChatToolCall { Id = "c2", Name = "read_file_lines", Arguments = "{\"path\":[\"src/A.cs\"]}" }
+                    }
+                },
+                new ChatMessage("tool", "{\"success\":\"maybe\",\"content\":[{\"type\":\"text\"}]}", "c2")
+            };
+
+            PruneResult result = null;
+
+            Assert.DoesNotThrow(() => result = ToolHistoryPruner.Prune(messages, Options(), FlatCost, 0));
+            Assert.That(result, Is.Not.Null);
         }
     }
 }

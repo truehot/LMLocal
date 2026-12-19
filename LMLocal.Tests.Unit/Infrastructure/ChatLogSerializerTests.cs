@@ -496,5 +496,20 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(ChatLogSerializer.ParseTimestamp(obj), Is.EqualTo(DateTime.MinValue));
         }
+
+        [Test]
+        public void BuildMessageLine_DoesNotWriteProviderState()
+        {
+            var message = new ChatMessage("assistant", "answer")
+            {
+                ProviderState = new ProviderState("source-marker", "{\"items\":[\"item-marker\"]}")
+            };
+
+            var line = ChatLogSerializer.BuildMessageLine(message, "session-1", UtcNow);
+
+            Assert.That(line, Does.Not.Contain("source-marker"));
+            Assert.That(line, Does.Not.Contain("item-marker"));
+            Assert.That(line, Does.Not.Contain("provider_state"));
+        }
     }
 }

@@ -34,11 +34,13 @@ namespace LMLocal.Infrastructure.Streaming
 
         public async Task<StreamCompletionResult> ProcessStreamAsync(
             Stream stream,
+            ISseParser parser,
             CancellationToken cancellationToken,
             Func<TextStreamChunk, TokenGenerationStats, Task> onChunk,
             int batchIntervalMs = 50)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (parser == null) throw new ArgumentNullException(nameof(parser));
 
             var fullResponse = new StringBuilder();
             var fullReasoning = new StringBuilder();
@@ -46,7 +48,6 @@ namespace LMLocal.Infrastructure.Streaming
             var reasoningBuffer = new StringBuilder();
             var toolCalls = new ToolCallAccumulator(_argumentsGuard);
             var tokenEstimator = new StreamedTokenEstimator();
-            var parser = new LlmSseParser();
             var syncLock = new object();
 
             var result = new StreamCompletionResult
@@ -163,6 +164,9 @@ namespace LMLocal.Infrastructure.Streaming
                                         {
                                             toolCallAborted = !toolCalls.SetMetadata(metadata.Index, metadata.CallId, metadata.FunctionName, metadata.ExtraContentJson, metadata.InitialArguments);
 
+                                            if (metadata.FinalArguments != null)
+                                                toolCalls.SetFinalArguments(metadata.Index, metadata.FinalArguments);
+
                                             if (!string.IsNullOrEmpty(metadata.InitialArguments))
                                             {
                                                 double argumentsEstimate = tokenEstimator.Add(metadata.InitialArguments);
@@ -171,7 +175,7 @@ namespace LMLocal.Infrastructure.Streaming
                                         }
                                         else if (chunk is ErrorStreamChunk errChunk)
                                         {
-                                            result.ErrorMessage = errChunk.Message;
+                                            result.ErrorMessage = DescribeError(errChunk);
                                             result.ErrorType = errChunk.ErrorType;
                                             result.ErrorCode = errChunk.ErrorCode;
                                             result.FinishReason = "error";
@@ -203,6 +207,9 @@ namespace LMLocal.Infrastructure.Streaming
 
                                             if (!string.IsNullOrEmpty(completion.SystemFingerprint))
                                                 result.SystemFingerprint = completion.SystemFingerprint;
+
+                                            if (completion.ProviderState != null)
+                                                result.ProviderState = completion.ProviderState;
                                         }
 
                                         if (toolCallAborted)
@@ -226,6 +233,17 @@ namespace LMLocal.Infrastructure.Streaming
                                 isReading = false;
                             }
                         }
+                    }
+
+                    // A stream closed by the cancellation may end without an exception.
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (parser.RequiresCompletion
+                        && result.StopReason == StreamStopReason.Completed
+                        && string.IsNullOrEmpty(result.FinishReason))
+                    {
+                        result.ErrorMessage = "The response stream ended before the model finished.";
+                        result.StopReason = StreamStopReason.Error;
                     }
 
                     await consumerTask.ConfigureAwait(false);
@@ -278,6 +296,19 @@ namespace LMLocal.Infrastructure.Streaming
             result.ToolCalls = toolCalls.Build();
 
             return result;
+        }
+
+        /// <summary>Returns the error text, never empty: callers recognize a failed round by its error message.</summary>
+        private static string DescribeError(ErrorStreamChunk error)
+        {
+            if (!string.IsNullOrWhiteSpace(error.Message))
+                return error.Message;
+
+            string code = !string.IsNullOrWhiteSpace(error.ErrorCode) ? error.ErrorCode : error.ErrorType;
+
+            return string.IsNullOrWhiteSpace(code)
+                ? "The provider reported an error without a description."
+                : "The provider reported an error: " + code;
         }
     }
 }

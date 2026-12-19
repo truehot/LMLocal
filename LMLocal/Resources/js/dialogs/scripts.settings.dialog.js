@@ -6,9 +6,11 @@ const SANDBOX_TEXT = Object.freeze({
     Failed: { badge: 'error', prefix: '❌ ' }
 });
 
+const INCOMPLETE_TEXT = 'the list is incomplete: the folder is larger than the listing limit.';
+
 /**
- * Dialog of scripts.json: whether the AI may run C# scripts, how runs are confirmed, the saved scripts folder, the read-only
- * folders and limits, and the state of the isolation with its Check and Reset buttons.
+ * Dialog of scripts.json: whether the AI may run C# scripts, how runs are confirmed, the saved scripts folder with its
+ * Show scripts screen, the read-only folders and limits, and the state of the isolation with its Check and Reset buttons.
  */
 export class ScriptsSettingsDialog {
     constructor() {
@@ -17,8 +19,13 @@ export class ScriptsSettingsDialog {
         this.onBrowseFolder = createCallback();
         this.onCheck = createCallback();
         this.onReset = createCallback();
+        this.onListScripts = createCallback();
         this.el = {};
         this._handlers = [];
+        this._listRequest = 0;
+        this._loadingScripts = false;
+        this._listResult = null;
+        this._filterText = '';
     }
 
     _getElements() {
@@ -27,14 +34,25 @@ export class ScriptsSettingsDialog {
             dialog,
             body: dialog?.querySelector('.modal-body'),
             form: dialog?.querySelector('#scripts-settings-form'),
+            settingsView: dialog?.querySelector('#scripts-settings-view'),
+            listView: dialog?.querySelector('#scripts-list-view'),
+            settingsActions: dialog?.querySelector('#scripts-settings-actions'),
+            listActions: dialog?.querySelector('#scripts-list-actions'),
             confirmBtn: dialog?.querySelector('#scripts-dialog-confirm'),
             cancelBtn: dialog?.querySelector('#scripts-dialog-cancel'),
+            backBtn: dialog?.querySelector('#scripts-list-back-btn'),
             enableCheckbox: dialog?.querySelector('#scripts-dialog-enable-checkbox'),
             configContainer: dialog?.querySelector('#scripts-dialog-config-container'),
             presetSelect: dialog?.querySelector('#scripts-dialog-folder-preset'),
             customRow: dialog?.querySelector('#scripts-dialog-custom-folder-row'),
             folderInput: dialog?.querySelector('#scripts-dialog-folder'),
             browseBtn: dialog?.querySelector('#scripts-dialog-browse-btn'),
+            showScriptsBtn: dialog?.querySelector('#scripts-dialog-scripts-btn'),
+            filterInput: dialog?.querySelector('#scripts-dialog-filter'),
+            count: dialog?.querySelector('#scripts-dialog-count'),
+            refreshBtn: dialog?.querySelector('#scripts-dialog-refresh-btn'),
+            scriptsNote: dialog?.querySelector('#scripts-dialog-scripts-note'),
+            scriptsList: dialog?.querySelector('#scripts-dialog-scripts-list'),
             sandboxStatus: dialog?.querySelector('#scripts-dialog-sandbox-status'),
             checkBtn: dialog?.querySelector('#scripts-dialog-check-btn'),
             resetBtn: dialog?.querySelector('#scripts-dialog-reset-btn'),
@@ -53,9 +71,14 @@ export class ScriptsSettingsDialog {
         this.onBrowseFolder.off();
         this.onCheck.off();
         this.onReset.off();
+        this.onListScripts.off();
         this._handlers.forEach(off => off());
         this._handlers = [];
         this.el = {};
+        this._listRequest++;
+        this._loadingScripts = false;
+        this._listResult = null;
+        this._filterText = '';
     }
 
     _showError(text) {
@@ -155,6 +178,249 @@ export class ScriptsSettingsDialog {
         customRow.style.display = presetSelect.value === 'custom' ? 'flex' : 'none';
     }
 
+    /** Empties the list screen and forgets the answer it showed. */
+    _clearScripts() {
+        this._listResult = null;
+        const { scriptsList, scriptsNote, count } = this.el;
+        if (scriptsList) scriptsList.textContent = '';
+        if (scriptsNote) scriptsNote.textContent = '';
+        if (count) count.textContent = '';
+    }
+
+    /** Shows the settings screen with the Cancel and Save buttons. */
+    _showSettingsView() {
+        const { settingsView, listView, settingsActions, listActions } = this.el;
+        if (settingsView) settingsView.classList.remove('hidden');
+        if (listView) listView.classList.add('hidden');
+        if (settingsActions) settingsActions.classList.remove('hidden');
+        if (listActions) listActions.classList.add('hidden');
+    }
+
+    /** Shows the script list screen with the Back button. */
+    _showListView() {
+        const { settingsView, listView, settingsActions, listActions } = this.el;
+        if (settingsView) settingsView.classList.add('hidden');
+        if (listView) listView.classList.remove('hidden');
+        if (settingsActions) settingsActions.classList.add('hidden');
+        if (listActions) listActions.classList.remove('hidden');
+    }
+
+    /** Puts one centered message into the list, with a spinner while the list is loading. */
+    _setPlaceholder(text, loading = false) {
+        const { scriptsList } = this.el;
+        if (!scriptsList) return;
+
+        scriptsList.textContent = '';
+
+        const placeholder = document.createElement('div');
+        placeholder.className = 'loading-placeholder';
+
+        if (loading) {
+            const spinner = document.createElement('div');
+            spinner.className = 'spinner';
+            placeholder.appendChild(spinner);
+        }
+
+        const label = document.createElement('span');
+        label.textContent = text || '';
+        placeholder.appendChild(label);
+
+        scriptsList.appendChild(placeholder);
+    }
+
+    /** Locks the Refresh button and spins its icon while the list is loading. */
+    _updateRefresh() {
+        const { refreshBtn } = this.el;
+        if (!refreshBtn) return;
+        refreshBtn.disabled = this._loadingScripts;
+        refreshBtn.classList.toggle('spinning', this._loadingScripts);
+    }
+
+    /** Drops the request in flight, so an answer arriving later is ignored. */
+    _cancelListRequest() {
+        this._listRequest++;
+        this._loadingScripts = false;
+        this._updateRefresh();
+    }
+
+    /** Shows the button unless the form is Off, and blocks it until the custom folder has a path. */
+    _updateScriptsAvailability() {
+        const { showScriptsBtn, presetSelect, folderInput } = this.el;
+        if (!showScriptsBtn) return;
+
+        const preset = presetSelect ? presetSelect.value : '';
+        const hidden = preset === '';
+        if (hidden) this._cancelListRequest();
+
+        showScriptsBtn.style.display = hidden ? 'none' : '';
+        showScriptsBtn.disabled = preset === 'custom' && !(folderInput && folderInput.value.trim());
+    }
+
+    /** Resets the filter input and the text applied to the list. */
+    _resetFilter() {
+        this._filterText = '';
+        const { filterInput } = this.el;
+        if (filterInput) filterInput.value = '';
+    }
+
+    /** Opens the list screen of the folder chosen in the form, always with a fresh filter and a fresh listing. */
+    async _showScripts() {
+        this._resetFilter();
+        this._showListView();
+        this.el.filterInput?.focus();
+        await this._loadScripts();
+    }
+
+    /** Loads the list of the folder chosen in the form; an answer arriving after Back or the dialog closing is ignored. */
+    async _loadScripts() {
+        const request = ++this._listRequest;
+        this._loadingScripts = true;
+        this._listResult = null;
+        this._updateRefresh();
+
+        const { scriptsNote, count } = this.el;
+        if (scriptsNote) scriptsNote.textContent = '';
+        if (count) count.textContent = '';
+        this._setPlaceholder('Loading scripts...', true);
+
+        try {
+            const emitted = await this.onListScripts.emitResult(this._readScriptFolder());
+            if (request !== this._listRequest) return;
+
+            const result = emitted.success ? emitted.data : null;
+            if (!result) {
+                this._setPlaceholder('The script list could not be loaded.');
+                return;
+            }
+
+            this._listResult = result;
+            this._renderList();
+        } catch (err) {
+            if (request === this._listRequest) this._setPlaceholder(String(err));
+        } finally {
+            if (request === this._listRequest) {
+                this._loadingScripts = false;
+                this._updateRefresh();
+            }
+        }
+    }
+
+    /** Returns from the list screen on Back or Esc without touching the form; an answer still in flight is dropped. */
+    _backToSettings() {
+        this._cancelListRequest();
+        this._resetFilter();
+        this._clearScripts();
+        this._showSettingsView();
+        this.el.showScriptsBtn?.focus();
+    }
+
+    _isListViewShown() {
+        return Boolean(this.el.listView && !this.el.listView.classList.contains('hidden'));
+    }
+
+    _onFilterChanged() {
+        this._filterText = this.el.filterInput ? this.el.filterInput.value : '';
+        if (this._listResult) this._renderList();
+    }
+
+    _matchesFilter(item) {
+        const query = this._filterText.trim().toLowerCase();
+        if (!query) return true;
+        const name = (item?.Name || '').toLowerCase();
+        const summary = (item?.Summary || '').toLowerCase();
+        return name.includes(query) || summary.includes(query);
+    }
+
+    /** Shows the answer of the host: the folder line, the counter, the cards, and the loading, empty, missing and error states. */
+    _renderList() {
+        const { scriptsList, scriptsNote, count } = this.el;
+        const result = this._listResult;
+        if (!scriptsList || !scriptsNote || !result) return;
+
+        scriptsList.textContent = '';
+        scriptsNote.textContent = '';
+        if (count) count.textContent = '';
+
+        const state = result.State || 'error';
+        const folder = result.Folder || '';
+        const scripts = result.Scripts || [];
+
+        if (state === 'solution-required') {
+            this._setPlaceholder('Open the solution to view scripts from this folder.');
+            return;
+        }
+
+        if (state === 'off') {
+            this._setPlaceholder('No saved scripts folder is configured.');
+            return;
+        }
+
+        if (state === 'error') {
+            this._setPlaceholder(result.Error || 'The script list could not be read.');
+            return;
+        }
+
+        if (state === 'missing') {
+            this._setPlaceholder(folder
+                ? `Folder does not exist yet: ${folder}. It will be created when you save.`
+                : 'No saved scripts folder was found in the solution.');
+            return;
+        }
+
+        const incomplete = result.Truncated ? ` - ${INCOMPLETE_TEXT}` : '';
+        scriptsNote.textContent = (folder ? `Scripts in ${folder}` : 'Saved scripts') + incomplete;
+
+        if (state === 'empty') {
+            this._setPlaceholder(folder ? `No saved scripts in ${folder}.` : 'No saved scripts found.');
+            return;
+        }
+
+        const filtered = scripts.filter(item => this._matchesFilter(item));
+        if (count) {
+            count.textContent = filtered.length === scripts.length
+                ? `${scripts.length} ${scripts.length === 1 ? 'script' : 'scripts'}`
+                : `${filtered.length} of ${scripts.length}`;
+        }
+
+        if (filtered.length === 0) {
+            this._setPlaceholder('No scripts match the filter.');
+            return;
+        }
+
+        filtered.forEach(item => scriptsList.appendChild(this._buildCard(item)));
+    }
+
+    /** One card of the list: the file name, its folder ('./' at the root) and the header summary or a muted placeholder. */
+    _buildCard(item) {
+        const card = document.createElement('div');
+        card.className = 'script-card';
+
+        const path = item?.Name || '';
+        const slash = path.lastIndexOf('/');
+        const fileName = slash >= 0 ? path.substring(slash + 1) : path;
+        const folder = slash > 0 ? path.substring(0, slash + 1) : './';
+
+        const name = document.createElement('div');
+        name.className = 'script-card-name';
+        name.textContent = fileName;
+        name.title = fileName;
+        card.appendChild(name);
+
+        const subfolder = document.createElement('div');
+        subfolder.className = 'script-card-folder';
+        subfolder.textContent = folder;
+        subfolder.title = folder;
+        card.appendChild(subfolder);
+
+        const summary = document.createElement('div');
+        summary.className = item?.Summary ? 'script-card-summary' : 'script-card-summary is-empty';
+        summary.textContent = item?.Summary || 'No description';
+        if (item?.Summary) summary.title = item.Summary;
+        card.appendChild(summary);
+
+        return card;
+    }
+
     /** Picks a folder with the native dialog and puts it into the custom row; a cancellation keeps the current value. */
     async _browseFolder() {
         const { presetSelect, folderInput, browseBtn } = this.el;
@@ -169,6 +435,7 @@ export class ScriptsSettingsDialog {
                 presetSelect.value = 'custom';
                 this._applyFolderPreset();
                 folderInput.value = result.SelectedPath;
+                this._updateScriptsAvailability();
             } else if (result?.Error) {
                 this._showError(result.Error);
             }
@@ -183,16 +450,25 @@ export class ScriptsSettingsDialog {
         this.el = this._getElements();
         const {
             dialog, body, confirmBtn, cancelBtn, enableCheckbox, configContainer, checkBtn, resetBtn,
-            presetSelect, customRow, folderInput, browseBtn
+            presetSelect, customRow, folderInput, browseBtn, showScriptsBtn, settingsView, listView,
+            settingsActions, listActions, backBtn, filterInput, count, refreshBtn
         } = this.el;
 
         if (!dialog || !body || !confirmBtn || !cancelBtn || !enableCheckbox || !configContainer || !checkBtn || !resetBtn ||
-            !presetSelect || !customRow || !folderInput || !browseBtn) {
+            !presetSelect || !customRow || !folderInput || !browseBtn || !showScriptsBtn || !settingsView || !listView ||
+            !settingsActions || !listActions || !backBtn || !filterInput || !count || !refreshBtn) {
             throw new Error('Missing required scripts dialog elements');
         }
 
         confirmBtn.disabled = false;
         cancelBtn.disabled = false;
+        this._listRequest++;
+        this._loadingScripts = false;
+        this._resetFilter();
+        this._updateRefresh();
+        this._clearScripts();
+        this._showSettingsView();
+        showScriptsBtn.style.display = 'none';
         this._showError('');
 
         try {
@@ -200,6 +476,7 @@ export class ScriptsSettingsDialog {
             const state = loaded.success ? loaded.data : null;
             if (state) {
                 this._fillForm(state);
+                this._updateScriptsAvailability();
                 this._showSandbox(state.Sandbox);
                 if (state.Error) this._showError(state.Error);
             }
@@ -220,10 +497,32 @@ export class ScriptsSettingsDialog {
             e.preventDefault();
             this._runSandboxAction(resetBtn, this.onReset, 'Resetting...');
         });
-        this._on(presetSelect, 'change', () => this._applyFolderPreset());
+        this._on(presetSelect, 'change', () => {
+            this._applyFolderPreset();
+            this._updateScriptsAvailability();
+        });
+        this._on(folderInput, 'input', () => this._updateScriptsAvailability());
         this._on(browseBtn, 'click', e => {
             e.preventDefault();
             this._browseFolder();
+        });
+        this._on(showScriptsBtn, 'click', e => {
+            e.preventDefault();
+            this._showScripts();
+        });
+        this._on(backBtn, 'click', e => {
+            e.preventDefault();
+            this._backToSettings();
+        });
+        this._on(refreshBtn, 'click', e => {
+            e.preventDefault();
+            if (!this._loadingScripts) this._loadScripts();
+        });
+        this._on(filterInput, 'input', () => this._onFilterChanged());
+        this._on(dialog, 'cancel', e => {
+            if (!this._isListViewShown()) return;
+            e.preventDefault();
+            this._backToSettings();
         });
 
         return new Promise(resolve => {
@@ -237,7 +536,8 @@ export class ScriptsSettingsDialog {
                 this._showError('');
 
                 try {
-                    const emitted = await this.onSave.emitResult(this._readForm());
+                    const form = this._readForm();
+                    const emitted = await this.onSave.emitResult(form);
                     const result = emitted.success ? emitted.data : null;
                     if (result?.Sandbox) this._showSandbox(result.Sandbox);
 

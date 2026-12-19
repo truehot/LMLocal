@@ -47,9 +47,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Parsers
                     if (parts.Length < 2)
                         continue;
 
-                    int finalLine;
                     int count = 1;
-                    if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out finalLine))
+                    if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int finalLine))
                         continue;
                     if (parts.Length >= 3)
                         int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out count);
@@ -92,8 +91,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Parsers
                     summary = value;
                 else if (key == "author-time")
                 {
-                    long seconds;
-                    date = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds)
+                    date = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long seconds)
                         ? DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("o", CultureInfo.InvariantCulture)
                         : value;
                 }

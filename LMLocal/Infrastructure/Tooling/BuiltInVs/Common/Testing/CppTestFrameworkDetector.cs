@@ -79,11 +79,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             if (fromMetadata != CppTestFrameworkKind.Unknown)
                 return CppTestFrameworkDetection.Detected(fromMetadata);
 
-            (CppTestFrameworkKind Kind, bool TimedOut) probe = await ProbeAsync(target, probeTimeout, cancellationToken).ConfigureAwait(false);
-            if (probe.Kind != CppTestFrameworkKind.Unknown)
-                return CppTestFrameworkDetection.Detected(probe.Kind);
+            (CppTestFrameworkKind kind, bool timedOut) = await ProbeAsync(target, probeTimeout, cancellationToken).ConfigureAwait(false);
+            if (kind != CppTestFrameworkKind.Unknown)
+                return CppTestFrameworkDetection.Detected(kind);
 
-            if (probe.TimedOut)
+            if (timedOut)
             {
                 TimeSpan limit = probeTimeout <= MaxProbeTimeout ? probeTimeout : MaxProbeTimeout;
                 int seconds = Math.Max(1, (int)Math.Round(limit.TotalSeconds, MidpointRounding.AwayFromZero));
@@ -196,8 +196,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             }
 
             string cacheKey = binaryPath + "|" + lastWriteTime.Ticks;
-            CppTestFrameworkKind cached;
-            if (ProbeCache.TryGetValue(cacheKey, out cached))
+            if (ProbeCache.TryGetValue(cacheKey, out CppTestFrameworkKind cached))
                 return (cached, false);
 
             TimeSpan timeout = probeTimeout <= MaxProbeTimeout ? probeTimeout : MaxProbeTimeout;

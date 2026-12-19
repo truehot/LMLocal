@@ -50,6 +50,18 @@ namespace LMLocal.Tests.Unit
         }
 
         [Test]
+        public void SetFinalArguments_ReplacesTheStreamedFragments()
+        {
+            var accumulator = new ToolCallAccumulator();
+
+            accumulator.SetMetadata(0, "call0", "fn0", null, null);
+            accumulator.AppendArguments(0, "{\"path\":\"a.cs\"}");
+            accumulator.SetFinalArguments(0, "{\"path\":\"src/a.cs\"}");
+
+            Assert.That(accumulator.Build()[0].ArgumentsJson, Is.EqualTo("{\"path\":\"src/a.cs\"}"));
+        }
+
+        [Test]
         public void Build_InitialArgumentsFromMetadata_AreKept()
         {
             var accumulator = new ToolCallAccumulator();

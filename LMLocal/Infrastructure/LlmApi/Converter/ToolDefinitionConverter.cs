@@ -1,46 +1,13 @@
 using System.Collections.Generic;
-using System.Linq;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.LlmApi.Requests;
 
 namespace LMLocal.Infrastructure.LlmApi.Converter
 {
-    /// <summary>
-    /// Converts tool definitions from internal MCP format to OpenAI Chat Completions API format.
-    /// </summary>
+    /// <summary>Converts the parameters of an internal tool definition to the JSON Schema every protocol sends.</summary>
     internal static class ToolDefinitionConverter
     {
-        /// <summary>
-        /// Converts a list of internal tool definitions to OpenAI tool definitions format.
-        /// </summary>
-        public static List<OpenAiToolDefinition> ConvertToOpenAiFormat(
-            IReadOnlyList<ToolDefinition> internalTools)
-        {
-            if (internalTools == null || internalTools.Count == 0)
-                return new List<OpenAiToolDefinition>();
-
-            return internalTools
-                .Select(ConvertSingleTool)
-                .ToList();
-        }
-
-        private static OpenAiToolDefinition ConvertSingleTool(ToolDefinition internalTool)
-        {
-            var functionDef = new FunctionDefinition
-            {
-                Name = internalTool.Name,
-                Description = internalTool.Description,
-                Parameters = ConvertParameters(internalTool.Parameters)
-            };
-
-            return new OpenAiToolDefinition
-            {
-                Type = "function",
-                Function = functionDef
-            };
-        }
-
-        private static FunctionParameters ConvertParameters(ToolParameters internalParams)
+        /// <summary>Builds the parameter schema of one tool; an empty object schema when the tool declares no parameters.</summary>
+        public static FunctionParameters ConvertParameters(ToolParameters internalParams)
         {
             if (internalParams == null)
             {
@@ -52,17 +19,15 @@ namespace LMLocal.Infrastructure.LlmApi.Converter
                 };
             }
 
-            var properties = ConvertProperties(internalParams.Properties);
-
             return new FunctionParameters
             {
                 Type = internalParams.Type ?? "object",
-                Properties = properties,
+                Properties = ConvertProperties(internalParams.Properties),
                 Required = internalParams.Required
             };
         }
-        private static Dictionary<string, object> ConvertProperties(
-            Dictionary<string, ToolDetails> internalProperties)
+
+        private static Dictionary<string, object> ConvertProperties(Dictionary<string, ToolDetails> internalProperties)
         {
             if (internalProperties == null || internalProperties.Count == 0)
                 return new Dictionary<string, object>();
@@ -70,9 +35,7 @@ namespace LMLocal.Infrastructure.LlmApi.Converter
             var result = new Dictionary<string, object>();
 
             foreach (var kvp in internalProperties)
-            {
                 result[kvp.Key] = ConvertToolDetails(kvp.Value);
-            }
 
             return result;
         }

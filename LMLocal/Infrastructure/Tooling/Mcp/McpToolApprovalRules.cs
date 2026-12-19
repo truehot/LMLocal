@@ -95,8 +95,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             if (servers == null)
                 return null;
 
-            McpServerConfig server;
-            if (servers.TryGetValue(serverName, out server))
+            if (servers.TryGetValue(serverName, out McpServerConfig server))
                 return server;
 
             foreach (var entry in servers)

@@ -64,9 +64,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            string gitPath;
-            string locatorError;
-            if (!_locator.TryGet(out gitPath, out locatorError))
+            if (!_locator.TryGet(out string gitPath, out string locatorError))
                 return new GitProcessResult { ExitCode = -1, StandardOutput = string.Empty, StandardError = locatorError };
 
             ProcessStartInfo startInfo = CreateStartInfo(gitPath, arguments, workingDirectory);

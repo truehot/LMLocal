@@ -1,8 +1,7 @@
 using System.Collections.Generic;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
-namespace LMLocal.Infrastructure.LlmApi.Requests
+namespace LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions
 {
     internal class SendChatRequest
     {
@@ -111,40 +110,6 @@ namespace LMLocal.Infrastructure.LlmApi.Requests
         public int ReasoningEchoChars { get; set; }
     }
 
-    public class FunctionParameters
-    {
-        [JsonProperty("type")]
-        public string Type { get; set; } = "object";
-
-        [JsonProperty("properties")]
-        public Dictionary<string, object> Properties { get; set; }
-
-        [JsonProperty("required", NullValueHandling = NullValueHandling.Ignore)]
-        public List<string> Required { get; set; }
-    }
-
-    public class FunctionDefinition
-    {
-        [JsonProperty("name")]
-        public string Name { get; set; }
-
-        [JsonProperty("description", NullValueHandling = NullValueHandling.Ignore)]
-        public string Description { get; set; }
-
-        [JsonProperty("parameters", NullValueHandling = NullValueHandling.Ignore)]
-        public FunctionParameters Parameters { get; set; }
-    }
-
-    /// <summary>
-    /// OpenAI Chat Completions API tool definition format.
-    /// Wraps a function definition with type information.
-    /// </summary>
-    public class OpenAiToolDefinition
-    {
-        [JsonProperty("type")] public string Type { get; set; } = "function";
-        [JsonProperty("function")] public FunctionDefinition Function { get; set; }
-    }
-
     /// <summary>
     /// Options for streaming response. Set only when stream is true.
     /// </summary>
@@ -194,35 +159,5 @@ namespace LMLocal.Infrastructure.LlmApi.Requests
         /// </summary>
         [JsonProperty("reasoning_content", NullValueHandling = NullValueHandling.Ignore)]
         public string ReasoningContent { get; set; }
-    }
-
-    public class ToolCall
-    {
-        [JsonProperty("id")]
-        public string Id { get; set; }
-
-        [JsonProperty("type")]
-        public string Type { get; set; } = "function";
-
-        [JsonProperty("function")]
-        public FunctionCallDetails Function { get; set; }
-
-        /// <summary>
-        /// Opaque per-call payload returned by the model (Gemini).
-        /// </summary>
-        [JsonProperty("extra_content", NullValueHandling = NullValueHandling.Ignore)]
-        public JToken ExtraContent { get; set; }
-    }
-
-    public class FunctionCallDetails
-    {
-        [JsonProperty("name")]
-        public string Name { get; set; }
-
-        /// <summary>
-        /// Arguments comes as json string in the request, and it's the responsibility of the client to parse it according to the function definition.
-        /// </summary>
-        [JsonProperty("arguments")]
-        public string Arguments { get; set; }
     }
 }

@@ -58,19 +58,10 @@ namespace LMLocal.Infrastructure.Persistence
             Func<string> solutionFile = null,
             ITimeProvider timeProvider = null)
         {
-            if (settingsManager == null)
-                throw new ArgumentNullException(nameof(settingsManager));
-            if (fileSystem == null)
-                throw new ArgumentNullException(nameof(fileSystem));
-            if (fileLockManager == null)
-                throw new ArgumentNullException(nameof(fileLockManager));
-            if (solutionDirectory == null)
-                throw new ArgumentNullException(nameof(solutionDirectory));
-
-            _settingsManager = settingsManager;
-            _fileSystem = fileSystem;
-            _fileLockManager = fileLockManager;
-            _solutionDirectory = solutionDirectory;
+            _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
+            _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+            _fileLockManager = fileLockManager ?? throw new ArgumentNullException(nameof(fileLockManager));
+            _solutionDirectory = solutionDirectory ?? throw new ArgumentNullException(nameof(solutionDirectory));
             _solutionFile = solutionFile;
             _timeProvider = timeProvider ?? new SystemTimeProvider();
 

@@ -347,7 +347,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 }
 
                 bool scoped = targetFilePath != null || scopeFolder != null;
-                Func<string, bool> inScope = path =>
+                bool inScope(string path) =>
                     path != null && (targetFilePath != null
                         ? string.Equals(path, targetFilePath, StringComparison.OrdinalIgnoreCase)
                         : scopeFolder == null || path.Replace('/', '\\').StartsWith(scopeFolder, StringComparison.OrdinalIgnoreCase));
@@ -414,6 +414,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                     var item = new DefinitionItem
                                     {
                                         FilePath = _pathResolver.TryGetRelativePath(filePath, solutionDir, out var rel) ? rel : filePath,
+                                        AbsolutePath = filePath,
                                         Line = line,
                                         LineText = line - 1 < declarationText.Lines.Count ? declarationText.Lines[line - 1].ToString().Trim() : null,
                                         EndLine = endLine,
@@ -576,6 +577,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                                     allRefItems.Add(new ReferenceItem
                                     {
                                         FilePath = relativePath,
+                                        AbsolutePath = filePath,
                                         LineNumber = lineNumber,
                                         LineText = lineText,
                                         SymbolFullName = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
@@ -993,6 +995,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             [JsonProperty("file_path")]
             public string FilePath { get; set; }
+            [JsonIgnore]
+            public string AbsolutePath { get; set; }
             [JsonProperty("line")]
             public int Line { get; set; }
             /// <summary>Text of <see cref="Line"/>, trimmed: the first line of the declaration (an attribute line when the declaration has attributes).</summary>
@@ -1052,6 +1056,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             [JsonProperty("file_path")]
             public string FilePath { get; set; }
+            [JsonIgnore]
+            public string AbsolutePath { get; set; }
             [JsonProperty("line")]
             public int LineNumber { get; set; }
             [JsonProperty("text")]

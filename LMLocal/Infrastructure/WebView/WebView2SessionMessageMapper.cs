@@ -15,8 +15,7 @@ namespace LMLocal.Infrastructure.WebView
             if (message == null)
                 return null;
 
-            var stream = message as SessionStreamMessage;
-            if (stream != null)
+            if (message is SessionStreamMessage stream)
             {
                 return new WebView2ScriptMessageWithCount
                 {
@@ -27,8 +26,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var toolCall = message as SessionToolCallMessage;
-            if (toolCall != null)
+            if (message is SessionToolCallMessage toolCall)
             {
                 return new WebView2ToolCallMessage
                 {
@@ -45,8 +43,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var toolApproval = message as SessionToolApprovalMessage;
-            if (toolApproval != null)
+            if (message is SessionToolApprovalMessage toolApproval)
             {
                 return new WebView2ToolApprovalMessage
                 {
@@ -61,8 +58,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var toolGroup = message as SessionToolGroupMessage;
-            if (toolGroup != null)
+            if (message is SessionToolGroupMessage toolGroup)
             {
                 return new WebView2ToolGroupMessage
                 {
@@ -75,8 +71,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var toolTokens = message as SessionToolTokensMessage;
-            if (toolTokens != null)
+            if (message is SessionToolTokensMessage toolTokens)
             {
                 return new WebView2ToolTokensMessage
                 {
@@ -89,8 +84,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var snapshot = message as SessionSnapshotMessage;
-            if (snapshot != null)
+            if (message is SessionSnapshotMessage snapshot)
             {
                 return new WebView2SnapshotMessage
                 {
@@ -100,8 +94,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var complete = message as SessionCompleteMessage;
-            if (complete != null)
+            if (message is SessionCompleteMessage complete)
             {
                 return new WebView2SessionCompleteMessage
                 {
@@ -116,12 +109,12 @@ namespace LMLocal.Infrastructure.WebView
                     RequestCachedTokens = complete.RequestCachedTokens,
                     ReasoningTokens = complete.ReasoningTokens,
                     CachedTokens = complete.CachedTokens,
-                    TokensPerSecond = complete.TokensPerSecond
+                    TokensPerSecond = complete.TokensPerSecond,
+                    SummaryFollows = complete.SummaryFollows
                 };
             }
 
-            var iterating = message as SessionIteratingMessage;
-            if (iterating != null)
+            if (message is SessionIteratingMessage iterating)
             {
                 return new WebView2ChatSessionIteratingMessage
                 {
@@ -134,8 +127,7 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var rateLimitWait = message as SessionRateLimitWaitMessage;
-            if (rateLimitWait != null)
+            if (message is SessionRateLimitWaitMessage rateLimitWait)
             {
                 return new WebView2RateLimitWaitMessage
                 {
@@ -150,14 +142,17 @@ namespace LMLocal.Infrastructure.WebView
                 };
             }
 
-            var compactionEnd = message as SessionCompactionEndMessage;
-            if (compactionEnd != null)
+            if (message is SessionCompactionEndMessage compactionEnd)
             {
                 return new WebView2CompactionEndMessage
                 {
                     Type = MapType(compactionEnd.Type),
                     Payload = compactionEnd.Payload,
-                    Continues = compactionEnd.Continues
+                    Continues = compactionEnd.Continues,
+                    TotalTokens = compactionEnd.TotalTokens,
+                    ReasoningTokens = compactionEnd.ReasoningTokens,
+                    CachedTokens = compactionEnd.CachedTokens,
+                    DurationMs = compactionEnd.DurationMs
                 };
             }
 

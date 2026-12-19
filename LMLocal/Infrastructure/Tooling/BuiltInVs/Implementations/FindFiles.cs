@@ -350,10 +350,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 IsMulti = isMulti,
                 FileExtension = parameters.TryGetValue("extension_filter", out object extObj) ? extObj as string : null,
                 ProjectFilter = parameters.TryGetValue("project_filter", out object projObj) ? projObj as string : null,
-                PageToken = ToolPagination.ReadToken(parameters)
+                PageToken = ToolPagination.ReadToken(parameters),
+                PageSize = ReadPageSize(parameters)
             };
-
-            request.PageSize = ReadPageSize(parameters);
 
             if (isMulti && names.Count > 1 && request.PageToken != null)
                 request.Error = $"'{ToolPagination.TokenParameter}' continues one name: call again with '{FileNameParameter}' set to that block's name and its next_page_token.";

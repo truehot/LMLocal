@@ -19,8 +19,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
 
         public override object Parse(Dictionary<string, object> parameters, out string error)
         {
-            var request = new Request();
-            request.Untracked = GitParams.GetEnum(parameters, "untracked", "normal", UntrackedModes, out error);
+            var request = new Request
+            {
+                Untracked = GitParams.GetEnum(parameters, "untracked", "normal", UntrackedModes, out error)
+            };
             if (error != null) return null;
             request.Paths = ReadPaths(parameters, out error);
             return error != null ? null : request;

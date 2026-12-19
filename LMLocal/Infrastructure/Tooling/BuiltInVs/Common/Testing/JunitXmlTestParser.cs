@@ -72,8 +72,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                     statistics.Total++;
 
                     string name = describeTestCase((string)testCase.Attribute("classname"), (string)testCase.Attribute("name") ?? "test");
-                    string skipMessage;
-                    bool skipped = IsSkipped(testCase, out skipMessage);
+                    bool skipped = IsSkipped(testCase, out string skipMessage);
                     bool failed = false;
                     string failureText = null;
                     string failureDetailText = null;

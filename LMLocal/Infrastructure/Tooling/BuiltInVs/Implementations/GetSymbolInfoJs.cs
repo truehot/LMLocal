@@ -471,6 +471,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             allRefItems.Add(new JsReferenceItem
                             {
                                 FilePath = ToRelativePath(kvp.Key, solutionDir),
+                                AbsolutePath = kvp.Key,
                                 LineNumber = call.LineNumber,
                                 LineText = call.LineText,
                                 Context = call.Context,
@@ -777,6 +778,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             [JsonIgnore]
             public string FilePath { get; set; }
+            [JsonIgnore]
+            public string AbsolutePath { get; set; }
             [JsonProperty("line")]
             public int LineNumber { get; set; }
             [JsonProperty("text")]

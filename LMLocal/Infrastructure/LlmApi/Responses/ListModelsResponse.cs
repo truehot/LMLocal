@@ -64,6 +64,12 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         public long? ContextLength { get; set; }
 
         /// <summary>
+        /// Maximum input size in tokens ("max_input_tokens").
+        /// </summary>
+        [JsonProperty("max_input_tokens", NullValueHandling = NullValueHandling.Ignore)]
+        public long? MaxInputTokens { get; set; }
+
+        /// <summary>
         /// Alias for maximum context length in tokens ("context_window").
         /// </summary>
         [JsonProperty("context_window", NullValueHandling = NullValueHandling.Ignore)]

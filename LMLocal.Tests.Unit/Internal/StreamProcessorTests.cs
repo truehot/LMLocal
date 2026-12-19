@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Threading.Tasks;
 using LMLocal.Core.Models;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using LMLocal.Infrastructure.Streaming;
 using NUnit.Framework;
 
@@ -74,7 +75,7 @@ namespace LMLocal.Tests.Unit
                 var cts = new CancellationTokenSource();
                 cts.Cancel();
                 Assert.ThrowsAsync<OperationCanceledException>(async () =>
-                    await processor.ProcessStreamAsync(stream, cts.Token, async (chunk, stats) => { await Task.CompletedTask; }));
+                    await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), cts.Token, async (chunk, stats) => { await Task.CompletedTask; }));
             }
         }
 
@@ -95,7 +96,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new ThrowingStream(drop))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, null, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, null, 1);
 
                 Assert.That(result.WasCancelled, Is.False);
                 Assert.That(result.ErrorMessage, Is.Not.Null.And.Not.Empty);
@@ -126,7 +127,39 @@ namespace LMLocal.Tests.Unit
             using (var cts = new CancellationTokenSource())
             using (var stream = new CancelThenThrowStream(cts, interrupted))
             {
-                var result = await processor.ProcessStreamAsync(stream, cts.Token, null, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), cts.Token, null, 1);
+
+                Assert.That(result.WasCancelled, Is.True);
+                Assert.That(result.ErrorMessage, Is.Null.Or.Empty);
+            }
+        }
+
+        /// <summary>Returns its content, then cancels the token and ends without an exception.</summary>
+        private class CancelThenEndStream : MemoryStream
+        {
+            private readonly CancellationTokenSource _cts;
+
+            public CancelThenEndStream(CancellationTokenSource cts, string content) : base(Encoding.UTF8.GetBytes(content)) { _cts = cts; }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int read = base.Read(buffer, offset, count);
+                if (read == 0)
+                    _cts.Cancel();
+
+                return read;
+            }
+        }
+
+        [Test]
+        public async Task ProcessStreamAsync_StreamEndsAfterCancellation_ReportsCancellation()
+        {
+            var processor = new StreamProcessor(new MockTokenSpeedCalculator(), new MockSettingsManager());
+
+            using (var cts = new CancellationTokenSource())
+            using (var stream = new CancelThenEndStream(cts, "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n"))
+            {
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), cts.Token, null, 1);
 
                 Assert.That(result.WasCancelled, Is.True);
                 Assert.That(result.ErrorMessage, Is.Null.Or.Empty);
@@ -140,7 +173,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new ThrowingStream(new ObjectDisposedException("stream")))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, null, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, null, 1);
 
                 Assert.That(result.WasCancelled, Is.False);
                 Assert.That(result.ErrorMessage, Is.Not.Null.And.Not.Empty);
@@ -160,7 +193,7 @@ namespace LMLocal.Tests.Unit
             json.AppendLine("data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}");
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json.ToString())))
             {
-                await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { chunkCount++; await Task.CompletedTask; }, 1);
+                await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { chunkCount++; await Task.CompletedTask; }, 1);
                 Assert.That(chunkCount, Is.GreaterThanOrEqualTo(1));
             }
         }
@@ -176,7 +209,7 @@ namespace LMLocal.Tests.Unit
             var json = "\n   \ndata: [DONE]\n";
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json)))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { chunkCalled = true; await Task.CompletedTask; });
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { chunkCalled = true; await Task.CompletedTask; });
                 Assert.That(chunkCalled, Is.False);
                 Assert.That(result.ContentResponse, Is.EqualTo(""));
             }
@@ -193,7 +226,7 @@ namespace LMLocal.Tests.Unit
             var invalid = "data: {not a json}\n";
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(invalid)))
             {
-                await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, tokens) => { await Task.CompletedTask; });
+                await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, tokens) => { await Task.CompletedTask; });
                 // Parser now returns null on malformed JSON; processor should not call onError
                 Assert.That(errorCalled, Is.False);
             }
@@ -213,7 +246,7 @@ namespace LMLocal.Tests.Unit
             json.AppendLine("data: {\"choices\":[],\"usage\":{\"total_tokens\":42}}");
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 0);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 0);
                 Assert.That(result.ContentResponse, Is.EqualTo("hi"));
                 // onChunk reports the character-based estimate, never the usage chunk
                 Assert.That(reportedTokens, Is.EqualTo(1));
@@ -231,7 +264,7 @@ namespace LMLocal.Tests.Unit
             var json = "data: {\"choices\":[{\"delta\":{\"content\":\"final\"}}]}\n";
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json)))
             {
-                var res = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, tokens) => { chunkCount++; await Task.CompletedTask; }, 5000);
+                var res = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, tokens) => { chunkCount++; await Task.CompletedTask; }, 5000);
                 Assert.That(chunkCount, Is.EqualTo(1));
             }
         }
@@ -246,7 +279,7 @@ namespace LMLocal.Tests.Unit
             );
             using (var stream = new MemoryStream())
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, tokens) => { chunkCalled = true; await Task.CompletedTask; });
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, tokens) => { chunkCalled = true; await Task.CompletedTask; });
                 Assert.That(chunkCalled, Is.False);
                 Assert.That(result.ContentResponse, Is.EqualTo(""));
             }
@@ -265,7 +298,7 @@ namespace LMLocal.Tests.Unit
             var json = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n";
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json)))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { chunkCalled = true; reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 10);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { chunkCalled = true; reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 10);
                 Assert.That(chunkCalled, Is.True);
                 Assert.That(errorCalled, Is.False);
                 Assert.That(result.ContentResponse, Is.EqualTo("hello"));
@@ -291,7 +324,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
                 Assert.That(result.ContentResponse.Length, Is.EqualTo(800));
                 Assert.That(reportedTokens, Is.EqualTo(200));
             }
@@ -316,7 +349,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
                 Assert.That(result.ToolCalls.Count, Is.EqualTo(1));
                 // Without the metadata arguments the estimate would be 1 (just "hi").
                 Assert.That(reportedTokens, Is.EqualTo(100));
@@ -339,7 +372,7 @@ namespace LMLocal.Tests.Unit
 
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(json.ToString())))
             {
-                var result = await processor.ProcessStreamAsync(stream, CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
+                var result = await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None, async (chunk, stats) => { reportedTokens = stats.TotalTokens; await Task.CompletedTask; }, 1);
                 Assert.That(result.ContentResponse.Length, Is.EqualTo(400));
                 Assert.That(reportedTokens, Is.EqualTo(200));
             }
@@ -370,6 +403,7 @@ namespace LMLocal.Tests.Unit
 
                         var result = await processor.ProcessStreamAsync(
                             serverStream,
+                            new ChatCompletionsSseParser(),
                             CancellationToken.None,
                             null,
                             batchIntervalMs: 1 // small interval so consumer exits quickly after timeout

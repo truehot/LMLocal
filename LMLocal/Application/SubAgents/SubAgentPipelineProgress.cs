@@ -73,7 +73,7 @@ namespace LMLocal.Application.SubAgents
         }
 
         /// <summary>Last tokens and speed of one step or branch.</summary>
-        private struct TokenSlot
+        private readonly struct TokenSlot
         {
             internal TokenSlot(int tokens, double speed)
             {

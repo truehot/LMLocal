@@ -117,8 +117,7 @@ namespace LMLocal.Core.Models
             if (relative.IndexOfAny(new[] { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar }) >= 0)
                 return null;
 
-            string description;
-            return ChatFolderDescriptions.TryGetValue(relative, out description) ? description : null;
+            return ChatFolderDescriptions.TryGetValue(relative, out string description) ? description : null;
         }
 
         /// <summary>Whether the script tools are offered to the model; off by default, because the sandbox has to be checked first.</summary>

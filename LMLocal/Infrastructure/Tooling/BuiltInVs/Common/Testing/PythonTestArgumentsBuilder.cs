@@ -87,14 +87,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         /// </summary>
         public static List<string> BuildPytestArguments(string normalizedFilter, string configurationFile, string target, string junitXmlPath)
         {
-            var arguments = new List<string> { "-m", "pytest", "-v", "--tb=short", "--no-header" };
-
-            // Without this every run creates a .pytest_cache folder in the solution.
-            arguments.Add("-p");
-            arguments.Add("no:cacheprovider");
-
-            arguments.Add("-o");
-            arguments.Add("junit_family=xunit2");
+            // Without -p no:cacheprovider every run creates a .pytest_cache folder in the solution.
+            var arguments = new List<string>
+            {
+                "-m", "pytest", "-v", "--tb=short", "--no-header",
+                "-p", "no:cacheprovider",
+                "-o", "junit_family=xunit2"
+            };
 
             if (!string.IsNullOrEmpty(junitXmlPath))
                 arguments.Add("--junitxml=" + junitXmlPath);
@@ -139,10 +138,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         /// <summary>Arguments of <c>python -m unittest discover</c>: optional <c>-t</c> for package subdirs and one <c>-k</c> per term.</summary>
         public static List<string> BuildUnittestArguments(string normalizedFilter, string discoveryPattern, string startDirectory, string topLevelDirectory = null)
         {
-            var arguments = new List<string> { "-m", "unittest", "discover", "-v" };
-
-            arguments.Add("-s");
-            arguments.Add(string.IsNullOrEmpty(startDirectory) ? "." : startDirectory);
+            var arguments = new List<string>
+            {
+                "-m", "unittest", "discover", "-v",
+                "-s", string.IsNullOrEmpty(startDirectory) ? "." : startDirectory
+            };
 
             if (!string.IsNullOrEmpty(topLevelDirectory))
             {

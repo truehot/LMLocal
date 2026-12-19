@@ -108,11 +108,16 @@ namespace LMLocal.Core.Models
         public string InitialArguments { get; }
 
         /// <summary>
+        /// Complete tool call arguments that replace everything streamed before; null while the call is still being streamed.
+        /// </summary>
+        public string FinalArguments { get; }
+
+        /// <summary>
         /// Opaque extra payload (Gemini extra_content) attached to this tool call, as a raw JSON string.
         /// </summary>
         public string ExtraContentJson { get; }
 
-        public ToolCallMetadataChunk(int index, string callId, string functionName, string initialArguments = null, string extraContentJson = null)
+        public ToolCallMetadataChunk(int index, string callId, string functionName, string initialArguments = null, string extraContentJson = null, string finalArguments = null)
             : base(ChunkKind.ToolCallArguments)
         {
             Index = index;
@@ -120,6 +125,7 @@ namespace LMLocal.Core.Models
             FunctionName = functionName;
             InitialArguments = initialArguments;
             ExtraContentJson = extraContentJson;
+            FinalArguments = finalArguments;
         }
 
         public override bool IsEmpty => string.IsNullOrEmpty(CallId) && string.IsNullOrEmpty(FunctionName);
@@ -165,6 +171,9 @@ namespace LMLocal.Core.Models
         /// </summary>
         public string SystemFingerprint { get; }
 
+        /// <summary>Original provider answer that arrives with this completion, or null when the protocol has none.</summary>
+        public ProviderState ProviderState { get; }
+
         public CompletionStreamChunk(
             string finishReason = null,
             int? totalTokens = null,
@@ -172,7 +181,8 @@ namespace LMLocal.Core.Models
             int? completionTokens = null,
             int? reasoningTokens = null,
             int? cachedTokens = null,
-            string systemFingerprint = null)
+            string systemFingerprint = null,
+            ProviderState providerState = null)
             : base(ChunkKind.Completion)
         {
             FinishReason = finishReason;
@@ -182,12 +192,14 @@ namespace LMLocal.Core.Models
             ReasoningTokens = reasoningTokens;
             CachedTokens = cachedTokens;
             SystemFingerprint = systemFingerprint;
+            ProviderState = providerState;
         }
 
         public override bool IsEmpty =>
             string.IsNullOrEmpty(FinishReason) &&
             !TotalTokens.HasValue &&
-            string.IsNullOrEmpty(SystemFingerprint);
+            string.IsNullOrEmpty(SystemFingerprint) &&
+            ProviderState == null;
     }
 
     /// <summary>

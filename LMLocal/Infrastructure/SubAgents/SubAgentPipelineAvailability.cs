@@ -30,13 +30,13 @@ namespace LMLocal.Infrastructure.SubAgents
             if (id == null)
                 return "pipeline id is missing";
 
-            var agents = config == null ? null : config.Agents;
+            var agents = config?.Agents;
 
             if (agents?.Any(a => a != null && string.Equals(Trim(a.Id), id, StringComparison.OrdinalIgnoreCase)) == true)
                 return $"id collides with agent '{id}'";
 
             if (builtInToolNames != null
-                && builtInToolNames.Any(name => string.Equals(name == null ? null : name.Trim(), id, StringComparison.OrdinalIgnoreCase)))
+                && builtInToolNames.Any(name => string.Equals(name?.Trim(), id, StringComparison.OrdinalIgnoreCase)))
             {
                 return $"id collides with built-in tool '{id}'";
             }
@@ -54,7 +54,7 @@ namespace LMLocal.Infrastructure.SubAgents
 
                 if (!isBranch)
                 {
-                    var single = StepAgentReason(step.Agent, step, agents, isAgentUsable, isAgentReadOnly, false);
+                    var single = StepAgentReason(step.Agent, agents, isAgentUsable, isAgentReadOnly, false);
                     if (single != null)
                         return single;
 
@@ -66,7 +66,7 @@ namespace LMLocal.Infrastructure.SubAgents
                     if (branch == null)
                         continue;
 
-                    var reason = StepAgentReason(branch.Agent, branch, agents, isAgentUsable, isAgentReadOnly, true);
+                    var reason = StepAgentReason(branch.Agent, agents, isAgentUsable, isAgentReadOnly, true);
                     if (reason != null)
                         return reason;
                 }
@@ -81,7 +81,6 @@ namespace LMLocal.Infrastructure.SubAgents
         /// </summary>
         private static string StepAgentReason(
             string rawAgentName,
-            SubAgentPipelineStep step,
             IEnumerable<SubAgentDefinition> agents,
             Func<SubAgentDefinition, bool> isAgentUsable,
             Func<SubAgentDefinition, bool> isAgentReadOnly,
@@ -119,7 +118,7 @@ namespace LMLocal.Infrastructure.SubAgents
             if (name == null)
                 return null;
 
-            var agent = FindAgent(config == null ? null : config.Agents, name);
+            var agent = FindAgent(config?.Agents, name);
             return agent != null && agent.Enabled ? agent : null;
         }
 

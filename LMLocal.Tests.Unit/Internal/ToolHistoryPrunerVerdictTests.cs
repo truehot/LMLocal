@@ -38,5 +38,25 @@ namespace LMLocal.Tests.Unit
             Assert.That(trace, Does.Contain("ok,"));
             Assert.That(trace, Does.Not.Contain("FAILED"));
         }
+
+        [Test]
+        public void AlreadyPrunedResult_KeepsItsVerdict()
+        {
+            string trace = ToolHistoryPruner.DescribeTrace("replace_file_lines", Args,
+                "{\"success\":false,\"error_message\":\"Permission denied\"}");
+
+            Assert.That(ToolHistoryPruner.DescribeTrace("replace_file_lines", Args, trace), Is.EqualTo(trace),
+                "describing a trace again must not turn a failure into a success");
+        }
+
+        [TestCase("Error: no access")]
+        [TestCase("{\"message\":\"no access\"}")]
+        public void ResultWithoutAStatus_DoesNotClaimSuccess(string body)
+        {
+            string trace = ToolHistoryPruner.DescribeTrace("some_tool", Args, body);
+
+            Assert.That(trace, Does.EndWith("1 lines"));
+            Assert.That(trace, Does.Not.Contain("ok"));
+        }
     }
 }

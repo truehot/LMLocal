@@ -101,8 +101,9 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>())).ReturnsAsync(new ToolExecutionResult { Result = "ok", CompletionMessage = "done" });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(true);
-            _compactorMock.Setup(c => c.CompactIfNeededAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _compactorMock.Setup(c => c.PrepareAfterAnswerAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(OrchestratorTestBuilder.CreateAfterAnswerPlan());
+            _compactorMock.Setup(c => c.CompactAfterAnswerAsync(It.IsAny<AfterAnswerCompaction>(), It.IsAny<CancellationToken>())).ReturnsAsync((SummaryResult)null);
 
             var orchestrator = CreateOrchestrator();
 
@@ -182,7 +183,6 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>())).ReturnsAsync(new ToolExecutionResult { Error = "failed", UserMessage = "failed" });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 
@@ -258,7 +258,6 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(),
                     It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
                 .ReturnsAsync(new ToolExecutionResult { Result = "ok", CompletionMessage = "done" });
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 
@@ -349,7 +348,6 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(),
                     It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
                 .ReturnsAsync(new ToolExecutionResult { Result = "ok", CompletionMessage = "done" });
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 
@@ -439,7 +437,6 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(),
                     It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
                 .ReturnsAsync(new ToolExecutionResult { Result = "ok", CompletionMessage = "done" });
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 
@@ -515,7 +512,6 @@ namespace LMLocal.Tests.Unit.Internal
                         return Task.FromException<ToolExecutionResult>(new OperationCanceledException(toolCt));
                     });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 
@@ -592,7 +588,6 @@ namespace LMLocal.Tests.Unit.Internal
             _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
                 .ReturnsAsync(new ToolExecutionResult { Result = "stored", CompletionMessage = "Tasks updated: 1/1 done.", UiData = uiData });
 
-            _compactorMock.Setup(c => c.NeedsCompaction()).Returns(false);
 
             var orchestrator = CreateOrchestrator();
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
@@ -130,6 +131,21 @@ namespace LMLocal.Tests.Unit
         }
 
         /// <summary>
+        /// A ready end-of-session summary plan, so the orchestrator sends the compaction status messages.
+        /// </summary>
+        public static AfterAnswerCompaction CreateAfterAnswerPlan()
+        {
+            var budget = ContextBudget.Create(null, null, 4096, ContextBudget.FallbackContextLength, null, 0);
+            return new AfterAnswerCompaction(
+                "m",
+                null,
+                new List<ChatMessage> { new ChatMessage("user", "earlier message") },
+                new List<ChatMessage> { new ChatMessage("user", "recent message") },
+                budget,
+                2);
+        }
+
+        /// <summary>
         /// The orchestrator, built the way the DI container builds it.
         /// </summary>
         public ChatSessionOrchestrator Build()
@@ -141,7 +157,6 @@ namespace LMLocal.Tests.Unit
                 Compactor.Object,
                 History.Object,
                 new ChatToolRoundRunner(ToolManager.Object, Snapshots.Object, ParallelPolicy.Object, parallelRunner, ApprovalService.Object, Preflight?.Object),
-                ActiveModelContext.Object,
                 new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object),
                 ProjectInstructions.Object);
         }

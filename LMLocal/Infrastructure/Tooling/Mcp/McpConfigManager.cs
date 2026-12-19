@@ -198,14 +198,10 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             JObject serverMap = (servers.Property("mcpServers", StringComparison.OrdinalIgnoreCase)?.Value as JObject)
                 ?? (servers.Property("servers", StringComparison.OrdinalIgnoreCase)?.Value as JObject);
 
-            JObject server = serverMap?.Property(serverName, StringComparison.OrdinalIgnoreCase)?.Value as JObject;
-
-            if (server == null)
+            if (!(serverMap?.Property(serverName, StringComparison.OrdinalIgnoreCase)?.Value is JObject server))
                 return null;
 
-            JObject permissions = server.Property("permissions", StringComparison.OrdinalIgnoreCase)?.Value as JObject;
-
-            if (permissions == null)
+            if (!(server.Property("permissions", StringComparison.OrdinalIgnoreCase)?.Value is JObject permissions))
             {
                 permissions = new JObject();
                 server["permissions"] = permissions;

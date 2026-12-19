@@ -310,7 +310,7 @@ public partial class ChatTests : AppTestBase
         var answerTextBefore = await aiMessage.Locator(".ai-response-container").InnerTextAsync();
         Assert.That(answerTextBefore, Is.Not.Empty, "The finished answer must have visible text before the failed summarize");
 
-        await Page.EvaluateAsync("() => { window.__bridgeOverride.SummarizeAndCompactAsync = async () => false; }");
+        await Page.EvaluateAsync("() => { window.__bridgeOverride.SummarizeAndCompactAsync = async () => JSON.stringify({ success: false }); }");
 
         await Page.Locator("#clear-chat-btn").ClickAsync();
         await Expect(Page.Locator("#confirm-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
@@ -368,7 +368,7 @@ public partial class ChatTests : AppTestBase
         // empty accumulatedText while the finished message is still on screen. That transition used to
         // run finalizeResult() a second time, and the second call rebuilt .ai-final-response from the
         // already emptied step, which wiped the visible answer.
-        await Page.EvaluateAsync("() => { window.__bridgeOverride.SummarizeAndCompactAsync = async () => false; }");
+        await Page.EvaluateAsync("() => { window.__bridgeOverride.SummarizeAndCompactAsync = async () => JSON.stringify({ success: false }); }");
 
         await Page.Locator("#clear-chat-btn").ClickAsync();
         await Expect(Page.Locator("#confirm-dialog")).ToBeVisibleAsync(new() { Timeout = 3000 });
@@ -376,6 +376,10 @@ public partial class ChatTests : AppTestBase
         await Page.Locator("#confirm-action-summarize").CheckAsync();
         await Page.Locator("#confirm-dialog #confirm-dialog-confirm").ClickAsync();
         await Expect(Page.Locator("#confirm-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        // The failed summarize keeps the history and tells the user so.
+        await Expect(Page.Locator("#app-toast.show"))
+            .ToContainTextAsync("Could not summarize the conversation. The history is unchanged.", new() { Timeout = 3000 });
 
         // The answer keeps both its text and its copy button.
         await Expect(finalResponse).ToContainTextAsync("Here is the final summary", new() { Timeout = 3000 });
@@ -408,6 +412,246 @@ public partial class ChatTests : AppTestBase
         await Expect(Page.Locator("#conn-status")).ToHaveTextAsync("Connected", new() { Timeout = 3000 });
         await Expect(finalResponse).ToContainTextAsync("Here is the final summary", new() { Timeout = 3000 });
         await Expect(aiMessage.Locator(".message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task Stop_DuringTheSummaryAfterTheAnswer_StopsTheRequestAndKeepsTheAnswer()
+    {
+        await GotoWithMockAsync("webview-mock-collapsible.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#userInput").FillAsync("Find files");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        var aiMessage = Page.Locator(".ai-message").First;
+        await Expect(aiMessage.Locator(".message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 8000 });
+
+        var finalResponse = aiMessage.Locator(".ai-final-response");
+        await Expect(finalResponse).ToContainTextAsync("Here is the final summary", new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__stopCalls = 0;
+            window.__bridgeOverride.StopExecutionAsync = async () => { window.__stopCalls++; };
+        }");
+
+        // The backend compacts the history after the answer: the button shows Stop while it runs.
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Expect(Page.Locator("#mainBtn")).ToHaveTextAsync("Stop", new() { Timeout = 3000 });
+
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#mainBtn")).ToBeDisabledAsync(new() { Timeout = 3000 });
+        await Page.WaitForFunctionAsync("() => window.__stopCalls === 1", null, new() { Timeout = 3000 });
+
+        // The stopped summary closes with CompactionEnd { Continues: false }: back to IDLE, the answer stays.
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false })");
+        await Expect(Page.Locator("#mainBtn")).ToHaveTextAsync("Send", new() { Timeout = 3000 });
+        await Expect(finalResponse).ToContainTextAsync("Here is the final summary", new() { Timeout = 3000 });
+        await Expect(aiMessage.Locator(".message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        // A new message can be sent after the stopped summary.
+        await Page.Locator("#userInput").FillAsync("Second question");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator(".user-message .message-content").Last)
+            .ToHaveTextAsync("Second question", new() { Timeout = 3000 });
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task ChatSessionComplete_WhenASummaryFollows_KeepsTheInputClosed()
+    {
+        await GotoWithMockAsync("webview-mock-token-stats.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__bridgeOverride.ExecutePromptAsync = async () => {
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamContent', Payload: 'Answer', Count: 5, TokensPerSecond: 10 }), 20);
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamEnd' }), 60);
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'ChatSessionComplete', FinishReason: 'stop', TotalTokens: 800, SummaryFollows: true }), 90);
+            };
+        }");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        // The answer is finished although the summary has not reported its start yet.
+        await Expect(Page.Locator(".ai-message .message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 5000 });
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(Page.Locator("#userInput")).ToBeDisabledAsync(new() { Timeout = 3000 });
+        await Expect(Page.Locator("#mainBtn")).ToHaveTextAsync("Stop", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false })");
+
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message")).ToContainTextAsync("Answer");
+    }
+
+    [TestCase("flat")]
+    [TestCase("expanded")]
+    [TestCase("collapsed")]
+    [Category("Chat")]
+    public async Task Stop_AfterTheAnswerIsComplete_FinishesItAsUsual(string toolCallsDisplay)
+    {
+        await GotoWithMockAsync("webview-mock-token-stats.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "mode => import('/js/store/settings.store.js').then(m => m.default.setState({ ToolCallsDisplay: mode }))", toolCallsDisplay);
+
+        // The stream is over, but the host sends the completion only after Stop was pressed.
+        await Page.EvaluateAsync(@"() => {
+            window.__bridgeOverride.ExecutePromptAsync = async () => {
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamContent', Payload: 'Answer', Count: 5, TokensPerSecond: 10 }), 20);
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamEnd' }), 60);
+                setTimeout(() => {
+                    window.__emitBridgeMessage({ Type: 'ChatSessionIterating', RoundNumber: 1, ToolCount: 0, IsFinalRound: true });
+                    window.__streamEnded = true;
+                }, 90);
+            };
+            window.__bridgeOverride.StopExecutionAsync = async () => {
+                window.__emitBridgeMessage({ Type: 'ChatSessionComplete', FinishReason: 'stop', TotalTokens: 800 });
+            };
+        }");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Page.WaitForFunctionAsync("() => window.__streamEnded === true", null, new() { Timeout = 3000 });
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        await Expect(Page.Locator("#mainBtn")).ToHaveTextAsync("Send", new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message .message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message")).ToContainTextAsync("Answer");
+        await Expect(Page.Locator(".generation-stopped")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task CompactionEnd_WithStatistics_AddsSecondLineUnderTheAnswer()
+    {
+        await GotoWithMockAsync("webview-mock-token-stats.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1, new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false, TotalTokens: 900, ReasoningTokens: 100, CachedTokens: 200, DurationMs: 19000 })");
+
+        await Expect(Page.Locator(".ai-message .summary-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1);
+        await Expect(Page.Locator(".ai-message .summary-stats"))
+            .ToHaveTextAsync("History summarized · 800 tokens · cached 200 · 19.0s", new() { Timeout = 3000 });
+
+        var answerLineFirst = await Page.EvaluateAsync<bool>(@"() => {
+            const answer = document.querySelector('.ai-message .token-stats');
+            const summary = document.querySelector('.ai-message .summary-stats');
+            return !!(answer && summary && (answer.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING));
+        }");
+        Assert.That(answerLineFirst, Is.True, "the statistics line of the answer comes before the summary line");
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task CompactionEnd_WithoutStatistics_LeavesOnlyTheAnswerLine()
+    {
+        await GotoWithMockAsync("webview-mock-token-stats.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1, new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false })");
+
+        await Expect(Page.Locator("#conn-status")).ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(1);
+        await Expect(Page.Locator(".ai-message .summary-stats")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task CompactionEnd_WithStatistics_WhenAnswerHasNoTokens_ShowsOnlyTheSummaryLine()
+    {
+        await GotoWithMockAsync("webview-mock-token-stats.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(@"() => {
+            window.__bridgeOverride.ExecutePromptAsync = async () => {
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamContent', Payload: 'Answer', Count: 5, TokensPerSecond: 10 }), 20);
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'StreamEnd' }), 60);
+                setTimeout(() => window.__emitBridgeMessage({ Type: 'ChatSessionComplete', FinishReason: 'stop' }), 90);
+            };
+        }");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        await Expect(Page.Locator(".ai-message .message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false, TotalTokens: 900, ReasoningTokens: 100, CachedTokens: 200, DurationMs: 19000 })");
+
+        await Expect(Page.Locator(".ai-message .summary-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(Page.Locator(".ai-message .token-stats")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task CompactionEnd_WithStatistics_WhenSettingDisabled_ShowsNoLine()
+    {
+        await GotoWithMockAsync("webview-mock-streaming.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        await Expect(Page.Locator(".ai-message .message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false, TotalTokens: 900, ReasoningTokens: 100, CachedTokens: 200, DurationMs: 19000 })");
+
+        await Expect(Page.Locator("#conn-status")).ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Expect(Page.Locator(".token-stats")).ToHaveCountAsync(0);
+        await Expect(Page.Locator(".summary-stats")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Chat")]
+    public async Task CompactionEnd_WithStatistics_Collapsible_AddsSecondLineToTheFinalBlock()
+    {
+        await GotoWithMockAsync("webview-mock-collapsible.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => import('/js/store/settings.store.js').then(m => m.default.setState({ ShowTokenStats: true }))");
+
+        await Page.Locator("#userInput").FillAsync("Find files");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        var aiMessage = Page.Locator(".ai-message").First;
+        await Expect(aiMessage.Locator(".message-copy-btn")).ToHaveCountAsync(1, new() { Timeout = 8000 });
+        await Expect(aiMessage.Locator(".ai-final-response .token-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionStart', Payload: null })");
+        await Page.EvaluateAsync<object>("() => window.__emitBridgeMessage({ Type: 'CompactionEnd', Payload: null, Continues: false, TotalTokens: 900, ReasoningTokens: 100, CachedTokens: 200, DurationMs: 19000 })");
+
+        await Expect(aiMessage.Locator(".ai-final-response .summary-stats")).ToHaveCountAsync(1, new() { Timeout = 3000 });
+        await Expect(aiMessage.Locator(".ai-final-response .summary-stats"))
+            .ToHaveTextAsync("History summarized · 800 tokens · cached 200 · 19.0s", new() { Timeout = 3000 });
+        await Expect(aiMessage.Locator(".ai-final-response .token-stats")).ToHaveCountAsync(1);
     }
 
     private async Task CaptureClipboardAsync()

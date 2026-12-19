@@ -84,12 +84,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         public long TransferredBytes => _transferred;
 
+        /// <summary>Called at each cancellation checkpoint of a read, so a test can stop the run at an exact point after the file is open.</summary>
+        internal Action ReadCheckpoint { get; set; }
+
         public ScriptReplyMessage Handle(ScriptCallMessage call) => Handle(call, CancellationToken.None);
 
         /// <summary>Answers one call; <paramref name="stop"/> ends a long read when the run is stopped.</summary>
         public ScriptReplyMessage Handle(ScriptCallMessage call, CancellationToken stop)
         {
             _stop = stop;
+            stop.ThrowIfCancellationRequested();
             if (call == null || string.IsNullOrEmpty(call.Call))
                 return ScriptReplyMessage.Failure(call?.Id ?? 0, "Empty call.");
 
@@ -149,12 +153,27 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         private void CloseCursor(string prefix, string fullPath)
         {
             string key = prefix + "|" + fullPath;
-            LineCursor cursor;
-            if (!_cursors.TryGetValue(key, out cursor))
+            if (!_cursors.TryGetValue(key, out LineCursor cursor))
                 return;
 
             cursor.Dispose();
             _cursors.Remove(key);
+        }
+
+        /// <summary>Ends a read at the next checkpoint when the run was stopped.</summary>
+        private void CheckStop()
+        {
+            ReadCheckpoint?.Invoke();
+            _stop.ThrowIfCancellationRequested();
+        }
+
+        /// <summary>Closes a file that a failed or finished read left registered.</summary>
+        private void DropCursor(string key, LineCursor cursor)
+        {
+            if (_cursors.TryGetValue(key, out LineCursor registered) && ReferenceEquals(registered, cursor))
+                _cursors.Remove(key);
+
+            cursor.Dispose();
         }
 
         /// <summary>Keeps at most <see cref="MaxOpenCursors"/> files open: the least recently read one gives up its descriptor.</summary>
@@ -206,6 +225,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private ScriptReplyMessage ReadLines(int id, string prefix, string path, int offset, int count)
         {
+            CheckStop();
             ResolvedPath resolved = Resolve(prefix, path, mustExist: true);
             if (resolved.Error != null)
                 return ScriptReplyMessage.Failure(id, resolved.Error);
@@ -213,22 +233,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             int pageSize = Math.Max(1, Math.Min(count <= 0 ? 1000 : count, _options.MaxPageLines));
             string key = prefix + "|" + resolved.FullPath;
 
-            LineCursor cursor;
-            if (!_cursors.TryGetValue(key, out cursor) || cursor.Offset != offset)
+            if (!_cursors.TryGetValue(key, out LineCursor cursor) || cursor.Offset != offset)
             {
-                cursor?.Dispose();
-                _cursors.Remove(key);
-                FileStream stream = OpenChecked(resolved, out string error);
-                if (stream == null)
-                    return ScriptReplyMessage.Failure(id, error);
-
-                cursor = new LineCursor(new BoundedLineReader(new StreamReader(stream, Utf8, true), _options.MaxLineChars));
-                while (cursor.Offset < offset && cursor.Reader.ReadLine() != null)
+                if (cursor != null)
                 {
-                    cursor.Offset++;
-                    if ((cursor.Offset & 0x3FF) == 0)
-                        _stop.ThrowIfCancellationRequested();
+                    _cursors.Remove(key);
+                    cursor.Dispose();
                 }
+
+                cursor = OpenCursor(resolved, offset, out string openError);
+                if (cursor == null)
+                    return ScriptReplyMessage.Failure(id, openError);
+
                 _cursors[key] = cursor;
             }
 
@@ -237,42 +253,81 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             var lines = new List<string>(Math.Min(pageSize, 1024));
             long bytes = 0;
-            BoundedLine line;
-            while (lines.Count < pageSize && bytes < _options.MaxPageChars && (line = cursor.Reader.ReadLine()) != null)
+            try
             {
-                if (line.IsCut)
+                while (lines.Count < pageSize && bytes < _options.MaxPageChars)
                 {
-                    long number = cursor.Offset + lines.Count + 1;
-                    cursor.Dispose();
-                    _cursors.Remove(key);
-                    return ScriptReplyMessage.Failure(id, LineTooLong(path, number, line.Length));
+                    CheckStop();
+                    BoundedLine line = cursor.Reader.ReadLine();
+                    if (line == null)
+                        break;
+
+                    if (line.IsCut)
+                    {
+                        long number = cursor.Offset + lines.Count + 1;
+                        DropCursor(key, cursor);
+                        return ScriptReplyMessage.Failure(id, LineTooLong(path, number, line.Length));
+                    }
+
+                    lines.Add(line.Text);
+                    bytes += line.Text.Length + 1;
                 }
 
-                lines.Add(line.Text);
-                bytes += line.Text.Length + 1;
+                cursor.Offset += lines.Count;
+
+                if (!Spend(bytes, out string spendError))
+                {
+                    DropCursor(key, cursor);
+                    return ScriptReplyMessage.Failure(id, spendError);
+                }
+
+                bool endOfStream = cursor.Reader.EndOfStream;
+                if (endOfStream)
+                    DropCursor(key, cursor);
+
+                return new ScriptReplyMessage { Id = id, Ok = true, Lines = lines, EndOfStream = endOfStream };
             }
-
-            cursor.Offset += lines.Count;
-
-            if (!Spend(bytes, out string spendError))
+            catch
             {
-                cursor.Dispose();
-                _cursors.Remove(key);
-                return ScriptReplyMessage.Failure(id, spendError);
+                DropCursor(key, cursor);
+                throw;
             }
+        }
 
-            bool endOfStream = cursor.Reader.EndOfStream;
-            if (endOfStream)
+        /// <summary>Opens the file and skips to the requested line; the cursor is not registered yet, so a failed or cancelled skip closes the file at once.</summary>
+        private LineCursor OpenCursor(ResolvedPath resolved, int offset, out string error)
+        {
+            FileStream stream = OpenChecked(resolved, out error);
+            if (stream == null)
+                return null;
+
+            BoundedLineReader reader = null;
+            try
             {
-                cursor.Dispose();
-                _cursors.Remove(key);
-            }
+                reader = new BoundedLineReader(new StreamReader(stream, Utf8, true), _options.MaxLineChars, _stop);
+                var cursor = new LineCursor(reader);
+                while (cursor.Offset < offset && reader.ReadLine() != null)
+                {
+                    cursor.Offset++;
+                    if ((cursor.Offset & 0x3FF) == 0)
+                        CheckStop();
+                }
 
-            return new ScriptReplyMessage { Id = id, Ok = true, Lines = lines, EndOfStream = endOfStream };
+                return cursor;
+            }
+            catch
+            {
+                if (reader != null)
+                    reader.Dispose();
+                else
+                    stream.Dispose();
+                throw;
+            }
         }
 
         private ScriptReplyMessage ReadTailLines(int id, string prefix, string path, int count)
         {
+            CheckStop();
             ResolvedPath resolved = Resolve(prefix, path, mustExist: true);
             if (resolved.Error != null)
                 return ScriptReplyMessage.Failure(id, resolved.Error);
@@ -288,30 +343,32 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 if (wanted > 0)
                 {
                     bool utf16 = HasUtf16Bom(stream);
-                    long start = utf16 ? 0 : FindTailStart(stream, wanted);
+                    long start = utf16 ? 0 : FindTailStart(stream, wanted, _stop);
                     long earliest = Math.Max(0, stream.Length - _options.MaxFileBytes);
                     bool cutStart = !utf16 && start < earliest;
                     stream.Position = cutStart ? earliest : start;
 
                     long chars = 0;
-                    var reader = new BoundedLineReader(new StreamReader(stream, Utf8, !cutStart), _options.MaxLineChars);
-                    if (cutStart)
-                        reader.ReadLine();
-
-                    BoundedLine line;
-                    int read = 0;
-                    while ((line = reader.ReadLine()) != null)
+                    using (var reader = new BoundedLineReader(new StreamReader(stream, Utf8, !cutStart), _options.MaxLineChars, _stop))
                     {
-                        if (line.IsCut)
-                            return ScriptReplyMessage.Failure(id, LineTooLong(path, null, line.Length));
+                        if (cutStart)
+                            reader.ReadLine();
 
-                        tail.Enqueue(line.Text);
-                        chars += line.Text.Length + 1;
-                        while (tail.Count > wanted || (chars > _options.MaxFileBytes && tail.Count > 1))
-                            chars -= tail.Dequeue().Length + 1;
+                        BoundedLine line;
+                        int read = 0;
+                        while ((line = reader.ReadLine()) != null)
+                        {
+                            if (line.IsCut)
+                                return ScriptReplyMessage.Failure(id, LineTooLong(path, null, line.Length));
 
-                        if ((++read & 0x3FF) == 0)
-                            _stop.ThrowIfCancellationRequested();
+                            tail.Enqueue(line.Text);
+                            chars += line.Text.Length + 1;
+                            while (tail.Count > wanted || (chars > _options.MaxFileBytes && tail.Count > 1))
+                                chars -= tail.Dequeue().Length + 1;
+
+                            if ((++read & 0x3FF) == 0)
+                                CheckStop();
+                        }
                     }
                 }
 
@@ -336,7 +393,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// Byte offset where the last <paramref name="wanted"/> lines begin, found by reading backwards from the end, so a large
         /// log is not read whole; a line break that ends the file closes the last line instead of starting an empty one.
         /// </summary>
-        internal static long FindTailStart(Stream stream, int wanted)
+        internal static long FindTailStart(Stream stream, int wanted, CancellationToken stop = default)
         {
             const int ChunkSize = 64 * 1024;
             var buffer = new byte[ChunkSize];
@@ -346,6 +403,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             while (position > 0)
             {
+                stop.ThrowIfCancellationRequested();
                 int size = (int)Math.Min(ChunkSize, position);
                 position -= size;
                 stream.Position = position;
@@ -421,8 +479,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private ScriptReplyMessage FindFiles(int id, string prefix, string glob)
         {
-            List<FoundRoot> roots;
-            string error = GetSearchRoots(prefix, glob, out roots, out string pattern);
+            string error = GetSearchRoots(prefix, glob, out List<FoundRoot> roots, out string pattern);
             if (error != null)
                 return ScriptReplyMessage.Failure(id, error);
 
@@ -748,8 +805,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>The real path of a folder, kept once found; a folder not resolved yet, such as one created later in the run, is asked again next time.</summary>
         private string GetRealRoot(string root)
         {
-            string real;
-            if (!_realRoots.TryGetValue(root, out real))
+            if (!_realRoots.TryGetValue(root, out string real))
             {
                 real = RealPath.OfDirectory(root);
                 if (real != null)
@@ -783,8 +839,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (colon > 0)
             {
                 string alias = glob.Substring(0, colon);
-                string folder;
-                if (!TryGetAlias(alias, out folder))
+                if (!TryGetAlias(alias, out string folder))
                     return $"Unknown alias '{alias}'; the read folders are: {DescribeAliases()}.";
                 roots.Add(new FoundRoot(TrimSeparator(Path.GetFullPath(folder)), alias + ":"));
                 pattern = glob.Substring(colon + 1);
@@ -951,8 +1006,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private static int IntArg(List<string> args, int index)
         {
-            int value;
-            return int.TryParse(Arg(args, index), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : 0;
+            return int.TryParse(Arg(args, index), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;
         }
 
         private static string FormatTime(DateTime utc) => utc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);

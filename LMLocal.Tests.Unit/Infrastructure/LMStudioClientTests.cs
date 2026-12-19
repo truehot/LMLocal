@@ -51,7 +51,7 @@ namespace LMLocal.Tests.Unit.Internal
             var mockToolQueueProvider = new Mock<IToolQueueProvider>();
 
             // Act
-            var client = new OpenApiAdapter(mockHttpClientWrapper, mockSettingsManager.Object, new ApiRequestBuilder(mockSettingsManager.Object, mockToolQueueProvider.Object), new Mock<ITemporaryHttpClientFactory>().Object);
+            var client = OpenApiAdapterTestFactory.Create(mockHttpClientWrapper, mockSettingsManager.Object, toolQueueProvider: mockToolQueueProvider.Object);
 
             // Assert
             Assert.That(client, Is.Not.Null);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LMLocal.Application.Chat;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using NUnit.Framework;
 
@@ -57,6 +58,26 @@ namespace LMLocal.Tests.Unit
             Assert.That(input, Does.Contain("src/Api.cs:100"));
             Assert.That(input, Does.Contain("build_solution"));
             Assert.That(input, Does.Contain("CS0246"), "a failed tool must contribute its first error");
+        }
+
+        [Test]
+        public void Format_PrunedFailure_StaysAFailure()
+        {
+            var history = new List<ChatMessage>
+            {
+                new ChatMessage("user", "fix it"),
+                AssistantWithCall("c1", "read_file_lines", "{\"file_path\":\"src/Api.cs\"}"),
+                new ChatMessage("tool", "{\"success\":false,\"error_message\":\"Permission denied\",\"details\":\"" + new string('x', 400) + "\"}", "c1"),
+                new ChatMessage("assistant", "the file is locked"),
+                new ChatMessage("user", "try again")
+            };
+            var pruned = ToolHistoryPruner.Prune(history, new PruneOptions(), _ => 1000, 0).Messages;
+            Assert.That((string)pruned[2].Content, Does.Contain("FAILED: Permission denied"));
+
+            var input = SummaryInputFormatter.Format(pruned, 100_000);
+
+            Assert.That(input, Does.Contain("FAILED: Permission denied"));
+            Assert.That(input, Does.Not.Contain("ok,"));
         }
 
         [Test]
@@ -138,6 +159,91 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(input, Does.Contain(ToolHistoryPruner.Marker), "an oversized step must be trimmed like stage A");
             Assert.That(input.Length, Is.LessThan(huge.Length / 2));
+        }
+
+        private static int Estimate(string text)
+        {
+            var estimator = new StreamedTokenEstimator();
+            estimator.Add(text);
+            return estimator.EstimatedTokens;
+        }
+
+        private static List<ChatMessage> Oversized(string kind)
+        {
+            var history = new List<ChatMessage>();
+
+            switch (kind)
+            {
+                case "ascii":
+                    history.Add(new ChatMessage("user", new string('a', 12000)));
+                    break;
+
+                case "cyrillic":
+                    history.Add(new ChatMessage("user", new string('ж', 6000)));
+                    break;
+
+                case "several":
+                    for (int i = 0; i < 10; i++)
+                    {
+                        string text = string.Join("\n", Enumerable.Range(0, 100)
+                            .Select(k => "big line " + k + " of " + i + " " + new string('b', 40)));
+                        history.Add(new ChatMessage(i % 2 == 0 ? "user" : "assistant", text));
+                    }
+                    break;
+
+                default:
+                    for (int i = 0; i < 100; i++)
+                        history.Add(new ChatMessage(i % 2 == 0 ? "user" : "assistant", "short step " + i));
+                    history.Add(new ChatMessage("assistant", "LAST-MESSAGE-MARKER"));
+                    break;
+            }
+
+            return history;
+        }
+
+        [TestCase("ascii")]
+        [TestCase("cyrillic")]
+        [TestCase("several")]
+        [TestCase("hundred")]
+        public void Format_NeverExceedsTheLimit(string kind)
+        {
+            int limit = 1000;
+
+            string input = SummaryInputFormatter.Format(Oversized(kind), limit);
+
+            Assert.That(input, Is.Not.Empty);
+            Assert.That(Estimate(input), Is.LessThanOrEqualTo(limit));
+        }
+
+        [TestCase('a')]
+        [TestCase('ж')]
+        public void Format_OversizedOneLineLastBlock_IsTrimmedInsteadOfLosingTheWholeInput(char symbol)
+        {
+            for (int limit = 300; limit < 340; limit++)
+            {
+                var history = new List<ChatMessage>
+                {
+                    new ChatMessage("user", new string('b', 3000)),
+                    new ChatMessage("assistant", new string('b', 3000)),
+                    new ChatMessage("assistant", "LAST " + new string(symbol, 20000))
+                };
+
+                string input = SummaryInputFormatter.Format(history, limit);
+
+                Assert.That(input, Does.Contain("LAST "), $"limit {limit}");
+                Assert.That(Estimate(input), Is.LessThanOrEqualTo(limit));
+            }
+        }
+
+        [Test]
+        public void Format_KeepsTheLastBlock()
+        {
+            string hundred = SummaryInputFormatter.Format(Oversized("hundred"), 300);
+            Assert.That(hundred, Does.Contain("LAST-MESSAGE-MARKER"));
+
+            string several = SummaryInputFormatter.Format(Oversized("several"), 300);
+            Assert.That(several, Does.Contain("big line 99 of 9"),
+                "the tail of the last block must survive trimming");
         }
     }
 }

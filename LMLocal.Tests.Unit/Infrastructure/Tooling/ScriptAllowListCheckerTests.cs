@@ -203,6 +203,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [TestCase("var r = new Random(1);\nvar p = Tuple.Create(r.Next(), r.NextDouble());\nConsole.WriteLine(p.Item1);")]
         [TestCase("var t = Json.Parse(\"{\\\"a\\\":[1,2]}\");\nConsole.WriteLine(t[\"a\"].Type == JTokenType.Array);\nConsole.WriteLine(t[\"a\"][0].Value<int>() + t[\"a\"].Values<int>().Sum());\nConsole.WriteLine(t.ToString(Newtonsoft.Json.Formatting.None));\nforeach (var child in t.Children()) Console.WriteLine(child.Path);")]
         [TestCase("var x = XDocument.Parse(\"<a><b><c/></b></a>\", LoadOptions.SetLineInfo);\nvar c = x.Descendants(\"b\").Elements(\"c\").First();\nConsole.WriteLine(c.Parent.Name + \" \" + ((System.Xml.IXmlLineInfo)c).LineNumber);\nConsole.WriteLine(c.NodeType == System.Xml.XmlNodeType.Element);\nConsole.WriteLine(x.ToString(SaveOptions.DisableFormatting));")]
+        [TestCase("try { XDocument.Parse(\"<a\"); } catch (System.Xml.XmlException ex) { Console.WriteLine(ex.LineNumber + \":\" + ex.LinePosition + \" \" + ex.Message); }")]
+        [TestCase("Console.WriteLine(Regex.Replace(\"a1b2\", \"[0-9]\", m => \"[\" + m.Value + \"]\"));")]
         [TestCase("var d = new DateTime();\nvar p = new KeyValuePair<int, int>();\nvar s = new S();\nConsole.WriteLine(d.Year + p.Key + s.X);\nstruct S { public int X; }")]
         [TestCase("Console.WriteLine(Enumerable.Empty<int>().Count() + new[] { \"a\" }.Select(v => v.Length).Max());")]
         public void Check_CommonDataCode_IsAllowed(string code)

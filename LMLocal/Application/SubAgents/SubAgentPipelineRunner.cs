@@ -56,7 +56,7 @@ namespace LMLocal.Application.SubAgents
 
                 var step = steps[i];
                 var number = i + 1;
-                var label = number + "/" + total + " " + (Trim(step == null ? null : step.Label) ?? "step");
+                var label = number + "/" + total + " " + (Trim(step?.Label) ?? "step");
 
                 if (step == null)
                     return Fail(context, "pipeline '" + pipelineId + "' step " + label + ": step is empty", SubAgentFailureKind.InvalidRequest);
@@ -68,7 +68,7 @@ namespace LMLocal.Application.SubAgents
 
                 if (step.IsGroup)
                 {
-                    outcome = await RunGroupAsync(request, step, number, total, label, prev, outputs, progress, context, cancellationToken)
+                    outcome = await RunGroupAsync(request, step, number, label, prev, outputs, progress, context, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
@@ -130,7 +130,6 @@ namespace LMLocal.Application.SubAgents
             SubAgentPipelineRunRequest request,
             SubAgentPipelineStepRun step,
             int stepNumber,
-            int total,
             string stepLabel,
             string prev,
             IReadOnlyDictionary<string, string> outputs,

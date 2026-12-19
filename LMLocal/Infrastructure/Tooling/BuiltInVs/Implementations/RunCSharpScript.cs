@@ -125,7 +125,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 RunCSharpScriptResponse response = BuildResponse(run, broker, scratchFolder, appliedTimeout);
                 response.Action = script.Action;
-                response.Executed = true;
+                response.Executed = run.ProcessStarted;
 
                 if (response.Success && script.SaveAs != null)
                     await SaveScriptAsync(script, solutionDirectory, response, cancellationToken).ConfigureAwait(false);
@@ -227,10 +227,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 response.ErrorMessage = run.HostError ?? (run.TimedOut
                     ? $"The script was stopped after {(int)Math.Round(appliedTimeout.TotalSeconds)} s (timeout from the Scripts settings)."
                     : DescribeCrash(run));
-                return response;
             }
-
-            if (run.Completion.Error != null)
+            else if (run.Completion.Error != null)
             {
                 response.Success = false;
                 response.Exception = new RunCSharpScriptResponse.ScriptException
@@ -240,11 +238,29 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Line = run.Completion.Error.Line
                 };
                 response.ErrorMessage = "The script threw " + run.Completion.Error.Type + (run.Completion.Error.Line.HasValue ? " at line " + run.Completion.Error.Line.Value.ToString(CultureInfo.InvariantCulture) : string.Empty) + ".";
-                return response;
+            }
+            else
+            {
+                response.Success = true;
             }
 
-            response.Success = true;
+            if (run.CleanupError != null)
+                AddCleanupError(response, run.CleanupError);
+
             return response;
+        }
+
+        /// <summary>A run whose host did not stop cleanly is a failure even with a result, so the problem is never hidden behind success.</summary>
+        private static void AddCleanupError(RunCSharpScriptResponse response, string cleanupError)
+        {
+            if (response.Success)
+            {
+                response.Success = false;
+                response.ErrorMessage = "The script finished, but its process was not cleaned up: " + cleanupError;
+                return;
+            }
+
+            response.ErrorMessage += " " + cleanupError;
         }
 
         private static string DescribeCrash(ScriptHostRunResult run)
@@ -255,7 +271,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (run.ExitCode == StackOverflow)
                 return "The script process crashed with a stack overflow (endless recursion?)." + error;
 
-            return "The script process ended without a result (exit code 0x" + (run.ExitCode ?? 0).ToString("X8", CultureInfo.InvariantCulture) + ", memory limit or crash)." + error;
+            return "The script process ended without a result (exit code 0x" + (run.ExitCode ?? 0).ToString("X8", CultureInfo.InvariantCulture) + ")." + error;
         }
 
         private static RunCSharpScriptResponse Failure(string message) => new RunCSharpScriptResponse { Success = false, ErrorMessage = message };
@@ -316,11 +332,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string GetCompletionMessage(object result)
         {
-            var response = result as RunCSharpScriptResponse;
-            if (response == null)
+            if (!(result is RunCSharpScriptResponse response))
                 return "Finished.";
 
-            if (!response.Executed)
+            if (string.Equals(response.Action, ScriptPreparer.SaveAction, StringComparison.Ordinal))
             {
                 return response.Success
                     ? $"Saved '{response.SavedAs}' without running it."
@@ -399,7 +414,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         [JsonProperty("action", NullValueHandling = NullValueHandling.Ignore)]
         public string Action { get; set; }
 
-        /// <summary>False when the code was only saved and nothing ran.</summary>
+        /// <summary>False when no script process started: the code was only saved, or the run ended before its process was created.</summary>
         [JsonProperty("executed")]
         public bool Executed { get; set; }
 

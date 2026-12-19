@@ -11,6 +11,9 @@ namespace LMLocal.Application.Abstractions.Ports
     /// </summary>
     internal interface IStreamProcessor
     {
-        Task<StreamCompletionResult> ProcessStreamAsync(Stream stream, CancellationToken cancellationToken, Func<TextStreamChunk, TokenGenerationStats, Task> onChunk, int batchIntervalMs = 50);
+        /// <summary>
+        /// Reads the stream with the parser of its protocol and collects content, reasoning, tool calls and usage.
+        /// </summary>
+        Task<StreamCompletionResult> ProcessStreamAsync(Stream stream, ISseParser parser, CancellationToken cancellationToken, Func<TextStreamChunk, TokenGenerationStats, Task> onChunk, int batchIntervalMs = 50);
     }
 }

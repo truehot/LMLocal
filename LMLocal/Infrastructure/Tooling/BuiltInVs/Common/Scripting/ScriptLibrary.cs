@@ -263,12 +263,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         /// <summary>
         /// Names of the scripts of the folder, recursively, skipping junctions, hidden and generated folders; sorted case-insensitively with
-        /// an ordinal tie-break, so an unchanged folder gives the same pages. Nothing is read from the files themselves.
+        /// an ordinal tie-break, so an unchanged folder gives the same pages. Nothing is read from the files themselves; error is set only
+        /// when the folder itself cannot be read, while a subfolder that cannot be read is skipped.
         /// </summary>
-        internal static List<string> ListScriptPaths(string folder, CancellationToken cancellationToken, out bool truncated)
+        internal static List<string> ListScriptPaths(string folder, CancellationToken cancellationToken, out bool truncated, out string error)
         {
             var names = new List<string>();
             truncated = false;
+            error = null;
 
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
                 return names;
@@ -283,6 +285,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 cancellationToken.ThrowIfCancellationRequested();
 
                 string current = pending.Pop();
+                bool isRoot = ReferenceEquals(current, folder);
                 FileSystemInfo[] entries;
                 try
                 {
@@ -290,6 +293,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
+                    if (isRoot)
+                        error = $"The saved scripts folder cannot be read: {ex.Message}";
                     continue;
                 }
 

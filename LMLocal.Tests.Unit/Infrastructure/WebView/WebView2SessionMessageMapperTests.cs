@@ -217,7 +217,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
                 RequestCachedTokens = 20,
                 ReasoningTokens = 5,
                 CachedTokens = 10,
-                TokensPerSecond = 9.5
+                TokensPerSecond = 9.5,
+                SummaryFollows = true
             });
 
             Assert.That((string)json["Type"], Is.EqualTo("ChatSessionComplete"));
@@ -227,6 +228,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
             Assert.That((int?)json["RequestCachedTokens"], Is.EqualTo(20));
             Assert.That((int?)json["ReasoningTokens"], Is.EqualTo(5));
             Assert.That((double)json["TokensPerSecond"], Is.EqualTo(9.5));
+            Assert.That((bool)json["SummaryFollows"], Is.True);
         }
 
         [Test]
@@ -281,6 +283,26 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
 
             Assert.That((string)json["Type"], Is.EqualTo("CompactionEnd"));
             Assert.That((bool)json["Continues"], Is.True);
+        }
+
+        [Test]
+        public void CompactionEndMessage_KeepsSummaryStats()
+        {
+            var json = ToJson(new SessionCompactionEndMessage
+            {
+                Type = SessionMessageType.CompactionEnd,
+                Continues = false,
+                TotalTokens = 120,
+                ReasoningTokens = 15,
+                CachedTokens = 40,
+                DurationMs = 1900
+            });
+
+            Assert.That((bool)json["Continues"], Is.False);
+            Assert.That((int?)json["TotalTokens"], Is.EqualTo(120));
+            Assert.That((int?)json["ReasoningTokens"], Is.EqualTo(15));
+            Assert.That((int?)json["CachedTokens"], Is.EqualTo(40));
+            Assert.That((long?)json["DurationMs"], Is.EqualTo(1900));
         }
 
         [Test]

@@ -182,17 +182,23 @@ namespace LMLocal.Core.Models
                 if (agent == null)
                     continue;
 
-                if (string.IsNullOrWhiteSpace(agent.ProviderType))
-                    agent.ProviderType = string.IsNullOrWhiteSpace(ProviderType) ? "lmstudio" : ProviderType;
+                if (!agent.OwnProvider.HasValue)
+                    agent.OwnProvider = !string.IsNullOrWhiteSpace(agent.ProviderType);
 
-                if (string.IsNullOrWhiteSpace(agent.CustomBaseUrl))
-                    agent.CustomBaseUrl = CustomBaseUrl;
+                if (agent.OwnProvider != true)
+                {
+                    if (string.IsNullOrWhiteSpace(agent.ProviderType))
+                        agent.ProviderType = string.IsNullOrWhiteSpace(ProviderType) ? "lmstudio" : ProviderType;
 
-                if (string.IsNullOrWhiteSpace(agent.CustomApiKey))
-                    agent.CustomApiKey = CustomApiKey;
+                    if (string.IsNullOrWhiteSpace(agent.CustomBaseUrl))
+                        agent.CustomBaseUrl = CustomBaseUrl;
 
-                if (string.IsNullOrWhiteSpace(agent.Model))
-                    agent.Model = Model;
+                    if (string.IsNullOrWhiteSpace(agent.CustomApiKey))
+                        agent.CustomApiKey = CustomApiKey;
+
+                    if (string.IsNullOrWhiteSpace(agent.Model))
+                        agent.Model = Model;
+                }
 
                 if (!agent.Temperature.HasValue)
                     agent.Temperature = Temperature;
@@ -253,6 +259,7 @@ namespace LMLocal.Core.Models
                     DisplayName = agent.DisplayName,
                     Description = agent.Description,
                     ProviderType = agent.ProviderType,
+                    OwnProvider = agent.OwnProvider,
                     CustomBaseUrl = agent.CustomBaseUrl,
                     CustomApiKey = agent.CustomApiKey,
                     Model = agent.Model,
@@ -283,7 +290,7 @@ namespace LMLocal.Core.Models
             var clone = new List<SubAgentPipelineDefinition>(Pipelines.Count);
             foreach (var pipeline in Pipelines)
             {
-                clone.Add(pipeline == null ? null : pipeline.Clone());
+                clone.Add(pipeline?.Clone());
             }
 
             return clone;
@@ -303,6 +310,26 @@ namespace LMLocal.Core.Models
 
         [JsonProperty("enabled")]
         public bool Enabled { get; set; }
+
+        /// <summary>Provider type of the agent's own provider set.</summary>
+        [JsonProperty("providerType")]
+        public string ProviderType { get; set; }
+
+        /// <summary>Model of the agent's own provider set; required together with <see cref="ProviderType"/>.</summary>
+        [JsonProperty("model")]
+        public string Model { get; set; }
+
+        /// <summary>Base URL of the agent's own provider set; empty removes the field.</summary>
+        [JsonProperty("customBaseUrl")]
+        public string CustomBaseUrl { get; set; }
+
+        /// <summary>API key of the agent's own provider set; empty removes the field.</summary>
+        [JsonProperty("customApiKey")]
+        public string CustomApiKey { get; set; }
+
+        /// <summary>Removes the provider fields of the agent so it inherits the root ones.</summary>
+        [JsonProperty("resetProvider")]
+        public bool ResetProvider { get; set; }
     }
 
     /// <summary>
@@ -351,6 +378,10 @@ namespace LMLocal.Core.Models
         /// </summary>
         [JsonProperty("providerType")]
         public string ProviderType { get; set; }
+
+        /// <summary>True when the file sets providerType for this agent; filled by ApplyDefaults.</summary>
+        [JsonIgnore]
+        public bool? OwnProvider { get; set; }
 
         /// <summary>
         /// Base URL for the SubAgent's dedicated provider endpoint. Required.

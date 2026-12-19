@@ -1,18 +1,19 @@
 using System;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
-using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
+using LMLocal.Core.Common;
+using Microsoft.Win32.SafeHandles;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 {
-    /// <summary>
-    /// A Win32 step of the sandbox failed; <see cref="Exception.HResult"/> carries the code shown in the Scripts dialog.
-    /// </summary>
+    /// <summary>A Win32 step of the sandbox failed; <see cref="Exception.HResult"/> carries the code shown in the Scripts dialog.</summary>
     internal sealed class SandboxException : Exception
     {
         public SandboxException(string message, int hresult)
@@ -22,9 +23,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         }
     }
 
-    /// <summary>
-    /// One script host process inside the AppContainer and its Job Object; disposing it kills the process.
-    /// </summary>
+    /// <summary>How one wait for the script host process ended.</summary>
+    internal enum SandboxWaitResult
+    {
+        Exited,
+        TimedOut,
+        Failed,
+        Interrupted
+    }
+
+    /// <summary>One script host process inside the AppContainer and its Job Object; disposing it kills the process.</summary>
     internal interface ISandboxProcess : IDisposable
     {
         Stream StandardInput { get; }
@@ -36,15 +44,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>Kills the process through its Job Object.</summary>
         void Kill();
 
-        bool WaitForExit(int milliseconds);
+        /// <summary>Stops stdin and stdout for good and cancels the pending stderr read, so no exchange with a stopped host starts or stays blocked.</summary>
+        void StopIo();
+
+        /// <summary>Waits until the process exits, the time limit passes or <paramref name="interrupt"/> is set, whichever comes first.</summary>
+        SandboxWaitResult WaitForExit(int milliseconds, WaitHandle interrupt = null);
 
         /// <summary>Exit code once the process has exited; null while it runs.</summary>
         uint? ExitCode { get; }
     }
 
-    /// <summary>
-    /// The Windows side of the sandbox, separated so the sandbox logic can be tested without AppContainers.
-    /// </summary>
+    /// <summary>The Windows side of the sandbox, separated so the sandbox logic can be tested without AppContainers.</summary>
     internal interface ISandboxHost
     {
         /// <summary>Creates the AppContainer profile or finds the existing one; returns the container SID.</summary>
@@ -58,8 +68,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>Gives the container read and execute on a folder unless the ACE is already there.</summary>
         void EnsureReadAndExecute(string folder, string sid);
 
-        /// <summary>Starts the executable suspended inside the AppContainer, puts it into a new Job Object and resumes it.</summary>
-        ISandboxProcess Start(string executablePath, string arguments, string sid, long memoryLimitBytes);
+        /// <summary>Starts the executable suspended in the AppContainer, puts it into a new Job Object and resumes it; a cancelled token leaves nothing behind.</summary>
+        ISandboxProcess Start(string executablePath, string arguments, string sid, long memoryLimitBytes, CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -70,10 +80,32 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
     {
         private const uint Infinite = 0xFFFFFFFF;
 
+        /// <summary>The value CreateNamedPipe and CreateFile return on failure.</summary>
+        internal static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
+
+        /// <summary>HRESULT of a Win32 error code, as <c>Marshal.GetHRForLastWin32Error</c> gives it.</summary>
+        internal static int HResultFromWin32(int error) => unchecked((int)(0x80070000u | (uint)error));
+
         /// <summary>The wait argument of WaitForSingleObject: any negative value is Timeout.Infinite, not an instant check.</summary>
         internal static uint ToWaitMilliseconds(int milliseconds)
         {
             return milliseconds < 0 ? Infinite : (uint)milliseconds;
+        }
+
+        /// <summary>Maps the result of a wait on the process and, second, the interrupt handle to a process wait outcome.</summary>
+        internal static SandboxWaitResult ToWaitResult(uint waitResult)
+        {
+            switch (waitResult)
+            {
+                case NativeMethods.WAIT_OBJECT_0:
+                    return SandboxWaitResult.Exited;
+                case NativeMethods.WAIT_OBJECT_0 + 1:
+                    return SandboxWaitResult.Interrupted;
+                case NativeMethods.WAIT_TIMEOUT:
+                    return SandboxWaitResult.TimedOut;
+                default:
+                    return SandboxWaitResult.Failed;
+            }
         }
 
         private const int ErrorAlreadyExistsHResult = unchecked((int)0x800700B7);
@@ -89,8 +121,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         public string EnsureProfile(string profileName)
         {
-            IntPtr sid;
-            int hr = NativeMethods.CreateAppContainerProfile(profileName, profileName, "LMLocal script sandbox", IntPtr.Zero, 0, out sid);
+            int hr = NativeMethods.CreateAppContainerProfile(profileName, profileName, "LMLocal script sandbox", IntPtr.Zero, 0, out IntPtr sid);
 
             if (hr == ErrorAlreadyExistsHResult)
                 hr = NativeMethods.DeriveAppContainerSidFromAppContainerName(profileName, out sid);
@@ -117,8 +148,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         public string GetContainerFolder(string sid)
         {
-            IntPtr path;
-            int hr = NativeMethods.GetAppContainerFolderPath(sid, out path);
+            int hr = NativeMethods.GetAppContainerFolderPath(sid, out IntPtr path);
             if (hr != 0)
                 throw new SandboxException("The AppContainer folder is unknown.", hr);
 
@@ -158,23 +188,30 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             Directory.SetAccessControl(folder, security);
         }
 
-        public ISandboxProcess Start(string executablePath, string arguments, string sid, long memoryLimitBytes)
+        public ISandboxProcess Start(string executablePath, string arguments, string sid, long memoryLimitBytes, CancellationToken cancellationToken)
         {
-            var stdin = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
-            var stdout = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-            var stderr = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            IntPtr job = IntPtr.Zero;
+            SandboxPipe stdin = null;
+            SandboxPipe stdout = null;
+            SandboxPipe stderr = null;
+            SafeKernelHandle job = null;
+            SafeKernelHandle processHandle = null;
+            bool processCreated = false;
+            bool processInJob = false;
             IntPtr attributeList = IntPtr.Zero;
             IntPtr capabilities = IntPtr.Zero;
             IntPtr handleList = IntPtr.Zero;
             IntPtr environment = IntPtr.Zero;
-            GCHandle sidHandle = default(GCHandle);
+            GCHandle sidHandle = default;
             var info = default(NativeMethods.PROCESS_INFORMATION);
-            bool started = false;
 
             try
             {
+                stdin = SandboxPipe.Create(parentReads: false);
+                stdout = SandboxPipe.Create(parentReads: true);
+                stderr = SandboxPipe.Create(parentReads: true);
+
                 job = CreateJob(memoryLimitBytes);
 
                 var identity = new SecurityIdentifier(sid);
@@ -188,9 +225,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
                 IntPtr[] inherited =
                 {
-                    stdin.ClientSafePipeHandle.DangerousGetHandle(),
-                    stdout.ClientSafePipeHandle.DangerousGetHandle(),
-                    stderr.ClientSafePipeHandle.DangerousGetHandle()
+                    stdin.ChildHandle,
+                    stdout.ChildHandle,
+                    stderr.ChildHandle
                 };
                 handleList = Marshal.AllocHGlobal(IntPtr.Size * inherited.Length);
                 Marshal.Copy(inherited, 0, handleList, inherited.Length);
@@ -212,40 +249,69 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
                 var commandLine = new StringBuilder("\"" + executablePath + "\"" + (string.IsNullOrEmpty(arguments) ? string.Empty : " " + arguments));
 
-                if (!NativeMethods.CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, true, flags, environment,
-                        Path.GetDirectoryName(executablePath), ref startup, out info))
+                cancellationToken.ThrowIfCancellationRequested();
+
+                bool created = NativeMethods.CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, true, flags, environment,
+                    Path.GetDirectoryName(executablePath), ref startup, out info);
+                int createError = created ? 0 : Marshal.GetLastWin32Error();
+
+                stdin.CloseChildCopy();
+                stdout.CloseChildCopy();
+                stderr.CloseChildCopy();
+
+                if (!created)
+                    throw new SandboxException("The script host could not be started: " + new Win32Exception(createError).Message, HResultFromWin32(createError));
+
+                processCreated = true;
+                processHandle = new SafeKernelHandle(info.hProcess);
+                info.hProcess = IntPtr.Zero;
+
+                if (!NativeMethods.AssignProcessToJobObject(job, processHandle))
                 {
                     int error = Marshal.GetLastWin32Error();
-                    throw new SandboxException("The script host could not be started: " + new Win32Exception(error).Message, Marshal.GetHRForLastWin32Error());
+                    throw new SandboxException("The script host could not be put into its Job Object.", HResultFromWin32(error));
                 }
 
-                if (!NativeMethods.AssignProcessToJobObject(job, info.hProcess))
+                processInJob = true;
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (NativeMethods.ResumeThread(info.hThread) == NativeMethods.RESUME_FAILED)
                 {
-                    int hr = Marshal.GetHRForLastWin32Error();
-                    NativeMethods.TerminateProcess(info.hProcess, 1);
-                    throw new SandboxException("The script host could not be put into its Job Object.", hr);
+                    int error = Marshal.GetLastWin32Error();
+                    throw new SandboxException("The script host could not be resumed.", HResultFromWin32(error));
                 }
 
-                NativeMethods.ResumeThread(info.hThread);
-
-                stdin.DisposeLocalCopyOfClientHandle();
-                stdout.DisposeLocalCopyOfClientHandle();
-                stderr.DisposeLocalCopyOfClientHandle();
-
-                started = true;
-                var process = new SandboxProcess(job, info.hProcess, stdin, stdout, stderr);
-                job = IntPtr.Zero;
-                info.hProcess = IntPtr.Zero;
+                var process = new SandboxProcess(job, processHandle, stdin.DetachStream(), stdout.DetachStream(), stderr.DetachStream());
+                job = null;
+                processHandle = null;
+                stdin = null;
+                stdout = null;
+                stderr = null;
                 return process;
             }
             finally
             {
                 if (info.hThread != IntPtr.Zero)
                     NativeMethods.CloseHandle(info.hThread);
-                if (info.hProcess != IntPtr.Zero)
-                    NativeMethods.CloseHandle(info.hProcess);
-                if (job != IntPtr.Zero)
-                    NativeMethods.CloseHandle(job);
+                if (processHandle != null)
+                {
+                    if (processCreated)
+                    {
+                        if (processInJob && job != null)
+                            NativeMethods.TerminateJobObject(job, 1);
+                        else
+                            NativeMethods.TerminateProcess(processHandle, 1);
+                    }
+
+                    processHandle.Dispose();
+                }
+
+                job?.Dispose();
+                stdin?.Dispose();
+                stdout?.Dispose();
+                stderr?.Dispose();
+
                 if (attributeList != IntPtr.Zero)
                 {
                     NativeMethods.DeleteProcThreadAttributeList(attributeList);
@@ -259,13 +325,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                     Marshal.FreeHGlobal(environment);
                 if (sidHandle.IsAllocated)
                     sidHandle.Free();
-
-                if (!started)
-                {
-                    stdin.Dispose();
-                    stdout.Dispose();
-                    stderr.Dispose();
-                }
             }
         }
 
@@ -285,38 +344,50 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             return block.ToString();
         }
 
-        private static IntPtr CreateJob(long memoryLimitBytes)
+        /// <summary>Creates the Job Object with its limits; the caller owns the returned handle and a failed setup closes it.</summary>
+        private static SafeKernelHandle CreateJob(long memoryLimitBytes)
         {
-            IntPtr job = NativeMethods.CreateJobObject(IntPtr.Zero, null);
-            if (job == IntPtr.Zero)
-                throw new SandboxException("The Job Object could not be created.", Marshal.GetHRForLastWin32Error());
+            IntPtr raw = NativeMethods.CreateJobObject(IntPtr.Zero, null);
+            if (raw == IntPtr.Zero)
+            {
+                int error = Marshal.GetLastWin32Error();
+                throw new SandboxException("The Job Object could not be created.", HResultFromWin32(error));
+            }
 
-            var limits = new NativeMethods.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            limits.BasicLimitInformation.LimitFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-                                                      NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
-                                                      NativeMethods.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION |
-                                                      (memoryLimitBytes > 0 ? NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY : 0);
-            limits.BasicLimitInformation.ActiveProcessLimit = 1;
-            limits.ProcessMemoryLimit = memoryLimitBytes > 0 ? new UIntPtr((ulong)memoryLimitBytes) : UIntPtr.Zero;
-
-            int size = Marshal.SizeOf(limits);
-            IntPtr buffer = Marshal.AllocHGlobal(size);
+            var job = new SafeKernelHandle(raw);
             try
             {
-                Marshal.StructureToPtr(limits, buffer, false);
-                if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, buffer, (uint)size))
-                {
-                    int hr = Marshal.GetHRForLastWin32Error();
-                    NativeMethods.CloseHandle(job);
-                    throw new SandboxException("The Job Object limits could not be set.", hr);
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
-            }
+                var limits = new NativeMethods.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                limits.BasicLimitInformation.LimitFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                                          NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                                                          NativeMethods.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION |
+                                                          (memoryLimitBytes > 0 ? NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY : 0);
+                limits.BasicLimitInformation.ActiveProcessLimit = 1;
+                limits.ProcessMemoryLimit = memoryLimitBytes > 0 ? new UIntPtr((ulong)memoryLimitBytes) : UIntPtr.Zero;
 
-            return job;
+                int size = Marshal.SizeOf(limits);
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(limits, buffer, false);
+                    if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, buffer, (uint)size))
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        throw new SandboxException("The Job Object limits could not be set.", HResultFromWin32(error));
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+
+                return job;
+            }
+            catch
+            {
+                job.Dispose();
+                throw;
+            }
         }
 
         private static IntPtr CreateAttributeList(IntPtr capabilities, int capabilitiesSize, IntPtr handleList, int handleListSize)
@@ -348,82 +419,176 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
         private sealed class SandboxProcess : ISandboxProcess
         {
-            private readonly object _sync = new object();
-            private IntPtr _job;
-            private IntPtr _process;
+            private readonly SafeKernelHandle _job;
+            private readonly OverlappedPipeStream _stdin;
+            private readonly OverlappedPipeStream _stdout;
+            private readonly OverlappedPipeStream _stderr;
+            private SafeKernelHandle _process;
+            private int _disposed;
 
-            internal SandboxProcess(IntPtr job, IntPtr process, Stream stdin, Stream stdout, Stream stderr)
+            internal SandboxProcess(SafeKernelHandle job, SafeKernelHandle process, OverlappedPipeStream stdin, OverlappedPipeStream stdout, OverlappedPipeStream stderr)
             {
                 _job = job;
                 _process = process;
-                StandardInput = stdin;
-                StandardOutput = stdout;
-                StandardError = stderr;
+                _stdin = stdin;
+                _stdout = stdout;
+                _stderr = stderr;
             }
 
-            public Stream StandardInput { get; }
+            public Stream StandardInput => _stdin;
 
-            public Stream StandardOutput { get; }
+            public Stream StandardOutput => _stdout;
 
-            public Stream StandardError { get; }
+            public Stream StandardError => _stderr;
 
             public uint? ExitCode
             {
                 get
                 {
-                    lock (_sync)
+                    SafeKernelHandle process = Volatile.Read(ref _process);
+                    if (process == null || process.IsClosed || process.IsInvalid)
+                        return null;
+
+                    try
                     {
-                        uint code;
-                        if (_process == IntPtr.Zero || !NativeMethods.GetExitCodeProcess(_process, out code) || code == NativeMethods.STILL_ACTIVE)
+                        if (!NativeMethods.GetExitCodeProcess(process, out uint code) || code == NativeMethods.STILL_ACTIVE)
                             return null;
+
                         return code;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return null;
                     }
                 }
             }
 
             public void Kill()
             {
-                lock (_sync)
+                SafeKernelHandle job = _job;
+                if (job == null || job.IsClosed || job.IsInvalid)
+                    return;
+
+                try
                 {
-                    if (_job != IntPtr.Zero)
-                        NativeMethods.TerminateJobObject(_job, 1);
+                    if (NativeMethods.TerminateJobObject(job, 1))
+                        return;
                 }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                int error = Marshal.GetLastWin32Error();
+                if (HasExited())
+                    return;
+
+                InternalLogger.Warn("The script host could not be terminated: " + new Win32Exception(error).Message +
+                                    " (0x" + error.ToString("X8", CultureInfo.InvariantCulture) + ").");
             }
 
-            public bool WaitForExit(int milliseconds)
+            public void StopIo()
             {
-                IntPtr process;
-                lock (_sync)
-                    process = _process;
+                _stdin.Stop();
+                _stdout.Stop();
+                _stderr.CancelPendingOperations();
+            }
 
-                return process == IntPtr.Zero || NativeMethods.WaitForSingleObject(process, ToWaitMilliseconds(milliseconds)) == 0;
+            public SandboxWaitResult WaitForExit(int milliseconds, WaitHandle interrupt = null)
+            {
+                SafeKernelHandle process = Volatile.Read(ref _process);
+                if (process == null || process.IsClosed || process.IsInvalid)
+                    return SandboxWaitResult.Exited;
+
+                SafeWaitHandle signal = null;
+                bool processAdded = false;
+                bool signalAdded = false;
+                uint wait;
+                int error;
+                try
+                {
+                    if (interrupt == null)
+                    {
+                        wait = NativeMethods.WaitForSingleObject(process, ToWaitMilliseconds(milliseconds));
+                        error = wait == NativeMethods.WAIT_FAILED ? Marshal.GetLastWin32Error() : 0;
+                    }
+                    else
+                    {
+                        signal = interrupt.SafeWaitHandle;
+                        signal.DangerousAddRef(ref signalAdded);
+                        process.DangerousAddRef(ref processAdded);
+                        IntPtr[] handles = { process.DangerousGetHandle(), signal.DangerousGetHandle() };
+                        wait = NativeMethods.WaitForMultipleObjects((uint)handles.Length, handles, false, ToWaitMilliseconds(milliseconds));
+                        error = wait == NativeMethods.WAIT_FAILED ? Marshal.GetLastWin32Error() : 0;
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    return interrupt != null && !signalAdded ? SandboxWaitResult.Interrupted : SandboxWaitResult.Exited;
+                }
+                finally
+                {
+                    if (processAdded)
+                        process.DangerousRelease();
+                    if (signalAdded)
+                        signal.DangerousRelease();
+                }
+
+                if (wait == NativeMethods.WAIT_FAILED)
+                {
+                    InternalLogger.Warn("Waiting for the script host failed: " + new Win32Exception(error).Message +
+                                        " (0x" + error.ToString("X8", CultureInfo.InvariantCulture) + ").");
+                }
+
+                return ToWaitResult(wait);
             }
 
             public void Dispose()
             {
-                lock (_sync)
+                if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                    return;
+
+                Kill();
+                StopIo();
+                DisposeQuietly(_stdin);
+                DisposeQuietly(_stdout);
+                DisposeQuietly(_stderr);
+
+                SafeKernelHandle process = Interlocked.Exchange(ref _process, null);
+                process?.Dispose();
+                _job.Dispose();
+            }
+
+            private bool HasExited()
+            {
+                SafeKernelHandle process = Volatile.Read(ref _process);
+                if (process == null || process.IsClosed || process.IsInvalid)
+                    return true;
+
+                try
                 {
-                    if (_job != IntPtr.Zero)
-                    {
-                        NativeMethods.TerminateJobObject(_job, 1);
-                        NativeMethods.CloseHandle(_job);
-                        _job = IntPtr.Zero;
-                    }
-
-                    if (_process != IntPtr.Zero)
-                    {
-                        NativeMethods.CloseHandle(_process);
-                        _process = IntPtr.Zero;
-                    }
+                    return NativeMethods.GetExitCodeProcess(process, out uint code) && code != NativeMethods.STILL_ACTIVE;
                 }
+                catch (ObjectDisposedException)
+                {
+                    return true;
+                }
+            }
 
-                StandardInput.Dispose();
-                StandardOutput.Dispose();
-                StandardError.Dispose();
+            private static void DisposeQuietly(Stream stream)
+            {
+                try
+                {
+                    stream.Dispose();
+                }
+                catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException)
+                {
+                    InternalLogger.Debug("A script host pipe was already closed: " + ex.Message);
+                }
             }
         }
 
-        private static class NativeMethods
+        internal static class NativeMethods
         {
             internal const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
             internal const uint CREATE_NO_WINDOW = 0x08000000;
@@ -438,6 +603,31 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             internal const uint JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x00000400;
             internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
             internal const uint STILL_ACTIVE = 259;
+            internal const uint WAIT_OBJECT_0 = 0;
+            internal const uint WAIT_TIMEOUT = 0x00000102;
+            internal const uint WAIT_FAILED = 0xFFFFFFFF;
+            internal const uint RESUME_FAILED = 0xFFFFFFFF;
+            internal const uint PIPE_ACCESS_INBOUND = 0x00000001;
+            internal const uint PIPE_ACCESS_OUTBOUND = 0x00000002;
+            internal const uint FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000;
+            internal const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+            internal const uint PIPE_TYPE_BYTE = 0x00000000;
+            internal const uint PIPE_READMODE_BYTE = 0x00000000;
+            internal const uint PIPE_WAIT = 0x00000000;
+            internal const int ERROR_PIPE_CONNECTED = 535;
+            internal const int ERROR_IO_PENDING = 997;
+            internal const uint GENERIC_READ = 0x80000000;
+            internal const uint GENERIC_WRITE = 0x40000000;
+            internal const uint OPEN_EXISTING = 3;
+
+            [StructLayout(LayoutKind.Sequential)]
+            internal struct SECURITY_ATTRIBUTES
+            {
+                public int nLength;
+                public IntPtr lpSecurityDescriptor;
+                [MarshalAs(UnmanagedType.Bool)]
+                public bool bInheritHandle;
+            }
 
             [StructLayout(LayoutKind.Sequential)]
             internal struct SECURITY_CAPABILITIES
@@ -537,28 +727,52 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             internal static extern IntPtr CreateJobObject(IntPtr attributes, string name);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
+            internal static extern bool SetInformationJobObject(SafeKernelHandle job, int infoClass, IntPtr info, uint length);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+            internal static extern bool AssignProcessToJobObject(SafeKernelHandle job, SafeKernelHandle process);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+            internal static extern bool TerminateJobObject(SafeKernelHandle job, uint exitCode);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
+            internal static extern bool TerminateProcess(SafeKernelHandle process, uint exitCode);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             internal static extern uint ResumeThread(IntPtr thread);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+            internal static extern uint WaitForSingleObject(SafeKernelHandle handle, uint milliseconds);
 
             [DllImport("kernel32.dll", SetLastError = true)]
-            internal static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+            internal static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool waitAll, uint milliseconds);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool GetExitCodeProcess(SafeKernelHandle process, out uint exitCode);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             internal static extern bool CloseHandle(IntPtr handle);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            internal static extern IntPtr CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances, uint outBufferSize, uint inBufferSize, uint defaultTimeout, IntPtr securityAttributes);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            internal static extern IntPtr CreateFile(string name, uint access, uint share, ref SECURITY_ATTRIBUTES security, uint disposition, uint flags, IntPtr template);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool ConnectNamedPipe(SafeKernelHandle pipe, IntPtr overlapped);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool ReadFile(SafeKernelHandle file, IntPtr buffer, uint count, IntPtr read, IntPtr overlapped);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool WriteFile(SafeKernelHandle file, IntPtr buffer, uint count, IntPtr written, IntPtr overlapped);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool GetOverlappedResult(SafeKernelHandle file, IntPtr overlapped, out uint transferred, bool wait);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool CancelIoEx(SafeKernelHandle file, IntPtr overlapped);
         }
     }
 }

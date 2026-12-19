@@ -102,9 +102,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                         if (normalizedFilePath == null)
                             continue;
 
-                        foreach (var item in prepared)
+                        foreach (var (state, _) in prepared)
                         {
-                            var state = item.Filter;
                             if (state.Limit > 0 && state.Yielded >= state.Limit)
                                 continue;
 
@@ -132,8 +131,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                     }
                 }, cancellationToken).ConfigureAwait(false);
 
-                foreach (var item in prepared)
-                    lists[item.Index] = item.Filter.Result;
+                foreach (var (filter, index) in prepared)
+                    lists[index] = filter.Result;
             }
 
             return lists;

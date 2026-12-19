@@ -74,8 +74,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
             if (value == null)
                 return null;
 
-            string revisionError;
-            GitRevision.Validate(value, out revisionError);
+            GitRevision.Validate(value, out string revisionError);
             if (revisionError != null)
                 error = $"Invalid '{name}': {revisionError}";
             return value;
@@ -95,8 +94,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Operations
 
             public static DiffSettings Read(Dictionary<string, object> parameters, out string error)
             {
-                var settings = new DiffSettings();
-                settings.IncludeDiff = GitParams.GetBool(parameters, "include_diff", false, out error);
+                var settings = new DiffSettings
+                {
+                    IncludeDiff = GitParams.GetBool(parameters, "include_diff", false, out error)
+                };
                 if (error != null) return null;
                 settings.MaxFiles = GitParams.GetInt(parameters, "max_files", 50, 1, 100, out error);
                 if (error != null) return null;

@@ -262,6 +262,10 @@ public partial class SubAgentsDialogTests : AppTestBase
         Assert.That(explorer.GetProperty("maxParallel").GetInt32(), Is.EqualTo(2));
         Assert.That(explorer.GetProperty("timeoutSeconds").GetInt32(), Is.EqualTo(240));
         Assert.That(explorer.GetProperty("temperature").GetDouble(), Is.EqualTo(0.0));
+        Assert.That(explorer.TryGetProperty("model", out _), Is.False, "Use Active Model must not write a model into an agent without its own");
+        Assert.That(explorer.TryGetProperty("providerType", out _), Is.False);
+        Assert.That(explorer.TryGetProperty("customBaseUrl", out _), Is.False);
+        Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
 
         var reviewer = agents[1];
         Assert.That(reviewer.GetProperty("id").GetString(), Is.EqualTo("reviewer"));
@@ -271,11 +275,172 @@ public partial class SubAgentsDialogTests : AppTestBase
         Assert.That(reviewer.TryGetProperty("temperature", out _), Is.False,
             "the root temperature must not be expanded into the agent");
         Assert.That(reviewer.TryGetProperty("reasoningEffort", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("customApiKey", out _), Is.False);
 
         // The pipelines of the default are kept.
         var pipelines = root.GetProperty("pipelines").EnumerateArray().ToList();
         Assert.That(pipelines, Has.Count.EqualTo(1));
         Assert.That(pipelines[0].GetProperty("id").GetString(), Is.EqualTo("review_flow"));
         Assert.That(pipelines[0].GetProperty("steps").GetArrayLength(), Is.EqualTo(2));
+    }
+
+    [Test]
+    [Category("SubAgents")]
+    public async Task SubAgentsDialog_ResetButton_ShownOnlyForOwnProvider()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OpenDialogAsync();
+
+        var cards = Page.Locator("#subagents-dialog .tool-item-card");
+        await Expect(cards.Nth(0).Locator(".subagent-agent-reset")).ToHaveCountAsync(1);
+        await Expect(cards.Nth(1).Locator(".subagent-agent-reset")).ToHaveCountAsync(0);
+        await Expect(cards.Nth(0).Locator(".subagents-details")).ToContainTextAsync("own provider");
+        await Expect(cards.Nth(1).Locator(".subagents-details")).Not.ToContainTextAsync("own provider");
+    }
+
+    [Test]
+    [Category("SubAgents")]
+    public async Task SubAgentsDialog_AgentUseActiveModel_SendsOverrideForThatAgentOnly()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OpenDialogAsync();
+        await InstrumentUpdateSubAgentsAsync();
+
+        var cards = Page.Locator("#subagents-dialog .tool-item-card");
+        await cards.Nth(1).Locator(".subagent-agent-apply").ClickAsync();
+
+        await Page.Locator("#subagents-modal-save").ClickAsync();
+
+        var payload = await GetCapturedSubAgentsPayloadAsync();
+        Assert.That(payload, Is.EqualTo(
+            "{\"agents\":[{\"id\":\"researcher\",\"enabled\":true},"
+            + "{\"id\":\"coder\",\"enabled\":false,\"providerType\":\"lmstudio\",\"model\":\"test-model-instance\",\"customBaseUrl\":\"http://localhost:1234\",\"customApiKey\":\"\"}]}"));
+
+        await Expect(Page.Locator("#subagents-dialog")).Not.ToBeVisibleAsync();
+    }
+
+    [Test]
+    [Category("SubAgents")]
+    public async Task SubAgentsDialog_AgentReset_SendsResetProvider_ShowsRootValues()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await OpenDialogAsync();
+        await InstrumentUpdateSubAgentsAsync();
+
+        var cards = Page.Locator("#subagents-dialog .tool-item-card");
+        await cards.Nth(0).Locator(".subagent-agent-reset").ClickAsync();
+
+        var first = Page.Locator("#subagents-dialog .tool-item-card").Nth(0);
+        await Expect(first.Locator(".subagents-details")).ToContainTextAsync("root-model");
+        await Expect(first.Locator(".subagents-details")).ToContainTextAsync("http://localhost:1234");
+        await Expect(first.Locator(".subagents-details")).Not.ToContainTextAsync("own provider");
+        await Expect(first.Locator(".subagent-agent-reset")).ToHaveCountAsync(0);
+
+        await Page.Locator("#subagents-modal-save").ClickAsync();
+
+        var payload = await GetCapturedSubAgentsPayloadAsync();
+        Assert.That(payload, Is.EqualTo(
+            "{\"agents\":[{\"id\":\"researcher\",\"enabled\":true,\"resetProvider\":true},{\"id\":\"coder\",\"enabled\":false}]}"));
+    }
+
+    [Test]
+    [Category("SubAgents")]
+    public async Task SubAgentsDialog_AgentUseActiveModel_EmptyUrl_ShowsToast_AgentUnchanged()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { window.__settingsOverride = { " +
+            "  GetSettingsAsync: async () => JSON.stringify({ Provider: 'lmstudio', LmStudioBaseUrl: '', ApiKey: '', AutoLoadOnStartup: true }), " +
+            "  UpdateSettingsAsync: async () => true, TestConnectionAsync: async () => JSON.stringify({ success: true }), " +
+            "  SetAiToolsAsync: async () => true }; }");
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeVisibleAsync(new() { Timeout = 5000 });
+        await Page.WaitForFunctionAsync("() => document.querySelector('#settings-dialog form')?.children.length > 0");
+        await Page.Keyboard.PressAsync("Escape");
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        await OpenDialogAsync();
+        await InstrumentUpdateSubAgentsAsync();
+
+        var cards = Page.Locator("#subagents-dialog .tool-item-card");
+        await cards.Nth(1).Locator(".subagent-agent-apply").ClickAsync();
+
+        await Expect(Page.Locator("#app-toast")).ToContainTextAsync("Active model has no base URL");
+        await Expect(cards.Nth(1).Locator(".subagents-details")).ToContainTextAsync("qwen2.5-coder-7b-instruct");
+
+        await Page.Locator("#subagents-modal-save").ClickAsync();
+
+        var payload = await GetCapturedSubAgentsPayloadAsync();
+        Assert.That(payload, Is.EqualTo(
+            "{\"agents\":[{\"id\":\"researcher\",\"enabled\":true},{\"id\":\"coder\",\"enabled\":false}]}"));
+    }
+
+    [Test]
+    [Category("SubAgents")]
+    public async Task SubAgentsDialog_FullReplace_AgentOverride_WrittenIntoAgent()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.RouteAsync("https://app.local/json/subagents.json", route => route.FulfillAsync(new()
+        {
+            Status = 200,
+            ContentType = "application/json",
+            Body = DefaultConfigJson
+        }));
+
+        await Page.EvaluateAsync(
+            "() => { window.__capturedReplacePayload = null; " +
+            "window.__subAgentsOverride.GetSubAgentsAsync = async () => JSON.stringify({ success: true, data: { agents: [] } }); " +
+            "window.__subAgentsOverride.ReplaceSubAgentsConfigAsync = async (json) => { " +
+            "  window.__capturedReplacePayload = json; return JSON.stringify({ success: true }); }; }");
+
+        await OpenDialogAsync();
+        await Page.Locator("#subagents-use-active-model-btn").ClickAsync();
+        await Expect(Page.Locator("#subagents-list-container .tool-item-card")).ToHaveCountAsync(2);
+
+        await Page.Locator("#subagents-list-container .tool-item-card").Nth(0).Locator(".subagent-agent-apply").ClickAsync();
+
+        await Page.Locator("#subagents-modal-save").ClickAsync();
+        await Expect(Page.Locator("#subagents-dialog")).Not.ToBeVisibleAsync();
+
+        var payload = await Page.EvaluateAsync<string?>("() => window.__capturedReplacePayload ?? null");
+        Assert.That(payload, Is.Not.Null, "the full replace must go through ReplaceSubAgentsConfigAsync");
+
+        using var document = System.Text.Json.JsonDocument.Parse(payload!);
+        var agents = document.RootElement.GetProperty("agents").EnumerateArray().ToList();
+
+        var explorer = agents[0];
+        Assert.That(explorer.GetProperty("id").GetString(), Is.EqualTo("explorer"));
+        Assert.That(explorer.GetProperty("providerType").GetString(), Is.EqualTo("lmstudio"));
+        Assert.That(explorer.GetProperty("model").GetString(), Is.EqualTo("test-model-instance"));
+        Assert.That(explorer.GetProperty("customBaseUrl").GetString(), Is.EqualTo("http://localhost:1234"));
+        Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
+        Assert.That(explorer.TryGetProperty("ownProvider", out _), Is.False);
+        Assert.That(explorer.TryGetProperty("providerOverride", out _), Is.False);
+        Assert.That(explorer.TryGetProperty("resetProvider", out _), Is.False);
+
+        var reviewer = agents[1];
+        Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
+        Assert.That(reviewer.TryGetProperty("ownProvider", out _), Is.False);
     }
 }

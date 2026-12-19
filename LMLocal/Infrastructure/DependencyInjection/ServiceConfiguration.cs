@@ -273,7 +273,6 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IToolRouter, ToolRouter>();
             services.AddSingleton<IToolResultMarkdownFormatter, ToolResultMarkdownFormatter>();
 
-            services.AddSingleton<IApiRequestBuilder, ApiRequestBuilder>();
             services.AddSingleton<IOpenApiAdapter, OpenApiAdapter>();
             services.AddSingleton<ISubAgentsConfigManager>(sp => new SubAgentsConfigManager(
                 sp.GetRequiredService<IFileSystem>(),

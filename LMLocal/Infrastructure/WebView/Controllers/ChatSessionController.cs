@@ -62,7 +62,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         }
 
         /// <summary>
-        /// Returns the current in-memory chat history — the source of truth for the active session.
+        /// Returns the current in-memory chat history — the source of truth for the active session; a failure reaches the page, which must not take it for an empty chat.
         /// </summary>
         public Task<string> GetCurrentChatHistoryAsync()
         {
@@ -74,7 +74,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             catch (Exception ex)
             {
                 InternalLogger.Error("GetCurrentChatHistoryAsync failed", ex);
-                return Task.FromResult(new GetLastChatSessionResponse().ToJson());
+                throw;
             }
         }
 

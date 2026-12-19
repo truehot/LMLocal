@@ -227,13 +227,11 @@ namespace LMLocal.Infrastructure.Persistence
             if (string.IsNullOrEmpty(value))
                 return DateTime.MinValue;
 
-            DateTimeOffset parsed;
-
             if (DateTimeOffset.TryParse(
                     value,
                     CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out parsed))
+                    out DateTimeOffset parsed))
             {
                 return parsed.UtcDateTime;
             }

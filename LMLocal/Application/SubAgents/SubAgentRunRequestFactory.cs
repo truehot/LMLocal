@@ -56,32 +56,49 @@ namespace LMLocal.Application.SubAgents
 
             var o = options ?? new SubAgentRunRequestOptions();
             var root = o.RootDefaults;
+            var ownProvider = agent.OwnProvider ?? !string.IsNullOrWhiteSpace(agent.ProviderType);
+
+            var model = !string.IsNullOrWhiteSpace(o.ModelOverride) ? o.ModelOverride : agent.Model;
+            var providerType = agent.ProviderType;
+            var baseUrl = agent.CustomBaseUrl;
+            var apiKey = agent.CustomApiKey;
+
+            if (ownProvider)
+            {
+                if (string.IsNullOrWhiteSpace(apiKey))
+                    apiKey = string.Empty;
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(model))
+                    model = root?.Model;
+                if (string.IsNullOrWhiteSpace(providerType))
+                    providerType = root?.ProviderType;
+                if (string.IsNullOrWhiteSpace(baseUrl))
+                    baseUrl = root?.CustomBaseUrl;
+                if (string.IsNullOrWhiteSpace(apiKey))
+                    apiKey = root?.CustomApiKey;
+                if (string.IsNullOrWhiteSpace(apiKey))
+                    apiKey = null;
+            }
 
             return new SubAgentRunRequest
             {
-                AgentName = agent.Id == null ? null : agent.Id.Trim(),
+                AgentName = agent.Id?.Trim(),
                 Prompt = o.Prompt,
                 System = agent.System,
                 AllowedTools = agent.AllowedTools,
-                Model = !string.IsNullOrWhiteSpace(o.ModelOverride)
-                    ? o.ModelOverride
-                    : (agent.Model ?? (root == null ? null : root.Model)),
-                Temperature = agent.Temperature ?? (root == null ? null : root.Temperature),
+                Model = model,
+                Temperature = agent.Temperature ?? root?.Temperature,
                 ReasoningEffort = !string.IsNullOrWhiteSpace(agent.ReasoningEffort)
                     ? agent.ReasoningEffort
-                    : (root == null ? null : root.ReasoningEffort),
-                MaxTokens = agent.MaxTokens ?? (root == null ? null : root.MaxTokens),
-                MaxRounds = o.MaxRoundsOverride ?? agent.MaxRounds ?? (root == null ? null : root.MaxRounds),
-                TimeoutSeconds = agent.TimeoutSeconds ?? (root == null ? null : root.TimeoutSeconds),
-                ProviderType = !string.IsNullOrWhiteSpace(agent.ProviderType)
-                    ? agent.ProviderType
-                    : (root == null ? null : root.ProviderType),
-                BaseUrl = !string.IsNullOrWhiteSpace(agent.CustomBaseUrl)
-                    ? agent.CustomBaseUrl
-                    : (root == null ? null : root.CustomBaseUrl),
-                ApiKey = !string.IsNullOrWhiteSpace(agent.CustomApiKey)
-                    ? agent.CustomApiKey
-                    : (root == null ? null : root.CustomApiKey),
+                    : root?.ReasoningEffort,
+                MaxTokens = agent.MaxTokens ?? root?.MaxTokens,
+                MaxRounds = o.MaxRoundsOverride ?? agent.MaxRounds ?? root?.MaxRounds,
+                TimeoutSeconds = agent.TimeoutSeconds ?? root?.TimeoutSeconds,
+                ProviderType = providerType,
+                BaseUrl = baseUrl,
+                ApiKey = apiKey,
                 ExcludedAgentNames = o.ExcludedAgentNames,
                 Progress = o.Progress,
                 ParentSessionId = o.ParentSessionId,

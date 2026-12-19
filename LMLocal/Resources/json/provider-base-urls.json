@@ -2,7 +2,9 @@
   "typeBaseUrls": {
     "deepseek": "https://api.deepseek.com",
     "gemini": "https://generativelanguage.googleapis.com",
-    "togetherai": "https://api.together.ai/"
+    "togetherai": "https://api.together.ai/",
+    "openairesponses": "https://api.openai.com",
+    "anthropicmessages": "https://api.anthropic.com"
   },
   "openaiCompatible": [
     { "name": "Ollama Cloud", "baseUrl": "https://ollama.com/" },

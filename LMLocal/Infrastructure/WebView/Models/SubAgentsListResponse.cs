@@ -24,6 +24,10 @@ namespace LMLocal.Infrastructure.WebView.Models
         [JsonProperty("customBaseUrl")]
         public string CustomBaseUrl { get; set; }
 
+        /// <summary>True when the file sets providerType for this agent; false when it inherits the root provider.</summary>
+        [JsonProperty("ownProvider")]
+        public bool OwnProvider { get; set; }
+
         [JsonProperty("model")]
         public string Model { get; set; }
 
@@ -82,6 +86,21 @@ namespace LMLocal.Infrastructure.WebView.Models
     }
 
     /// <summary>
+    /// Root provider values inherited by an agent without its own provider; the API key is never sent.
+    /// </summary>
+    public class SubAgentRootDefaults
+    {
+        [JsonProperty("providerType")]
+        public string ProviderType { get; set; }
+
+        [JsonProperty("customBaseUrl")]
+        public string CustomBaseUrl { get; set; }
+
+        [JsonProperty("model")]
+        public string Model { get; set; }
+    }
+
+    /// <summary>
     /// SubAgents list response wrapper.
     /// </summary>
     public class SubAgentsListResponse
@@ -91,6 +110,10 @@ namespace LMLocal.Infrastructure.WebView.Models
 
         [JsonProperty("pipelines")]
         public List<SubAgentPipelineResponse> Pipelines { get; set; } = new List<SubAgentPipelineResponse>();
+
+        /// <summary>What an agent without its own provider inherits from the root.</summary>
+        [JsonProperty("defaults")]
+        public SubAgentRootDefaults Defaults { get; set; }
 
         [JsonProperty("success")]
         public bool Success { get; set; } = true;

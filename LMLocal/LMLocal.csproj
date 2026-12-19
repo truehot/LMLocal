@@ -82,6 +82,7 @@
     <Compile Include="Application\Abstractions\Ports\IProviderPolicy.cs" />
     <Compile Include="Application\Abstractions\Ports\ISessionResetter.cs" />
     <Compile Include="Application\Abstractions\Ports\ISkillCatalog.cs" />
+    <Compile Include="Application\Abstractions\Ports\ISseParser.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolApprovalJournal.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolApprovalRules.cs" />
     <Compile Include="Application\Abstractions\Ports\IToolPreflight.cs" />
@@ -211,6 +212,7 @@
     <Compile Include="Core\Common\SolutionHash.cs" />
     <Compile Include="Core\Common\StreamedTokenEstimator.cs" />
     <Compile Include="Core\Common\TaskObserver.cs" />
+    <Compile Include="Core\Models\ChatCompletionResult.cs" />
     <Compile Include="Core\Models\ChatHistoryImportResult.cs" />
     <Compile Include="Core\Models\ChatLog.cs" />
     <Compile Include="Core\Models\ChatSessionInfo.cs" />
@@ -224,6 +226,7 @@
     <Compile Include="Core\Models\DebugStopContext.cs" />
     <Compile Include="Core\Models\DebugStopInfo.cs" />
     <Compile Include="Core\Models\ModelProfileLookup.cs" />
+    <Compile Include="Core\Models\ProviderState.cs" />
     <Compile Include="Core\Models\RetryAfterSource.cs" />
     <Compile Include="Core\Models\ReviewModes.cs" />
     <Compile Include="Core\Models\ScriptsConfig.cs" />
@@ -243,8 +246,35 @@
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionSourceProvider.cs" />
     <Compile Include="Infrastructure\ChatSession\SessionResetter.cs" />
     <Compile Include="Infrastructure\Instructions\ProjectInstructionsProvider.cs" />
+    <Compile Include="Infrastructure\LlmApi\Converter\FunctionParameters.cs" />
+    <Compile Include="Infrastructure\LlmApi\LlmHttpSender.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\AnthropicMessages\MessagesProtocol.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\AnthropicMessages\MessagesRequestBuilder.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\AnthropicMessages\MessagesResultMapper.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\AnthropicMessages\MessagesSseParser.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCall.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\ChatCompletionsProtocol.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\ChatCompletionsRequestBuilder.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\ChatCompletionsSseParser.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\ChatCompletionsTools.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\OpenAiToolDefinition.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\SendChatRequest.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatCompletions\SendChatResponse.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatProtocolResolver.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ChatRequestBody.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\IChatProtocol.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\OpenAiResponses\ResponsesProtocol.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\OpenAiResponses\ResponsesRequestBuilder.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\OpenAiResponses\ResponsesResultMapper.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\OpenAiResponses\ResponsesSseParser.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ProtocolContent.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ProtocolJson.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\ProtocolOutcome.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\SseJson.cs" />
+    <Compile Include="Infrastructure\LlmApi\Protocols\StateSource.cs" />
     <Compile Include="Infrastructure\LlmApi\ProviderHeadersBuilder.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ProviderPolicy.cs" />
+    <Compile Include="Infrastructure\LlmApi\ToolCall.cs" />
     <Compile Include="Infrastructure\LlmApi\ToolCallProjection.cs" />
     <Compile Include="Infrastructure\Persistence\ChatHistoryMigration.cs" />
     <Compile Include="Infrastructure\Persistence\ChatPersistenceServiceFactory.cs" />
@@ -311,6 +341,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonExecutable.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonExecutableLocator.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonProcessRunner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\SandboxPipes.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowListChecker.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptApiHelp.cs" />
@@ -320,6 +351,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptBroker.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptHostProtocol.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptLibrary.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptCatalogue.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptMetadata.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptPreparer.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptSandbox.cs" />
@@ -389,6 +421,7 @@
     <Compile Include="Infrastructure\WebView\Models\SetApiKeyProtectionRequest.cs" />
     <Compile Include="Infrastructure\WebView\Models\SolutionOptionResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\SolutionSummaryResponse.cs" />
+    <Compile Include="Infrastructure\WebView\Models\SummarizeResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\UsageStatsResponse.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2CompactionEndMessage.cs" />
     <Compile Include="Infrastructure\WebView\Models\WebView2RateLimitWaitMessage.cs" />
@@ -448,7 +481,6 @@
     <Compile Include="Infrastructure\HttpWrapper\TemporaryHttpClientFactory.cs" />
     <Compile Include="Infrastructure\Instructions\FileInstructionDefaultsProvider.cs" />
     <Compile Include="Infrastructure\LlmApi\ApiErrorParser.cs" />
-    <Compile Include="Infrastructure\LlmApi\ApiRequestBuilder.cs" />
     <Compile Include="Infrastructure\LlmApi\ProviderContext.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ApiEndpoints.cs" />
     <Compile Include="Infrastructure\LlmApi\Provider\ProviderDisplayAttribute.cs" />
@@ -580,8 +612,6 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchFileContent.cs" />
     <Compile Include="Core\Models\ModelContext.cs" />
     <Compile Include="Core\Models\MessageContext.cs" />
-    <Compile Include="Infrastructure\LlmApi\Responses\SendChatResponse.cs" />
-    <Compile Include="Infrastructure\LlmApi\Requests\SendChatRequest.cs" />
     <Compile Include="Infrastructure\LlmApi\Responses\StreamingResponse.cs" />
     <Content Include="Resources\css\dialog.base.css">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -857,7 +887,6 @@
     <Compile Include="Core\Models\StreamChunk.cs" />
     <Compile Include="Application\Chat\HistoryCompactor.cs" />
     <Compile Include="Core\Common\InternalLogger.cs" />
-    <Compile Include="Infrastructure\Streaming\LlmSseParser.cs" />
     <Compile Include="Infrastructure\LlmApi\OpenApiAdapter.cs" />
     <Compile Include="Core\Models\StreamCompletionResult.cs" />
     <Compile Include="Infrastructure\Streaming\StreamInactivityWatcher.cs" />

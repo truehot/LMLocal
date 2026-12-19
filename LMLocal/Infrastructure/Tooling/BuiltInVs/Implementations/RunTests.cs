@@ -343,9 +343,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             if (string.Equals(Path.GetExtension(absolutePath), ".pyproj", StringComparison.OrdinalIgnoreCase))
             {
-                string unitTestRoot;
-                string unitTestPattern;
-                PythonTestRunnerDetector.ReadProjectUnittestSettings(absolutePath, out unitTestRoot, out unitTestPattern);
+                PythonTestRunnerDetector.ReadProjectUnittestSettings(absolutePath, out string unitTestRoot, out string unitTestPattern);
                 return new PythonTestTarget(
                     solutionDir,
                     directory,

@@ -40,11 +40,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolQueueProvider = new Mock<IToolQueueProvider>().Object;
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
-            var lm = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var lm = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
             var messageContext = new MessageContext(new List<ChatMessage>());
             var modelContext = new ModelContext("test-model");
             var result = await lm.SendChatAsync(messageContext, modelContext, CancellationToken.None);
-            Assert.That(result?.Choices?[0]?.Message?.Content, Is.EqualTo("hello world"));
+            Assert.That(result?.Text, Is.EqualTo("hello world"));
         }
 
         [Test]
@@ -60,7 +60,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolQueueProvider = new Mock<IToolQueueProvider>().Object;
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.Current).Returns(new AppSettings());
-            var lm = new OpenApiAdapter(wrapper, mockSettings.Object, new ApiRequestBuilder(mockSettings.Object, toolQueueProvider), new Mock<ITemporaryHttpClientFactory>().Object);
+            var lm = OpenApiAdapterTestFactory.Create(wrapper, mockSettings.Object, toolQueueProvider: toolQueueProvider);
             var messageContext = new MessageContext(new List<ChatMessage>());
             var modelContext = new ModelContext("test-model");
             var ex = Assert.ThrowsAsync<ApiException>(async () => await lm.SendChatAsync(messageContext, modelContext, CancellationToken.None));

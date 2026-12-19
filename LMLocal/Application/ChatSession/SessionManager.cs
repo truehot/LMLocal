@@ -33,6 +33,11 @@ namespace LMLocal.Application.ChatSession
         bool IsSessionRunning { get; }
 
         /// <summary>
+        /// Waits a bounded time for the running session to finish; false when it is still running.
+        /// </summary>
+        Task<bool> WaitForSessionEndAsync();
+
+        /// <summary>
         /// Identifier of the current (or last started) session.
         /// </summary>
         long CurrentSessionId { get; }
@@ -64,7 +69,7 @@ namespace LMLocal.Application.ChatSession
         }
 
         /// <summary>
-        /// How long a new session waits for the previous one to finish before it is rejected.
+        /// How long a new session or a history reset waits for the previous session to finish before it is rejected.
         /// </summary>
         private static readonly TimeSpan SessionLockTimeout = TimeSpan.FromSeconds(5);
 
@@ -146,6 +151,15 @@ namespace LMLocal.Application.ChatSession
             {
                 return false;
             }
+        }
+
+        public async Task<bool> WaitForSessionEndAsync()
+        {
+            if (!await WaitForSessionLockAsync(CancellationToken.None).ConfigureAwait(false))
+                return false;
+
+            _sessionLock.Release();
+            return true;
         }
 
         public bool TryStopSession()

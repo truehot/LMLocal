@@ -53,6 +53,22 @@ public class SolutionChangedTests : AppTestBase
 
     [Test]
     [Category("SolutionChanged")]
+    public async Task SolutionOpened_WhenTheHostKeepsTheHistory_ShowsTheError_AndRestoresNothing()
+    {
+        await StartWithRestoredSessionAsync();
+        await Page.EvaluateAsync("window.__resetResult = false");
+
+        await EmitSolutionChangedAsync(opened: true);
+
+        await Expect(Page.Locator("#status-text")).ToHaveTextAsync("Error", new() { Timeout = 3000 });
+
+        await Task.Delay(300);
+        Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1),
+            "the host still holds the old conversation, so the new one must not be drawn over it");
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
     public async Task SolutionChangedDuringAnAnswer_StopsItBeforeClearing()
     {
         await StartWithRestoredSessionAsync();

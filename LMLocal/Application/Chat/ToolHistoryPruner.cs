@@ -13,8 +13,6 @@ namespace LMLocal.Application.Chat
     /// </summary>
     internal sealed class PruneOptions
     {
-        /// <summary>Newest rounds of the current cycle that are never compressed below stage A.</summary>
-        public int KeepRecentRounds { get; set; } = 3;
 
         /// <summary>Lines of the body kept at the start of a stage A trace.</summary>
         public int StageAHeadLines { get; set; } = 20;
@@ -59,13 +57,14 @@ namespace LMLocal.Application.Chat
         private const string TraceMarker = Marker + "\u27E7 ";
 
         /// <summary>
-        /// Compresses history until it fits <paramref name="limit"/> or until nothing is left to compress.
+        /// Compresses history until it fits <paramref name="limit"/> or until nothing is left to compress; the size is the sum of <paramref name="messageTokens"/>, converted by <paramref name="toReal"/> when it is given.
         /// </summary>
         public static PruneResult Prune(
             IReadOnlyList<ChatMessage> messages,
             PruneOptions options,
-            Func<IReadOnlyList<ChatMessage>, int> realTokens,
-            int limit)
+            Func<ChatMessage, int> messageTokens,
+            int limit,
+            Func<int, int> toReal = null)
         {
             if (messages == null || messages.Count == 0)
                 return new PruneResult(new List<ChatMessage>(), 0, true);
@@ -76,9 +75,27 @@ namespace LMLocal.Application.Chat
             var work = new List<ChatMessage>(messages);
             int edits = 0;
 
-            int CurrentTokens() => realTokens == null ? 0 : realTokens(work);
+            // Only a replaced message is estimated again: estimating the whole history after every edit is quadratic.
+            var costs = new int[work.Count];
+            int total = 0;
+            for (int i = 0; i < work.Count; i++)
+            {
+                costs[i] = messageTokens == null ? 0 : messageTokens(work[i]);
+                total += costs[i];
+            }
 
-            if (CurrentTokens() <= limit)
+            bool FitsLimit() => (toReal == null ? total : toReal(total)) <= limit;
+
+            void Replace(int index, ChatMessage replacement)
+            {
+                int cost = messageTokens == null ? 0 : messageTokens(replacement);
+                total += cost - costs[index];
+                costs[index] = cost;
+                work[index] = replacement;
+                edits++;
+            }
+
+            if (FitsLimit())
                 return new PruneResult(work, 0, true);
 
             int lastUser = ConversationSegmenter.FindLastUser(work);
@@ -90,10 +107,9 @@ namespace LMLocal.Application.Chat
                 if (!TryPruneToolCallArguments(work[i], out var replacedArguments))
                     continue;
 
-                work[i] = replacedArguments;
-                edits++;
+                Replace(i, replacedArguments);
 
-                if (CurrentTokens() <= limit)
+                if (FitsLimit())
                     return new PruneResult(work, edits, true);
             }
 
@@ -129,19 +145,19 @@ namespace LMLocal.Application.Chat
                     else
                     {
                         replacement = BuildStageA(body, options);
-                        if (replacement == null)
-                            continue;
                     }
 
-                    work[i] = Rebuild(message, replacement);
-                    edits++;
+                    if (string.IsNullOrEmpty(replacement) || replacement.Length >= body.Length)
+                        continue;
 
-                    if (CurrentTokens() <= limit)
+                    Replace(i, Rebuild(message, replacement));
+
+                    if (FitsLimit())
                         return new PruneResult(work, edits, true);
                 }
             }
 
-            return new PruneResult(work, edits, CurrentTokens() <= limit);
+            return new PruneResult(work, edits, FitsLimit());
         }
 
         /// <summary>
@@ -193,13 +209,7 @@ namespace LMLocal.Application.Chat
             if (prunedCalls == null)
                 return false;
 
-            replaced = new ChatMessage(message.Role, message.Content, message.ToolCallId)
-            {
-                ToolCalls = prunedCalls,
-                ModelId = message.ModelId,
-                Timestamp = message.Timestamp,
-                ReasoningContent = message.ReasoningContent
-            };
+            replaced = message.CopyWith(message.Content, prunedCalls);
             return true;
         }
 
@@ -294,11 +304,15 @@ namespace LMLocal.Application.Chat
             arguments[PrunedKey] = true;
             arguments[LinesKey] = removedLines;
 
+            string compressed = arguments.ToString(Formatting.None);
+            if (compressed.Length >= call.Arguments.Length)
+                return null;
+
             return new ChatToolCall
             {
                 Id = call.Id,
                 Name = call.Name,
-                Arguments = arguments.ToString(Formatting.None),
+                Arguments = compressed,
                 ExtraContentJson = call.ExtraContentJson
             };
         }
@@ -349,10 +363,13 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// One trace line for a tool call and its result.
+        /// One trace line for a tool call and its result; a result that already is a trace is returned as it is, so its verdict survives.
         /// </summary>
         internal static string DescribeTrace(string toolName, string argumentsJson, string body)
         {
+            if (body != null && body.StartsWith(TraceMarker, StringComparison.Ordinal))
+                return body;
+
             if (string.IsNullOrEmpty(toolName))
                 toolName = "tool";
 
@@ -385,17 +402,17 @@ namespace LMLocal.Application.Chat
                 return null;
             }
 
-            string filePath = arguments.Value<string>("file_path") ?? arguments.Value<string>("path");
+            string filePath = TryGetString(arguments, "file_path") ?? TryGetString(arguments, "path");
             if (string.IsNullOrEmpty(filePath))
             {
-                string query = arguments.Value<string>("query") ?? arguments.Value<string>("symbol");
+                string query = TryGetString(arguments, "query") ?? TryGetString(arguments, "symbol");
                 return string.IsNullOrEmpty(query) ? null : Quote(query);
             }
 
-            int? startLine = arguments.Value<int?>("start_line");
+            int? startLine = TryGetInt(arguments, "start_line");
             if (startLine.HasValue)
             {
-                int? endLine = arguments.Value<int?>("end_line");
+                int? endLine = TryGetInt(arguments, "end_line");
                 return endLine.HasValue
                     ? $"{filePath}:{startLine}-{endLine}"
                     : $"{filePath}:{startLine}";
@@ -405,10 +422,14 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// One-line verdict for a trace: the first error when the tool reported failure, otherwise the size of the result.
+        /// One-line verdict for a trace: the first error when the tool reported failure, otherwise the size of the result; "ok" only when the tool itself reported success.
         /// </summary>
         private static string DescribeVerdict(string body)
         {
+            if (string.IsNullOrEmpty(body))
+                return "no result";
+
+            bool reportedSuccess = false;
             JObject parsed = null;
             try
             {
@@ -425,21 +446,73 @@ namespace LMLocal.Application.Chat
                 if (perFile != null)
                     return perFile;
 
-                bool? success = parsed.Value<bool?>("success");
+                bool? success = TryGetBool(parsed, "success");
                 if (success == false)
                 {
-                    string error = parsed.Value<string>("error_message")
-                                   ?? parsed.Value<string>("error")
-                                   ?? parsed.Value<string>("message");
+                    string error = TryGetString(parsed, "error_message")
+                                   ?? TryGetString(parsed, "error")
+                                   ?? TryGetString(parsed, "message");
                     return "FAILED" + (string.IsNullOrEmpty(error) ? string.Empty : ": " + Shorten(error, 160));
                 }
 
-                string content = parsed.Value<string>("content");
+                reportedSuccess = success == true;
+
+                string content = TryGetString(parsed, "content");
                 if (!string.IsNullOrEmpty(content))
-                    return "ok, " + CountLines(content) + " lines";
+                    body = content;
             }
 
-            return "ok, " + CountLines(body) + " lines";
+            return (reportedSuccess ? "ok, " : string.Empty) + CountLines(body) + " lines";
+        }
+
+        /// <summary>
+        /// Reads a string field, returning null when the value is missing or is not a string.
+        /// </summary>
+        private static string TryGetString(JObject obj, string name)
+        {
+            var token = obj?[name];
+            if (token == null || token.Type != JTokenType.String)
+                return null;
+
+            return token.Value<string>();
+        }
+
+        /// <summary>
+        /// Reads an integer field, returning null when the value is missing or cannot be read as an integer.
+        /// </summary>
+        private static int? TryGetInt(JObject obj, string name)
+        {
+            var token = obj?[name];
+            if (token == null || token.Type == JTokenType.Null)
+                return null;
+
+            try
+            {
+                return token.Value<int?>();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Reads a boolean field, returning null when the value is missing or cannot be read as a boolean.
+        /// </summary>
+        private static bool? TryGetBool(JObject obj, string name)
+        {
+            var token = obj?[name];
+            if (token == null || token.Type == JTokenType.Null)
+                return null;
+
+            try
+            {
+                return token.Value<bool?>();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -460,14 +533,14 @@ namespace LMLocal.Application.Chat
                 if (!(token is JObject file))
                     return null;
 
-                string path = file.Value<string>("file_path") ?? "?";
-                switch (file.Value<string>("status"))
+                string path = TryGetString(file, "file_path") ?? "?";
+                switch (TryGetString(file, "status"))
                 {
                     case "written":
                         written.Add(path);
                         break;
                     case "failed":
-                        string error = file.Value<string>("error_message");
+                        string error = TryGetString(file, "error_message");
                         failed.Add(string.IsNullOrEmpty(error) ? path : path + ": " + Shorten(error, 160));
                         break;
                     case "not_attempted":
@@ -511,13 +584,7 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private static ChatMessage Rebuild(ChatMessage message, string content)
         {
-            return new ChatMessage(message.Role, content, message.ToolCallId)
-            {
-                ToolCalls = message.ToolCalls,
-                ModelId = message.ModelId,
-                Timestamp = message.Timestamp,
-                ReasoningContent = message.ReasoningContent
-            };
+            return message.CopyWith(content, message.ToolCalls);
         }
 
         private static string[] SplitLines(string text)

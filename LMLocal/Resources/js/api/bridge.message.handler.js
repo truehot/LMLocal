@@ -17,6 +17,7 @@ class BridgeMessageHandler {
         this.onFinalRound = createCallback();
         this.onToolApproval = createCallback();
         this.onToolCode = createCallback();
+        this.onHistorySummarized = createCallback();
 
         this.onReplaceRefused = createCallback();
         this.onProjectInstructionsChanged = createCallback();
@@ -45,6 +46,16 @@ class BridgeMessageHandler {
 
         if (appStore.getState().status !== AppStatus.ERROR) {
             appStore.setState({ status: AppStatus.IDLE });
+        }
+
+        // The IDLE transition after COMPACTING draws no statistics, so the summary line gets its numbers here.
+        if (data && data.TotalTokens) {
+            this.onHistorySummarized.emit({
+                totalTokens: data.TotalTokens,
+                reasoningTokens: data.ReasoningTokens || 0,
+                cachedTokens: data.CachedTokens || 0,
+                durationMs: data.DurationMs || 0
+            });
         }
     }
 
@@ -183,6 +194,11 @@ class BridgeMessageHandler {
         });
 
         this.onProjectInstructionsChanged.emit();
+
+        // IDLE above finished the answer; the input stays closed, because the host rejects a prompt sent during the summary.
+        if (metadata.SummaryFollows) {
+            appStore.setState({ status: AppStatus.COMPACTING });
+        }
     }
 
     handleChatSessionError(errorMessage) {

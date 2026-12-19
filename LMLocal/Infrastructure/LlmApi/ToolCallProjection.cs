@@ -1,15 +1,12 @@
 using System.Collections.Generic;
 using System.IO;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.LlmApi.Requests;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.LlmApi
 {
-    /// <summary>
-    /// Maps Core <see cref="ChatToolCall"/> to and from the chat-completions wire DTO, keeping list order and null entries.
-    /// </summary>
+    /// <summary>Maps Core <see cref="ChatToolCall"/> to and from the wire DTO, keeping list order and null entries.</summary>
     internal static class ToolCallProjection
     {
         internal const string FunctionType = "function";

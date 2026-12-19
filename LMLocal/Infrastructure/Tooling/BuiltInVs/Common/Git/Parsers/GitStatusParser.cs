@@ -129,9 +129,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git.Parsers
                 string[] values = header.Substring("branch.ab ".Length).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (string value in values)
                 {
-                    int parsed;
                     if (value.StartsWith("+", StringComparison.Ordinal) &&
-                        int.TryParse(value.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                        int.TryParse(value.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
                         data.Ahead = parsed;
                     else if (value.StartsWith("-", StringComparison.Ordinal) &&
                              int.TryParse(value.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))

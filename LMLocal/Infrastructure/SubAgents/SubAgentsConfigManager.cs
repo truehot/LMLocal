@@ -27,6 +27,11 @@ namespace LMLocal.Infrastructure.SubAgents
         Task<SubAgentsConfig> GetAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Reads the raw configuration and the effective one (defaults applied and validated) from one read of the file.
+        /// </summary>
+        Task<SubAgentsDialogSnapshot> GetForDialogAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Last validation errors from GetAsync or RefreshAsync call.
         /// </summary>
         IReadOnlyList<string> LastErrors { get; }
@@ -59,6 +64,18 @@ namespace LMLocal.Infrastructure.SubAgents
         /// Serializes the provided configuration to json and invalidates the snapshot so it is re-read on the next session.
         /// </summary>
         Task SaveAsync(SubAgentsConfig config, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Raw configuration as stored in the file and the effective configuration built from it.
+    /// </summary>
+    public class SubAgentsDialogSnapshot
+    {
+        /// <summary>Configuration as stored in the file, without defaults applied.</summary>
+        public SubAgentsConfig Raw { get; set; }
+
+        /// <summary>Configuration with defaults applied and with validation errors collected.</summary>
+        public SubAgentsConfig Effective { get; set; }
     }
 
     internal class SubAgentsConfigManager : ISubAgentsConfigManager, ISubAgentsCatalog, IApiKeyFile
@@ -231,6 +248,28 @@ namespace LMLocal.Infrastructure.SubAgents
             return config;
         }
 
+        public async Task<SubAgentsDialogSnapshot> GetForDialogAsync(CancellationToken cancellationToken = default)
+        {
+            var raw = await ReadConfigCoreAsync(cancellationToken, applyDefaults: false).ConfigureAwait(false);
+
+            var effective = raw.Clone();
+            effective.ApplyDefaults();
+
+            var errors = new List<string>();
+            if (raw.Errors != null)
+                errors.AddRange(raw.Errors);
+            errors.AddRange(Validate(effective));
+
+            effective.Errors = errors;
+
+            lock (_snapshotLock)
+            {
+                _lastErrors = errors;
+            }
+
+            return new SubAgentsDialogSnapshot { Raw = raw, Effective = effective };
+        }
+
         public IReadOnlyList<string> Validate(SubAgentsConfig config)
         {
             if (config == null)
@@ -360,7 +399,7 @@ namespace LMLocal.Infrastructure.SubAgents
 
                         foreach (var branch in group.Parallel)
                         {
-                            var branchAgent = FindAgent(config.Agents, branch == null ? null : branch.Agent);
+                            var branchAgent = FindAgent(config.Agents, branch?.Agent);
                             if (branchAgent == null)
                                 continue;
 
@@ -392,7 +431,7 @@ namespace LMLocal.Infrastructure.SubAgents
                 if (agent == null)
                     continue;
 
-                var agentId = agent.Id == null ? null : agent.Id.Trim();
+                var agentId = agent.Id?.Trim();
                 if (string.Equals(agentId, name, StringComparison.OrdinalIgnoreCase))
                     return agent;
             }
@@ -460,6 +499,12 @@ namespace LMLocal.Infrastructure.SubAgents
                 ApplyActiveModelDefaults(raw, defaults);
             }
 
+            var overrideErrors = ApplyAgentProviderOverrides(raw, flags);
+            if (overrideErrors.Count > 0)
+            {
+                return overrideErrors;
+            }
+
             var effective = raw.Clone();
             effective.ApplyDefaults();
 
@@ -510,8 +555,19 @@ namespace LMLocal.Infrastructure.SubAgents
                 if (agent == null)
                     continue;
 
-                if (!string.IsNullOrWhiteSpace(agent.ProviderType) && !string.IsNullOrWhiteSpace(defaults.ProviderType))
-                    agent.ProviderType = defaults.ProviderType;
+                if (!string.IsNullOrWhiteSpace(agent.ProviderType))
+                {
+                    if (!string.IsNullOrWhiteSpace(defaults.ProviderType))
+                        agent.ProviderType = defaults.ProviderType;
+                    if (defaults.CustomBaseUrl != null)
+                        agent.CustomBaseUrl = NullIfEmpty(defaults.CustomBaseUrl);
+                    if (defaults.CustomApiKey != null)
+                        agent.CustomApiKey = NullIfEmpty(defaults.CustomApiKey);
+                    if (!string.IsNullOrWhiteSpace(defaults.Model))
+                        agent.Model = defaults.Model;
+                    continue;
+                }
+
                 if (!string.IsNullOrWhiteSpace(agent.CustomBaseUrl) && defaults.CustomBaseUrl != null)
                     agent.CustomBaseUrl = NullIfEmpty(defaults.CustomBaseUrl);
                 if (!string.IsNullOrWhiteSpace(agent.CustomApiKey) && defaults.CustomApiKey != null)
@@ -519,6 +575,57 @@ namespace LMLocal.Infrastructure.SubAgents
                 if (!string.IsNullOrWhiteSpace(agent.Model) && !string.IsNullOrWhiteSpace(defaults.Model))
                     agent.Model = defaults.Model;
             }
+        }
+
+        /// <summary>
+        /// Applies the provider sets sent by the dialog; an entry is applied only to the agent with the same id.
+        /// </summary>
+        private static IReadOnlyList<string> ApplyAgentProviderOverrides(SubAgentsConfig config, IReadOnlyList<SubAgentEnabledFlag> flags)
+        {
+            var errors = new List<string>();
+            if (config == null || flags == null)
+                return errors;
+
+            foreach (var flag in flags)
+            {
+                if (flag == null)
+                    continue;
+
+                var hasProviderSet = flag.ResetProvider
+                    || flag.ProviderType != null
+                    || flag.Model != null
+                    || flag.CustomBaseUrl != null
+                    || flag.CustomApiKey != null;
+
+                if (!hasProviderSet || string.IsNullOrWhiteSpace(flag.Id))
+                    continue;
+
+                var target = FindAgent(config.Agents, flag.Id);
+                if (target == null)
+                    continue;
+
+                if (flag.ResetProvider)
+                {
+                    target.ProviderType = null;
+                    target.CustomBaseUrl = null;
+                    target.CustomApiKey = null;
+                    target.Model = null;
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(flag.ProviderType) || string.IsNullOrWhiteSpace(flag.Model))
+                {
+                    errors.Add($"agent '{target.Id}': providerType and model are required");
+                    continue;
+                }
+
+                target.ProviderType = flag.ProviderType;
+                target.Model = flag.Model;
+                target.CustomBaseUrl = NullIfEmpty(flag.CustomBaseUrl);
+                target.CustomApiKey = NullIfEmpty(flag.CustomApiKey);
+            }
+
+            return errors;
         }
 
         public async Task SaveAsync(SubAgentsConfig config, CancellationToken cancellationToken = default)

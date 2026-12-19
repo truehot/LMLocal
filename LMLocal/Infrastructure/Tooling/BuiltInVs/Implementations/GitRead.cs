@@ -72,21 +72,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (operationName == null)
                 return GitReadResponse.Failure(null, "Parameter 'operation' is required: status, diff, log, show, blame or file_at_revision.");
 
-            GitOperationBase operation;
-            if (!_operations.TryGetValue(operationName, out operation))
+            if (!_operations.TryGetValue(operationName, out GitOperationBase operation))
                 return GitReadResponse.Failure(operationName, $"Unknown operation '{operationName}'. Use status, diff, log, show, blame or file_at_revision.");
 
             if (!_vsDependencies.IsSolutionOpen)
                 return GitReadResponse.Failure(operation.Name, "No solution is currently open.");
 
-            string validationError;
-            object request = operation.Parse(parameters, out validationError);
+            object request = operation.Parse(parameters, out string validationError);
             if (validationError != null)
                 return GitReadResponse.Failure(operation.Name, validationError);
 
-            string gitPath;
-            string gitError;
-            if (!_locator.TryGet(out gitPath, out gitError))
+            if (!_locator.TryGet(out _, out string gitError))
                 return GitReadResponse.Failure(operation.Name, gitError);
 
             // One time budget for the whole call (repository facts + every git process of the operation).
@@ -317,8 +313,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string GetCompletionMessage(object result)
         {
-            var response = result as GitReadResponse;
-            if (response == null)
+            if (!(result is GitReadResponse response))
                 return "Git command completed.";
             if (!response.Success)
                 return response.ErrorMessage ?? "Git command failed.";

@@ -219,7 +219,7 @@ global using LMLocal.ScriptHost.Api;
         }
 
         /// <summary>
-        /// Metadata references of a script: the runtime assemblies of the Visual Studio process, Newtonsoft.Json and the script host API.
+        /// Metadata references of a script: the runtime assemblies of the Visual Studio process, the script host's Newtonsoft.Json and the script host API.
         /// </summary>
         private static IReadOnlyList<MetadataReference> GetReferences(string scriptHostAssemblyPath)
         {
@@ -236,7 +236,7 @@ global using LMLocal.ScriptHost.Api;
                 TryGetAssemblyLocation(typeof(System.Xml.Linq.XDocument).Assembly),
                 TryGetAssemblyLocation(typeof(System.Xml.XmlReader).Assembly),
                 TryGetAssemblyLocation(typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly),
-                TryGetAssemblyLocation(typeof(Newtonsoft.Json.JsonConvert).Assembly),
+                ResolveNewtonsoftAssemblyPath(scriptHostAssemblyPath),
                 scriptHostAssemblyPath
             };
 
@@ -252,6 +252,25 @@ global using LMLocal.ScriptHost.Api;
             }
 
             return references;
+        }
+
+        /// <summary>
+        /// Prefers the Newtonsoft.Json assembly shipped beside LMLocal.ScriptHost.exe so scripts compile against the same version the sandbox loads.
+        /// </summary>
+        internal static string ResolveNewtonsoftAssemblyPath(string scriptHostAssemblyPath)
+        {
+            if (!string.IsNullOrEmpty(scriptHostAssemblyPath))
+            {
+                string directory = Path.GetDirectoryName(scriptHostAssemblyPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    string hostNewtonsoft = Path.Combine(directory, "Newtonsoft.Json.dll");
+                    if (File.Exists(hostNewtonsoft))
+                        return hostNewtonsoft;
+                }
+            }
+
+            return TryGetAssemblyLocation(typeof(Newtonsoft.Json.JsonConvert).Assembly);
         }
 
         private static string TryGetAssemblyLocation(System.Reflection.Assembly assembly)

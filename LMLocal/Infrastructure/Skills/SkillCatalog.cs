@@ -111,7 +111,7 @@ namespace LMLocal.Infrastructure.Skills
                     Array.Sort(directories, StringComparer.OrdinalIgnoreCase);
 
                     foreach (string directory in directories)
-                        AddSkill(root, directory, skills, skipped);
+                        AddSkill(directory, skills, skipped);
                 }
                 catch (Exception ex)
                 {
@@ -124,7 +124,7 @@ namespace LMLocal.Infrastructure.Skills
         }
 
         /// <summary>Reads one skill folder; a broken or duplicate skill is reported instead of being used.</summary>
-        private void AddSkill(string root, string directory, List<SkillInfo> skills, List<SkippedSkill> skipped)
+        private void AddSkill(string directory, List<SkillInfo> skills, List<SkippedSkill> skipped)
         {
             string folderName = Path.GetFileName(directory);
             string file = Path.Combine(directory, SkillFileName);

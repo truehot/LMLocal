@@ -1,19 +1,19 @@
 using System.Linq;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Streaming;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit
 {
     [TestFixture]
-    public class LlmSseParserExtendedTests
+    public class ChatCompletionsSseParserExtendedTests
     {
-        private LlmSseParser _parser;
+        private ChatCompletionsSseParser _parser;
 
         [SetUp]
         public void SetUp()
         {
-            _parser = new LlmSseParser();
+            _parser = new ChatCompletionsSseParser();
         }
 
         [Test]
@@ -361,6 +361,26 @@ namespace LMLocal.Tests.Unit
         }
 
         [Test]
+        public void ExtractDeltas_ReturnsErrorChunk_WhenErrorIsString()
+        {
+            var results = _parser.ExtractDeltas("data: {\"error\":\"Model crashed\"}");
+
+            Assert.That(results.Count, Is.EqualTo(1));
+            Assert.That(results[0], Is.InstanceOf<ErrorStreamChunk>());
+            Assert.That(((ErrorStreamChunk)results[0]).Message, Is.EqualTo("Model crashed"));
+        }
+
+        [TestCase("null")]
+        [TestCase("\"\"")]
+        public void ExtractDeltas_IgnoresEmptyError(string error)
+        {
+            var results = _parser.ExtractDeltas("data: {\"error\":" + error + ",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}");
+
+            Assert.That(results.Count, Is.EqualTo(1));
+            Assert.That(((TextStreamChunk)results[0]).Text, Is.EqualTo("hello"));
+        }
+
+        [Test]
         public void ExtractDeltas_ErrorChunk_TakesPriorityOverChoices()
         {
             // Error + choices in same JSON — error must win
@@ -491,5 +511,23 @@ namespace LMLocal.Tests.Unit
             Assert.That(((TextStreamChunk)results[0]).Kind, Is.EqualTo(ChunkKind.ToolCallArguments));
         }
 
+
+        [Test]
+        public void ExtractDeltas_DateText_StaysUnchanged()
+        {
+            var chunk = _parser.ExtractDeltas("data: {\"choices\":[{\"delta\":{\"content\":\"2026-12-18T10:00:00Z\"}}]}").OfType<TextStreamChunk>().Single();
+
+            Assert.That(chunk.Text, Is.EqualTo("2026-12-18T10:00:00Z"));
+        }
+
+        [Test]
+        public void ExtractDeltas_DataLinesWithoutSpace_AreRead()
+        {
+            var text = _parser.ExtractDeltas("data:{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}").OfType<TextStreamChunk>().Single();
+            var done = _parser.ExtractDeltas("data:[DONE]").OfType<CompletionStreamChunk>().Single();
+
+            Assert.That(text.Text, Is.EqualTo("hi"));
+            Assert.That(done.FinishReason, Is.EqualTo("stop"));
+        }
     }
 }

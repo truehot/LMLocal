@@ -201,9 +201,9 @@ namespace LMLocal.Infrastructure.SubAgents
                 Prompt = task.Trim(),
                 ExcludedAgentNames = excludedAgentNames,
                 Progress = progress,
-                ParentSessionId = context != null ? context.SessionId : null,
-                RequestId = context != null ? context.RequestId : null,
-                Origin = context != null ? context.Origin : null
+                ParentSessionId = context?.SessionId,
+                RequestId = context?.RequestId,
+                Origin = context?.Origin
             });
 
             return await _subAgentsServiceResolver()
@@ -228,9 +228,9 @@ namespace LMLocal.Infrastructure.SubAgents
                 config,
                 task.Trim(),
                 progress,
-                context != null ? context.SessionId : null,
-                context != null ? context.RequestId : null,
-                context != null ? context.Origin : null,
+                context?.SessionId,
+                context?.RequestId,
+                context?.Origin,
                 isAgentReadOnly: agent => SubAgentToolAccess.HasOnlyReadOnlyTools(agent, _builtInTools));
 
             if (built.Request == null)

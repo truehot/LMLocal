@@ -57,8 +57,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public async Task<PythonTestRunnerKind> DetectAsync(
             PythonExecutable python, string workingDirectory, string pyProjectPath, CancellationToken cancellationToken)
         {
-            PythonTestRunnerKind fromProject;
-            if (TryReadProjectTestFramework(pyProjectPath, out fromProject))
+            if (TryReadProjectTestFramework(pyProjectPath, out PythonTestRunnerKind fromProject))
                 return fromProject;
 
             if (FindPytestExecutable(python) != null)
@@ -67,8 +66,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             string key = BuildCacheKey(python);
             lock (_cacheLock)
             {
-                PythonTestRunnerKind cached;
-                if (_cache.TryGetValue(key, out cached))
+                if (_cache.TryGetValue(key, out PythonTestRunnerKind cached))
                     return cached;
             }
 

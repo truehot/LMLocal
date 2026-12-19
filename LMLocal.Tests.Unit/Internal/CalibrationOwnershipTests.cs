@@ -33,6 +33,7 @@ namespace LMLocal.Tests.Unit
             _processor
                 .Setup(p => p.ProcessStreamAsync(
                     It.IsAny<Stream>(),
+                    It.IsAny<ISseParser>(),
                     It.IsAny<CancellationToken>(),
                     It.IsAny<System.Func<TextStreamChunk, TokenGenerationStats, Task>>(),
                     It.IsAny<int>()))
@@ -73,6 +74,7 @@ namespace LMLocal.Tests.Unit
             _processor
                 .Setup(p => p.ProcessStreamAsync(
                     It.IsAny<Stream>(),
+                    It.IsAny<ISseParser>(),
                     It.IsAny<CancellationToken>(),
                     It.IsAny<System.Func<TextStreamChunk, TokenGenerationStats, Task>>(),
                     It.IsAny<int>()))
@@ -97,12 +99,15 @@ namespace LMLocal.Tests.Unit
             return calibration;
         }
 
-        private async Task RunChatRoundAsync(ContextCalibration calibration, string modelId)
+        private async Task RunChatRoundAsync(ContextCalibration calibration, string modelId, string provider = null, int? providerId = null)
         {
             var history = new Mock<IChatHistoryManager>();
             history.Setup(h => h.BuildUserMessagesWithHistory(It.IsAny<string>())).Returns(OnePrompt());
 
-            var service = new ChatStreamService(CreateRoundService(CreateClient()), history.Object, calibration);
+            var settings = new Mock<ISettingsManager>();
+            settings.Setup(s => s.Current).Returns(new AppSettings { Provider = provider, ProviderId = providerId });
+
+            var service = new ChatStreamService(CreateRoundService(CreateClient()), history.Object, calibration, settings.Object);
 
             await service.GenerateStreamAsync(
                 new GenerateStreamContext { Prompt = "prompt", ModelId = modelId },
@@ -110,6 +115,28 @@ namespace LMLocal.Tests.Unit
                 (chunk, stats) => Task.CompletedTask,
                 completion => Task.CompletedTask,
                 CancellationToken.None);
+        }
+
+        private void ReturnUsage(int promptTokens, int completionTokens, string finishReason)
+        {
+            _processor
+                .Setup(p => p.ProcessStreamAsync(
+                    It.IsAny<Stream>(),
+                    It.IsAny<ISseParser>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<System.Func<TextStreamChunk, TokenGenerationStats, Task>>(),
+                    It.IsAny<int>()))
+                .ReturnsAsync(new StreamCompletionResult
+                {
+                    ContentResponse = "",
+                    FinishReason = finishReason,
+                    TokenUsage = new TokenUsageMetadata
+                    {
+                        PromptTokens = promptTokens,
+                        CompletionTokens = completionTokens,
+                        TotalTokens = promptTokens + completionTokens
+                    }
+                });
         }
 
         [Test]
@@ -163,6 +190,67 @@ namespace LMLocal.Tests.Unit
                 "a different tokenizer must not inherit the coefficient");
             Assert.That(calibration.ErrorContextLength, Is.Null,
                 "nor a window measured with the previous model");
+        }
+
+        [Test]
+        public async Task ChatRound_SameModelAnotherProvider_ResetsTheCoefficient()
+        {
+            var calibration = SeededForChat();
+
+            await RunChatRoundAsync(calibration, ChatModel, provider: "openai");
+
+            Assert.That(calibration.Factor, Is.EqualTo(1.0),
+                "the same model id served by another provider is another tokenizer and another window");
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public async Task ChatRound_TwoLengthStops_RevealTheWindow()
+        {
+            var calibration = new ContextCalibration();
+            calibration.ResetForModel(ChatModel);
+
+            ReturnUsage(6000, 2000, "length");
+            await RunChatRoundAsync(calibration, ChatModel);
+
+            ReturnUsage(6500, 1500, "length");
+            await RunChatRoundAsync(calibration, ChatModel);
+
+            Assert.That(calibration.ErrorContextLength, Is.EqualTo(8000),
+                "the chat round must report a length stop, so two stops whose total did not grow despite a larger prompt give the window");
+            Assert.That(calibration.Factor, Is.EqualTo(ContextCalibration.MaxFactor),
+                "a length stop must calibrate the estimator as well");
+        }
+
+        [Test]
+        public async Task SubAgentRound_LengthStop_LeavesTheChatCalibrationUntouched()
+        {
+            var calibration = SeededForChat();
+            ReturnUsage(6000, 2000, "length");
+
+            var history = new Mock<IChatHistoryManager>();
+            history.Setup(h => h.BuildUserMessagesWithHistory(It.IsAny<string>())).Returns(OnePrompt());
+
+            var service = CreateRoundService(CreateClient());
+            await service.RunAsync(
+                new StreamRoundRequest
+                {
+                    History = history.Object,
+                    Prompt = "subagent prompt",
+                    ModelId = SubAgentModel
+                },
+                CancellationToken.None);
+            await service.RunAsync(
+                new StreamRoundRequest
+                {
+                    History = history.Object,
+                    Prompt = "subagent prompt",
+                    ModelId = SubAgentModel
+                },
+                CancellationToken.None);
+
+            Assert.That(calibration.ErrorContextLength, Is.EqualTo(8192),
+                "a subagent round has no calibration and must not change the window of the chat");
         }
     }
 }

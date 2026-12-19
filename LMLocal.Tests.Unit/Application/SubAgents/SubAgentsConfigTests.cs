@@ -198,6 +198,94 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
+        public void ApplyDefaults_OwnProviderType_RootKeyNotInherited()
+        {
+            var cfg = Parse(@"{
+                ""providerType"": ""openai"",
+                ""customBaseUrl"": ""https://api.openai.com/"",
+                ""customApiKey"": ""root-key"",
+                ""model"": ""root-model"",
+                ""agents"": [
+                    { ""id"": ""a"", ""description"": ""d"", ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""own-model"" }
+                ]
+            }");
+
+            cfg.ApplyDefaults();
+
+            var agent = cfg.Agents[0];
+            Assert.That(agent.OwnProvider, Is.True);
+            Assert.That(agent.ProviderType, Is.EqualTo("lmstudio"));
+            Assert.That(agent.CustomBaseUrl, Is.EqualTo("http://localhost:1234"));
+            Assert.That(agent.CustomApiKey, Is.Null);
+            Assert.That(agent.Model, Is.EqualTo("own-model"));
+        }
+
+        [Test]
+        public void ApplyDefaults_OwnProviderType_RootModelAndUrlNotInherited_ValidationFails()
+        {
+            var cfg = Parse(@"{
+                ""customBaseUrl"": ""https://api.openai.com/"",
+                ""model"": ""root-model"",
+                ""agents"": [
+                    { ""id"": ""a"", ""description"": ""d"", ""providerType"": ""lmstudio"" }
+                ]
+            }");
+
+            cfg.ApplyDefaults();
+
+            Assert.That(cfg.Agents[0].CustomBaseUrl, Is.Null);
+            Assert.That(cfg.Agents[0].Model, Is.Null);
+
+            var errors = cfg.Validate();
+            Assert.That(errors.Any(e => e.Contains("'model' is required")), Is.True);
+            Assert.That(errors.Any(e => e.Contains("'customBaseUrl' is required")), Is.True);
+        }
+
+        [Test]
+        public void ApplyDefaults_NoProviderType_InheritsRoot()
+        {
+            var cfg = Parse(@"{
+                ""providerType"": ""openai"",
+                ""customBaseUrl"": ""https://api.openai.com/"",
+                ""customApiKey"": ""root-key"",
+                ""model"": ""root-model"",
+                ""agents"": [
+                    { ""id"": ""a"", ""description"": ""d"" }
+                ]
+            }");
+
+            cfg.ApplyDefaults();
+
+            var agent = cfg.Agents[0];
+            Assert.That(agent.OwnProvider, Is.False);
+            Assert.That(agent.ProviderType, Is.EqualTo("openai"));
+            Assert.That(agent.CustomBaseUrl, Is.EqualTo("https://api.openai.com/"));
+            Assert.That(agent.CustomApiKey, Is.EqualTo("root-key"));
+            Assert.That(agent.Model, Is.EqualTo("root-model"));
+        }
+
+        [Test]
+        public void ApplyDefaults_Twice_OwnProviderUnchanged()
+        {
+            var cfg = Parse(@"{
+                ""model"": ""root-model"",
+                ""customBaseUrl"": ""https://api.openai.com/"",
+                ""agents"": [
+                    { ""id"": ""shared"", ""description"": ""d"" },
+                    { ""id"": ""own"", ""description"": ""d"", ""providerType"": ""lmstudio"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""m"" }
+                ]
+            }");
+
+            cfg.ApplyDefaults();
+            cfg.ApplyDefaults();
+
+            Assert.That(cfg.Agents[0].OwnProvider, Is.False);
+            Assert.That(cfg.Agents[0].ProviderType, Is.EqualTo("lmstudio"));
+            Assert.That(cfg.Agents[1].OwnProvider, Is.True);
+            Assert.That(cfg.Agents[1].Model, Is.EqualTo("m"));
+        }
+
+        [Test]
         public void ApplyDefaults_MissingNumericFields_FilledFromRoot()
         {
             var cfg = Parse(@"{
@@ -1528,7 +1616,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
-        public async Task GetAsync_AgentWithoutBaseUrl_UsesRootAndValidates()
+        public async Task GetAsync_AgentWithoutOwnProvider_UsesRootUrlAndValidates()
         {
             var (manager, fs, path) = CreateManager();
             string json = @"{
@@ -1537,8 +1625,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
                     {
                         ""id"": ""a"",
                         ""description"": ""d"",
-                        ""model"": ""m"",
-                        ""providerType"": ""ollama""
+                        ""model"": ""m""
                     }
                 ]
             }";
@@ -1547,7 +1634,8 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var cfg = await manager.GetAsync();
 
             Assert.That(manager.LastErrors, Is.Empty);
-            Assert.That(cfg.Agents[0].ProviderType, Is.EqualTo("ollama"));
+            Assert.That(cfg.Agents[0].OwnProvider, Is.False);
+            Assert.That(cfg.Agents[0].ProviderType, Is.EqualTo("lmstudio"));
             Assert.That(cfg.Agents[0].CustomBaseUrl, Is.EqualTo("http://localhost:1234"));
         }
 

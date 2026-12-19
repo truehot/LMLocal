@@ -38,7 +38,7 @@ namespace LMLocal.Application.Usage
 
                 case ChatSessionState.Error:
                     var last = results != null && results.Count > 0 ? results[results.Count - 1] : null;
-                    string finishReason = last != null ? last.FinishReason : null;
+                    string finishReason = last?.FinishReason;
 
                     if (IsIncompleteFinish(finishReason))
                     {

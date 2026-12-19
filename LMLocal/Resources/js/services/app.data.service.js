@@ -331,6 +331,10 @@ class AppDataService {
         return await bridgeClient.browseScriptsFolderAsync(currentPath);
     }
 
+    async listScriptsAsync(folder) {
+        return await bridgeClient.listScriptsAsync(folder);
+    }
+
     async getProvidersAsync() {
         providersStore.setState({
             loading: true,

@@ -35,7 +35,7 @@ namespace System
 
         public bool Equals(Range other) => Start.Equals(other.Start) && End.Equals(other.End);
 
-        public override bool Equals(object value) => value is Range && Equals((Range)value);
+        public override bool Equals(object value) => value is Range other && Equals(other);
 
         public override int GetHashCode() => (Start.GetHashCode() * 397) ^ End.GetHashCode();
 

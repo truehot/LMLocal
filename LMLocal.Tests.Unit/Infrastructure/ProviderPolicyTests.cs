@@ -26,5 +26,18 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             Assert.That(new ProviderPolicy().RequiresStrictRoleAlternation(providerName), Is.EqualTo(expected));
         }
+
+        [TestCase("openairesponses", "low")]
+        [TestCase("OpenAiResponses", "low")]
+        [TestCase("openai", "none")]
+        [TestCase("lmstudio", "none")]
+        [TestCase("deepseek", "none")]
+        [TestCase("unknown-provider", "none")]
+        [TestCase("", "none")]
+        [TestCase(null, "none")]
+        public void GetSummaryReasoningEffort_LowOnlyForResponses(string providerName, string expected)
+        {
+            Assert.That(new ProviderPolicy().GetSummaryReasoningEffort(providerName), Is.EqualTo(expected));
+        }
     }
 }

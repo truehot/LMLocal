@@ -276,13 +276,12 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var toolQueueProvider = new Mock<IToolQueueProvider>();
             toolQueueProvider.Setup(p => p.GetMainQueue()).Returns(ToolQueue.Main(new List<ToolDefinition>()));
 
-            return new OpenApiAdapter(
+            return OpenApiAdapterTestFactory.Create(
                 _wrapper,
                 _settingsManager.Object,
-                new ApiRequestBuilder(_settingsManager.Object, toolQueueProvider.Object),
-                new Mock<ITemporaryHttpClientFactory>().Object,
-                _providersConfigManager.Object,
-                _chatPersistenceService.Object);
+                toolQueueProvider: toolQueueProvider.Object,
+                providersConfigManager: _providersConfigManager.Object,
+                chatPersistenceService: _chatPersistenceService.Object);
         }
 
         private void SetProviders(ProvidersConfigFile config)

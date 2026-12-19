@@ -97,7 +97,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>(), Mock.Of<IFileSystem>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
-                Is.EqualTo(new[] { "text", "group_by", "extension_filter", "path", "page_token", "max_results", "texts" }));
+                Is.EqualTo(new[] { "text", "group_by", "extension_filter", "path", "page_token", "max_results", "texts", "context_lines" }));
         }
 
         [Test]

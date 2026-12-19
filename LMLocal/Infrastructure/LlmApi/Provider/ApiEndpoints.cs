@@ -21,6 +21,21 @@ namespace LMLocal.Infrastructure.LlmApi.Provider
         public const string ChatCompletions = "/v1/chat/completions";
 
         /// <summary>
+        /// OpenAI Responses API endpoint.
+        /// </summary>
+        public const string Responses = "/v1/responses";
+
+        /// <summary>
+        /// Anthropic Messages API endpoint.
+        /// </summary>
+        public const string Messages = "/v1/messages";
+
+        /// <summary>
+        /// Anthropic - specific endpoint for listing models; without the limit only 20 models come back.
+        /// </summary>
+        public const string AnthropicListModels = "/v1/models?limit=1000";
+
+        /// <summary>
         /// Ollama - specific endpoint for listing running models.
         /// </summary>
         public const string OllamaRunningModels = "/api/ps";

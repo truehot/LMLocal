@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -261,6 +262,7 @@ namespace LMLocal.Application.ChatSessionStream
                 {
                     result = await processor.ProcessStreamAsync(
                         streaming.Stream,
+                        streaming.Parser,
                         linkedCts.Token,
                         request.OnChunk,
                         _settingsManager.BatchIntervalMs).ConfigureAwait(false);
@@ -269,7 +271,13 @@ namespace LMLocal.Application.ChatSessionStream
                         result.ReasoningEchoChars = streaming.ReasoningEchoChars;
                 }
 
-                request.Calibration?.RecordSuccessfulRound(result?.TokenUsage?.PromptTokens, envelopeEstimate);
+                if (request.Calibration != null)
+                {
+                    if (IsLengthStopResult(result))
+                        request.Calibration.RecordLengthStop(result.TokenUsage?.PromptTokens, result.TokenUsage?.CompletionTokens, modelContext.MaxOutputTokens, envelopeEstimate);
+                    else
+                        request.Calibration.RecordSuccessfulRound(result?.TokenUsage?.PromptTokens, envelopeEstimate);
+                }
 
                 var classified = ClassifyAndCommit(history, result, request.ModelId);
                 classified.EnvelopeEstimate = envelopeEstimate;
@@ -432,8 +440,15 @@ namespace LMLocal.Application.ChatSessionStream
         /// </summary>
         private static StreamRoundResult ClassifyAndCommit(IChatHistoryManager history, StreamCompletionResult result, string modelId)
         {
-            // Reasoning goes with the assistant message this round commits (if any); a round without a commit leaves none behind.
-            history.SetNextAssistantReasoning(result.WasCancelled || !string.IsNullOrEmpty(result.ErrorMessage) ? null : result.Reasoning);
+            // Reasoning and provider state go with the assistant message this round commits (if any); a round without a commit leaves none behind.
+            bool roundFailed = result.WasCancelled || !string.IsNullOrEmpty(result.ErrorMessage);
+            bool providerStateUsable = !roundFailed
+                && !IsGenerationIncomplete(result.FinishReason)
+                && result.ToolCalls?.Any(call => call?.IsInvalid == true) != true;
+
+            history.SetNextAssistantMetadata(
+                roundFailed ? null : result.Reasoning,
+                providerStateUsable ? result.ProviderState : null);
 
             if (result.WasCancelled)
             {
@@ -453,6 +468,7 @@ namespace LMLocal.Application.ChatSessionStream
                     : "\n\nResponse truncated — token limit reached.";
 
                 history.AddAssistantMessage(result.ContentResponse, null, modelId);
+                result.PartialAnswerCommitted = !string.IsNullOrWhiteSpace(result.ContentResponse);
                 return new StreamRoundResult { Outcome = StreamRoundOutcome.Incomplete, Stream = result };
             }
 
@@ -465,6 +481,17 @@ namespace LMLocal.Application.ChatSessionStream
 
             history.AddAssistantMessage(result.ContentResponse, result.ToolCalls, modelId);
             return new StreamRoundResult { Outcome = StreamRoundOutcome.Completed, Stream = result };
+        }
+
+        /// <summary>
+        /// True when the round ended on a length stop the provider accepted, which is the only outcome that may reveal the window.
+        /// </summary>
+        private static bool IsLengthStopResult(StreamCompletionResult result)
+        {
+            return result != null
+                   && !result.WasCancelled
+                   && string.IsNullOrEmpty(result.ErrorMessage)
+                   && string.Equals(result.FinishReason?.Trim(), "length", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

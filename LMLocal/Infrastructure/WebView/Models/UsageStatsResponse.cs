@@ -572,6 +572,9 @@ namespace LMLocal.Infrastructure.WebView.Models
                 case "openai":
                     return "OpenAI";
 
+                case "openairesponses":
+                    return "OpenAI Responses";
+
                 case "azureopenai":
                 case "azure":
                     return "Azure OpenAI";
@@ -580,6 +583,7 @@ namespace LMLocal.Infrastructure.WebView.Models
                     return "DeepSeek";
 
                 case "anthropic":
+                case "anthropicmessages":
                     return "Anthropic";
 
                 case "gemini":

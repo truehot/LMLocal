@@ -42,7 +42,7 @@ namespace LMLocal.Tests.Unit
             var activeModelContext = new ActiveModelContext();
             _mockProcessor = new Mock<IStreamProcessor>();
             // Ensure the processor returns a non-null completion result to avoid NullReference during awaits in service code
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<System.IO.Stream>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<System.IO.Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "", StopReason = StreamStopReason.Completed });
 
             _mockFactory = new Mock<IStreamProcessorFactory>();
@@ -54,7 +54,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(new ModelsConfigFile { Models = new List<ModelDefinition>() });
 
             var roundService = new StreamingRoundService(_clientMock.Object, _settingsMock.Object, _mockFactory.Object, _modelsConfigMock.Object);
-            _service = new ChatStreamService(roundService, _historyMock.Object, new ContextCalibration());
+            _service = new ChatStreamService(roundService, _historyMock.Object, new ContextCalibration(), _settingsMock.Object);
         }
 
 
@@ -122,11 +122,11 @@ namespace LMLocal.Tests.Unit
             public Task<StreamingResponse> SendChatStreamingAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken)
                 => SendChatStreamingAsync(messageContext, modelContext, cancellationToken);
 
-            public Task<SendChatResponse> SendChatAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken)
-                => Task.FromResult<SendChatResponse>(null);
+            public Task<ChatCompletionResult> SendChatAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken)
+                => Task.FromResult<ChatCompletionResult>(null);
 
-            public Task<SendChatResponse> SendChatAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken)
-                => Task.FromResult<SendChatResponse>(null);
+            public Task<ChatCompletionResult> SendChatAsync(MessageContext messageContext, ModelContext modelContext, ProviderContext provider, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken)
+                => Task.FromResult<ChatCompletionResult>(null);
 
             public Task<string> SendCompletionAsync(CompletionContext context, CancellationToken cancellationToken)
                 => Task.FromResult(string.Empty);
@@ -138,14 +138,15 @@ namespace LMLocal.Tests.Unit
             public void AddAssistantMessage(string text, IReadOnlyList<ToolCallRecord> toolCalls, string modelId = null) { }
             public void Clear() { }
             public IReadOnlyList<ChatMessage> GetHistoryCopy() => new List<ChatMessage>();
-            public Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize) => Task.FromResult(true);
+            public Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize, string summaryModelId) => Task.FromResult(true);
+            public bool ReplaceHistoryInMemory(IReadOnlyList<ChatMessage> messages, int expectedSize) => true;
             public List<ChatMessage> BuildUserMessagesWithHistory(string additionalSystemPrompt = null) => new List<ChatMessage>();
             public void AddToolExecutionResultMessages(IEnumerable<ChatMessage> messages) { }
             public Task<List<ChatMessage>> LoadLastSessionAsync() => Task.FromResult(new List<ChatMessage>());
             public void EnsureHistoryNormalized() { }
             public void SetPendingAssistant(string text, IReadOnlyList<ToolCallRecord> toolCalls, string modelId = null) { }
             public void DiscardPendingAssistant() { }
-            public void SetNextAssistantReasoning(string reasoning) { }
+            public void SetNextAssistantMetadata(string reasoning, ProviderState providerState) { }
             public void DiscardLastAssistantFromFailedRound() { }
             public Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages) => Task.FromResult(true);
             public Task<TruncateLastExchangeOutcome> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null) => Task.FromResult(TruncateLastExchangeOutcome.Replaced);
@@ -162,20 +163,16 @@ namespace LMLocal.Tests.Unit
             public void EnsureProjectInstructions(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) { }
 
             public LMLocal.Application.Abstractions.Ports.ProjectInstructions GetProjectInstructionsInfo(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) => null;
-
-            public void ReplaceHistoryInMemory(IEnumerable<ChatMessage> messages)
-            {
-                throw new NotImplementedException();
-            }
         }
 
         private class DummyCompactor : IHistoryCompactor
         {
-            public Task CompactIfNeededAsync(string modelId, CancellationToken token) => Task.CompletedTask;
-            public bool NeedsCompaction() => false;
+            public Task<AfterAnswerCompaction> PrepareAfterAnswerAsync(string modelId, CancellationToken ct) => Task.FromResult<AfterAnswerCompaction>(null);
+            public Task<SummaryResult> CompactAfterAnswerAsync(AfterAnswerCompaction plan, CancellationToken ct) => Task.FromResult<SummaryResult>(null);
             public bool IsCompactionEnabled() => false;
+            public int? GetKnownContext() => null;
             public Task<(CompactionOutcome Outcome, IReadOnlyList<ChatMessage> Messages)> CompactForcedAsync(string modelId, int attempt, CancellationToken ct) => Task.FromResult((CompactionOutcome.NothingChanged, (IReadOnlyList<ChatMessage>)null));
-            public Task<string> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct) => Task.FromResult<string>(null);
+            public Task<SummaryResult> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct) => Task.FromResult<SummaryResult>(null);
         }
 
         [Test]
@@ -192,7 +189,7 @@ namespace LMLocal.Tests.Unit
 
             var mockProcessor = new Mock<IStreamProcessor>();
             // Ensure the processor returns a non-null completion result to avoid NullReference during awaits in service code
-            mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<System.IO.Stream>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
+            mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<System.IO.Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(), It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "", StopReason = StreamStopReason.Completed });
 
             var mockFactory = new Mock<IStreamProcessorFactory>();
@@ -204,7 +201,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(new ModelsConfigFile { Models = new List<ModelDefinition>() });
 
             var roundService = new StreamingRoundService(client, settingsMock.Object, mockFactory.Object, modelsConfigMock.Object);
-            var svc = new ChatStreamService(roundService, history, new ContextCalibration());
+            var svc = new ChatStreamService(roundService, history, new ContextCalibration(), settingsMock.Object);
 
             var context = new GenerateStreamContext
             {
@@ -243,7 +240,6 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(streamingResponse);
 
             _historyMock.Setup(h => h.AddUserMessage(It.IsAny<string>(), null, null, null, null));
-            _compactorMock.Setup(c => c.CompactIfNeededAsync(It.IsAny<string>(), CancellationToken.None)).Returns(Task.CompletedTask);
 
             Task onChunk(TextStreamChunk chunk, TokenGenerationStats t) => Task.CompletedTask;
 
@@ -320,7 +316,7 @@ namespace LMLocal.Tests.Unit
             {
                 new ToolCallRecord { CallId = "c1", FunctionName = "find", ArgumentsJson = "{}" }
             };
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "using tool", ToolCalls = toolCalls.AsReadOnly() });
 
@@ -368,7 +364,7 @@ namespace LMLocal.Tests.Unit
                     ExtraContentJson = "{\"google\":{\"thought_signature\":\"sigA\"}}"
                 }
             };
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "using tool", ToolCalls = toolCalls.AsReadOnly() });
 
@@ -401,7 +397,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(streamingResponse);
 
             // Processor returns StopReason = StreamStopReason.Cancelled — simulating user hitting Stop
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult
                 {
@@ -457,7 +453,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(streamingResponse);
 
             // Processor returns ErrorMessage — simulating SSE error event
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult
                 {
@@ -510,7 +506,7 @@ namespace LMLocal.Tests.Unit
                 .ReturnsAsync(streamingResponse);
 
             // Processor returns an incomplete generation ("length") with tool calls that must NOT be scheduled
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult
                 {
@@ -617,7 +613,7 @@ namespace LMLocal.Tests.Unit
             _clientMock.Setup(c => c.SendChatStreamingAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(streamingResponse);
 
-            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>(),
+            _mockProcessor.Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
                     It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
                 .ReturnsAsync(new StreamCompletionResult { ContentResponse = "final answer", FinishReason = "stop" });
 
@@ -632,6 +628,133 @@ namespace LMLocal.Tests.Unit
                     It.IsAny<IReadOnlyList<ToolCallRecord>>(),
                     "qwen-7b"),
                 Times.Once);
+        }
+
+        private ProviderState RunRoundAndCaptureProviderState(StreamCompletionResult streamResult)
+        {
+            ProviderState captured = new ProviderState("not-called", null);
+            _historyMock.Setup(h => h.BuildUserMessagesWithHistory(It.IsAny<string>())).Returns(new List<ChatMessage>());
+            _historyMock
+                .Setup(h => h.SetNextAssistantMetadata(It.IsAny<string>(), It.IsAny<ProviderState>()))
+                .Callback<string, ProviderState>((reasoning, state) => captured = state);
+
+            var streamingResponse = new StreamingResponse(
+                new MemoryStream(),
+                new System.Net.Http.HttpResponseMessage(),
+                new System.Net.Http.HttpRequestMessage(),
+                new System.Net.Http.StringContent(string.Empty));
+            _clientMock
+                .Setup(c => c.SendChatStreamingAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(streamingResponse);
+
+            _mockProcessor
+                .Setup(p => p.ProcessStreamAsync(It.IsAny<Stream>(), It.IsAny<ISseParser>(), It.IsAny<CancellationToken>(),
+                    It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(), It.IsAny<int>()))
+                .ReturnsAsync(streamResult);
+
+            _service.GenerateStreamAsync(
+                    new GenerateStreamContext { Prompt = "hi", ModelId = null },
+                    null,
+                    (chunk, stats) => Task.CompletedTask,
+                    completion => Task.CompletedTask,
+                    CancellationToken.None)
+                .GetAwaiter().GetResult();
+
+            return captured;
+        }
+
+        private static ProviderState CreateProviderState()
+        {
+            return new ProviderState("source", "[{\"type\":\"message\"}]");
+        }
+
+        [Test]
+        public void GenerateStreamAsync_CompletedRound_PassesProviderStateToHistory()
+        {
+            var state = CreateProviderState();
+
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                ContentResponse = "answer",
+                FinishReason = "stop",
+                ProviderState = state
+            });
+
+            Assert.That(captured, Is.SameAs(state));
+        }
+
+        [Test]
+        public void GenerateStreamAsync_ToolCallRound_PassesProviderStateToHistory()
+        {
+            var state = CreateProviderState();
+
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                FinishReason = "tool_calls",
+                ProviderState = state,
+                ToolCalls = new List<ToolCallRecord>
+                {
+                    new ToolCallRecord { CallId = "c1", FunctionName = "find", ArgumentsJson = "{}" }
+                }.AsReadOnly()
+            });
+
+            Assert.That(captured, Is.SameAs(state));
+        }
+
+        [Test]
+        public void GenerateStreamAsync_Cancelled_DoesNotKeepProviderState()
+        {
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                ContentResponse = "partial",
+                StopReason = StreamStopReason.Cancelled,
+                ProviderState = CreateProviderState()
+            });
+
+            Assert.That(captured, Is.Null);
+        }
+
+        [Test]
+        public void GenerateStreamAsync_Error_DoesNotKeepProviderState()
+        {
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                ContentResponse = "partial",
+                ErrorMessage = "boom",
+                StopReason = StreamStopReason.Error,
+                ProviderState = CreateProviderState()
+            });
+
+            Assert.That(captured, Is.Null);
+        }
+
+        [Test]
+        public void GenerateStreamAsync_Truncated_DoesNotKeepProviderState()
+        {
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                ContentResponse = "partial",
+                FinishReason = "length",
+                ProviderState = CreateProviderState()
+            });
+
+            Assert.That(captured, Is.Null);
+        }
+
+        [Test]
+        public void GenerateStreamAsync_InvalidToolCall_DoesNotKeepProviderState()
+        {
+            var captured = RunRoundAndCaptureProviderState(new StreamCompletionResult
+            {
+                FinishReason = "tool_calls",
+                ProviderState = CreateProviderState(),
+                ToolCalls = new List<ToolCallRecord>
+                {
+                    new ToolCallRecord { CallId = "c1", FunctionName = "find", ArgumentsJson = "{}", IsInvalid = true }
+                }.AsReadOnly()
+            });
+
+            Assert.That(captured, Is.Null);
         }
     }
 }

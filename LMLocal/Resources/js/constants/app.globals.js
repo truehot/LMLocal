@@ -57,6 +57,8 @@ export const UIText = Object.freeze({
     STATUS_RESPONDING: 'Tool result ready',
     STATUS_STEPPING: 'SubAgent working',
     STATUS_STOPPING: 'Stopping',
+    TEXT_SUMMARIZE_FAILED: 'Could not summarize the conversation. The history is unchanged.',
+    TEXT_SUMMARY_NOT_SHOWN: 'The conversation was summarized, but the summary could not be shown.',
     STATUS_RATE_LIMIT_WAIT: 'Rate limited — retrying, attempt {attempt}/{max} ({seconds}s)',
     STATUS_STREAMING: 'Generating',
     STATUS_THINKING: 'Reasoning',
@@ -110,6 +112,7 @@ export const UIText = Object.freeze({
     TEXT_TOKENS: 'tokens',
     TEXT_TOKENS_PER_SECOND: 't/s',
     TEXT_TOKENS_CACHED: 'cached',
+    TEXT_HISTORY_SUMMARIZED: 'History summarized',
     TEXT_TIME_SECONDS: 's',
     TEXT_TIME_MINUTES: 'm',
     TEXT_TIME_HOURS: 'h',
@@ -216,4 +219,6 @@ export const Icons = Object.freeze({
     EDIT: `<svg class="btn-icon" width="14" height="14" viewBox="-2.5 -2.5 21 21" fill="currentColor"><path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325z"/></svg>`,
     REMOVE: `<svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
     RESTORE: `<svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>`,
+    PLUG: `<svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 22 6.5 17.5"/><path d="M17.5 6.5 22 2"/><path d="M7.8 18.8a2.4 2.4 0 0 0 3.4 0L15 15 9 9l-3.8 3.8a2.4 2.4 0 0 0 0 3.4Z"/><path d="M9 9 15 15l3.8-3.8a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>`,
+    UNPLUG: `<svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>`,
 });

@@ -85,7 +85,8 @@ class BridgeClient {
     }
 
     async summarizeAndCompactAsync(modelId) {
-        return await this._callHost("SummarizeAndCompactAsync", modelId);
+        const res = await this._callHost("SummarizeAndCompactAsync", modelId);
+        return JSON.parse(res);
     }
 
 
@@ -295,6 +296,11 @@ class BridgeClient {
 
     async browseScriptsFolderAsync(currentPath) {
         return await this._callScripts("BrowseScriptFolderAsync", currentPath || "");
+    }
+
+    /** Always passes a string, as the other host calls do; an empty folder is Off. */
+    async listScriptsAsync(folder) {
+        return await this._callScripts("ListScriptsAsync", String(folder ?? ""));
     }
 
     _getProvidersHost() {

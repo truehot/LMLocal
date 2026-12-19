@@ -553,6 +553,97 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(paths, Does.Not.Contain("all:LMLocalChat/WebViewData/Cookies"));
         }
 
+        [Test]
+        public void Handle_CancelledDuringTheSkip_ClosesTheFileAtOnce()
+        {
+            string path = Path.Combine(_solution, "big.txt");
+            using (var stop = new System.Threading.CancellationTokenSource())
+            {
+                int checks = 0;
+                bool cancelledDuringTheSkip = false;
+                _broker.ReadCheckpoint = () =>
+                {
+                    if (++checks == 2)
+                    {
+                        cancelledDuringTheSkip = true;
+                        stop.Cancel();
+                    }
+                };
+                var call = new ScriptCallMessage { Id = 1, Call = "solution.read_lines", Arguments = new List<string> { "big.txt", "2048", "10" } };
+
+                Assert.Throws<OperationCanceledException>(() => _broker.Handle(call, stop.Token));
+
+                Assert.That(cancelledDuringTheSkip, Is.True, "the cancellation happened at the checkpoint of the skip, after the file was opened");
+                AssertFileIsFree(path);
+
+                _broker.ReadCheckpoint = null;
+                ScriptReplyMessage next = Call("solution.read_lines", "big.txt", "0", "5");
+                Assert.That(next.Ok, Is.True, next.Error);
+            }
+        }
+
+        [Test]
+        public void Handle_CancelledWhileReadingAPage_ClosesTheFileAtOnce()
+        {
+            string path = Path.Combine(_solution, "big.txt");
+            using (var stop = new System.Threading.CancellationTokenSource())
+            {
+                int checks = 0;
+                _broker.ReadCheckpoint = () =>
+                {
+                    if (++checks == 2)
+                        stop.Cancel();
+                };
+                var call = new ScriptCallMessage { Id = 1, Call = "solution.read_lines", Arguments = new List<string> { "big.txt", "0", "1000" } };
+
+                Assert.Throws<OperationCanceledException>(() => _broker.Handle(call, stop.Token));
+
+                Assert.That(checks, Is.GreaterThanOrEqualTo(2), "the page read reached its checkpoint after the file was opened");
+                AssertFileIsFree(path);
+
+                _broker.ReadCheckpoint = null;
+                ScriptReplyMessage next = Call("solution.read_lines", "big.txt", "0", "10");
+                Assert.That(next.Ok, Is.True, next.Error);
+                Assert.That(next.Lines[0], Is.EqualTo("line 1"), "the cancelled read left no cursor behind");
+            }
+        }
+
+        [Test]
+        public void ReadLines_FailureAfterTheCursorWasRegistered_ClosesTheFileAtOnce()
+        {
+            string path = Path.Combine(_solution, "big.txt");
+            _broker.Dispose();
+            _broker = CreateBroker(maxTransferBytes: 100);
+
+            ScriptReplyMessage first = Call("solution.read_lines", "big.txt", "0", "5");
+            Assert.That(first.Ok, Is.True, first.Error);
+
+            ScriptReplyMessage second = Call("solution.read_lines", "big.txt", "5", "100");
+            Assert.That(second.Ok, Is.False);
+            Assert.That(second.Error, Does.Contain("limit"));
+
+            AssertFileIsFree(path);
+        }
+
+        [Test]
+        public void FindTailStart_CancelledToken_EndsTheRead()
+        {
+            using (var stream = new MemoryStream(new byte[200 * 1024]))
+            using (var stop = new System.Threading.CancellationTokenSource())
+            {
+                stop.Cancel();
+
+                Assert.Throws<OperationCanceledException>(() => ScriptBroker.FindTailStart(stream, 2, stop.Token));
+            }
+        }
+
+        private static void AssertFileIsFree(string path)
+        {
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+            }
+        }
+
         private static void CreateJunction(string link, string target)
         {
             var info = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")

@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Newtonsoft.Json;
 
-namespace LMLocal.Infrastructure.LlmApi.Responses
+namespace LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions
 {
     internal class SendChatResponse
     {
@@ -9,10 +9,10 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         public string Id { get; set; }
 
         [JsonProperty("object")]
-        public string Object { get; set; } // Always "chat.completion"
+        public string Object { get; set; }
 
         [JsonProperty("created")]
-        public long Created { get; set; } // Unix timestamp
+        public long Created { get; set; }
 
         [JsonProperty("model")]
         public string Model { get; set; }
@@ -39,7 +39,7 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         public AssistantMessage Message { get; set; }
 
         [JsonProperty("finish_reason")]
-        public string FinishReason { get; set; } // "stop", "length", "tool_calls", "content_filter"
+        public string FinishReason { get; set; }
 
         [JsonProperty("logprobs")]
         public LogprobInfo Logprobs { get; set; }
@@ -48,7 +48,7 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
     internal class AssistantMessage
     {
         [JsonProperty("role")]
-        public string Role { get; set; } // "assistant"
+        public string Role { get; set; }
 
         [JsonProperty("content")]
         public string Content { get; set; }
@@ -63,26 +63,6 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         public AudioResponse Audio { get; set; }
     }
 
-    internal class ToolCall
-    {
-        [JsonProperty("id")]
-        public string Id { get; set; }
-
-        [JsonProperty("type")]
-        public string Type { get; set; } //function or custom
-
-        [JsonProperty("function")]
-        public FunctionCallInfo Function { get; set; }
-    }
-
-    internal class FunctionCallInfo
-    {
-        [JsonProperty("name")]
-        public string Name { get; set; }
-
-        [JsonProperty("arguments")]
-        public string Arguments { get; set; } // JSON string
-    }
     internal class CompletionUsage
     {
         [JsonProperty("prompt_tokens")]
@@ -121,6 +101,7 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         [JsonProperty("accepted_prediction_tokens")]
         public int AcceptedPredictionTokens { get; set; }
     }
+
     internal class LogprobInfo
     {
         [JsonProperty("content")]
@@ -148,7 +129,7 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
         public string Id { get; set; }
 
         [JsonProperty("data")]
-        public string Data { get; set; } // Base64 audio data
+        public string Data { get; set; }
 
         [JsonProperty("transcript")]
         public string Transcript { get; set; }

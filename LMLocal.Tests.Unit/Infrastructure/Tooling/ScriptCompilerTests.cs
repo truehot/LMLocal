@@ -168,6 +168,23 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public void Compile_PrefersNewtonsoftNextToScriptHost()
+        {
+            var compiler = CreateCompiler();
+            RequireScriptHost(compiler);
+
+            string expectedPath = Path.Combine(Path.GetDirectoryName(compiler.ScriptHostAssemblyPath), "Newtonsoft.Json.dll");
+            if (!File.Exists(expectedPath))
+                Assert.Ignore("Newtonsoft.Json.dll was not found next to LMLocal.ScriptHost.exe.");
+
+            string resolved = ScriptCompiler.ResolveNewtonsoftAssemblyPath(compiler.ScriptHostAssemblyPath);
+            Assert.That(resolved, Is.EqualTo(expectedPath).IgnoreCase);
+
+            ScriptCompilationResult result = compiler.Compile("Console.WriteLine(Json.Parse(\"{\\\"a\\\":1}\"));");
+            Assert.That(result.Success, Is.True, Describe(result));
+        }
+
+        [Test]
         public void Compile_TwoCompilations_DoNotShareState()
         {
             var compiler = CreateCompiler();

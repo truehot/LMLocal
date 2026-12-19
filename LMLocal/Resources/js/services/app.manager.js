@@ -7,7 +7,8 @@ import instructionsStore from '@app/store/instructions.store.js';
 import appDataService from '@app/services/app.data.service.js';
 import { startupManager } from '@app/services/startup.manager.js';
 import { createCallback } from '@app/lib/callback.js';
-import { ReplaceLastMode } from '@app/constants/app.globals.js';
+import { ReplaceLastMode, UIText } from '@app/constants/app.globals.js';
+import toast from '@app/lib/toast.js';
 import bridgeClient from '@app/api/bridge.client.js';
 
 /**
@@ -207,7 +208,7 @@ class AppManager {
     }
 
     async performStop(text) {
-        if (!appSelectors.isGenerating(appStore.getState().status)) return;
+        if (!appSelectors.canStop(appStore.getState().status)) return;
 
         appStore.setState({ status: AppStatus.STOPPING });
 
@@ -238,29 +239,41 @@ class AppManager {
 
         appStore.setState({ status: AppStatus.COMPACTING, error: null });
 
+        let result = null;
         try {
-            const ok = await bridgeClient.summarizeAndCompactAsync(modelId);
-            if (!ok) {
-                appStore.setState({
-                    status: AppStatus.IDLE,
-                    roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
-                    accumulatedText: "", accumulatedThoughtText: "",
-                    error: null
-                });
-                return;
-            }
+            result = await bridgeClient.summarizeAndCompactAsync(modelId);
         } catch (error) {
+            console.error("Summarize failed:", error);
+        }
+
+        if (!result || !result.success) {
+            const stoppedByUser = appStore.getState().status === AppStatus.STOPPING;
+
             appStore.setState({
                 status: AppStatus.IDLE,
                 roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
                 accumulatedText: "", accumulatedThoughtText: "",
                 error: null
             });
+
+            if (!stoppedByUser) {
+                toast.show(UIText.TEXT_SUMMARIZE_FAILED, 'error', 3000);
+            }
             return;
         }
 
-        appStore.setState({ status: AppStatus.IDLE });
-        return await this.performClearChat('last-prompt');
+        // The host already wrote the summary as a new session, so its current history is drawn as it is, without carrying the last exchange over again.
+        try {
+            await this._drawCurrentHistory(true, result);
+        } catch (error) {
+            console.error("Drawing the summarized history failed:", error);
+            appStore.setState({
+                status: AppStatus.ERROR,
+                error: UIText.TEXT_SUMMARY_NOT_SHOWN,
+                stoppedByUser: false
+            });
+            toast.show(UIText.TEXT_SUMMARY_NOT_SHOWN, 'error', 3000);
+        }
     }
 
     /**
@@ -288,8 +301,36 @@ class AppManager {
         });
     }
 
+    /**
+     * Draws the history the host currently holds: CLEARING drops the old chat on screen and lasts until the history is loaded, so a new prompt cannot get above it; summaryStats travel with the history when it starts with a summary.
+     */
+    async _drawCurrentHistory(loadHistory, summaryStats = null) {
+        if (appStore.getState().status !== AppStatus.CLEARING) {
+            appStore.setState({
+                status: AppStatus.CLEARING,
+                error: null
+            });
+        }
+
+        this._resetContextMetrics();
+
+        const session = loadHistory ? await appDataService.getCurrentChatHistoryAsync() : null;
+
+        appStore.setState({
+            status: AppStatus.IDLE,
+            roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
+            accumulatedText: "", accumulatedThoughtText: "",
+            error: null
+        });
+
+        if (session && session.hasSession) {
+            await this.onHistoryLoaded.emit(session.messages, summaryStats);
+        }
+    }
+
+    /** Clears the chat; resolves to false when the host kept the history. */
     async performClearChat(action = 'none') {
-        if (appSelectors.isBusy(appStore.getState().status)) return;
+        if (appSelectors.isBusy(appStore.getState().status)) return false;
 
         appStore.setState({
             status: AppStatus.CLEARING,
@@ -297,24 +338,14 @@ class AppManager {
         });
 
         try {
-            await bridgeClient.resetHistoryWithActionAsync(action);
+            const cleared = await bridgeClient.resetHistoryWithActionAsync(action);
+            if (!cleared) throw new Error('The host did not reset the history');
 
-            this._resetContextMetrics();
+            await this._drawCurrentHistory(action !== 'none');
 
-            appStore.setState({
-                status: AppStatus.IDLE,
-                roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
-                accumulatedText: "", accumulatedThoughtText: "",
-                error: null
-            });
-
-            if (action !== 'none') {
-                const session = await appDataService.getCurrentChatHistoryAsync();
-                if (session && session.hasSession) {
-                    await this.onHistoryLoaded.emit(session.messages);
-                }
-            }
+            return true;
         } catch (error) {
+            console.error("Clear chat failed:", error);
             appStore.setState({
                 status: AppStatus.ERROR,
                 error: "Failed to clear chat history",
@@ -322,6 +353,7 @@ class AppManager {
                 accumulatedText: "", accumulatedThoughtText: "",
                 roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0
             });
+            return false;
         }
     }
 
@@ -340,9 +372,9 @@ class AppManager {
             return;
         }
 
-        await this.performClearChat('none');
+        const cleared = await this.performClearChat('none');
 
-        if (!opened) return;
+        if (!cleared || !opened) return;
 
         try {
             const settings = await this.getSettings();

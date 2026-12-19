@@ -1,54 +1,31 @@
 using System.Collections.Generic;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace LMLocal.Infrastructure.Streaming
+namespace LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions
 {
-    /// <summary>
-    /// Parser for Server-Sent Events (SSE) streams from OpenAI-compatible providers.
-    /// Handles JSON tool_calls in delta.tool_calls.
-    /// 
-    /// Returns derived StreamChunk types:
-    /// - TextStreamChunk for content/reasoning/tool arguments
-    /// - ToolCallMetadataChunk for tool metadata
-    /// - CompletionStreamChunk for final data
-    /// </summary>
-    internal class LlmSseParser
+    /// <summary>Parser for Server-Sent Events (SSE) streams from OpenAI-compatible providers, including JSON tool_calls in delta.tool_calls.</summary>
+    internal class ChatCompletionsSseParser : ISseParser
     {
-        private const string DoneMarker = "data: [DONE]";
-        private const string DataPrefix = "data: ";
+        private const string DoneMarker = "[DONE]";
 
-        /// <summary>
-        /// Extracts all completed chunks from an SSE line, including buffered XML tool calls.
-        /// </summary>
+        /// <summary>False: a Chat Completions stream that ends without a completion event still counts as a finished answer.</summary>
+        public bool RequiresCompletion => false;
+
+        /// <summary>Extracts all completed chunks from an SSE line, including parts of tool calls.</summary>
         public List<StreamChunk> ExtractDeltas(string line)
         {
             var chunks = new List<StreamChunk>();
 
-            if (line == DoneMarker)
+            if (SseJson.ReadData(line) == DoneMarker)
             {
                 chunks.Add(new CompletionStreamChunk(finishReason: "stop"));
                 return chunks;
             }
 
-            if (!line.StartsWith(DataPrefix))
-            {
-                return chunks;
-            }
-
-            var dataJson = line.Substring(DataPrefix.Length).Trim();
-            if (string.IsNullOrEmpty(dataJson))
-            {
-                return chunks;
-            }
-
-            JObject json;
-            try
-            {
-                json = JObject.Parse(dataJson);
-            }
-            catch
+            if (!SseJson.TryRead(line, out JObject json))
             {
                 return chunks;
             }
@@ -62,6 +39,12 @@ namespace LMLocal.Infrastructure.Streaming
                 return chunks;
             }
 
+            var errorText = GetStringField(json, "error");
+            if (!string.IsNullOrWhiteSpace(errorText))
+            {
+                chunks.Add(new ErrorStreamChunk(errorText, null, null));
+                return chunks;
+            }
 
             var contentChunks = ExtractStreamContents(json);
             if (contentChunks.Count > 0)

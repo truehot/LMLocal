@@ -891,10 +891,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (location.Length == 0 || rest.Length == 0)
                 return false;
 
-            string file;
-            int lineNumber;
-            int column;
-            if (TrySplitLocation(location, out file, out lineNumber, out column))
+            if (TrySplitLocation(location, out string file, out int lineNumber, out int column))
             {
                 message = new BuildMessage
                 {
@@ -968,14 +965,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (lastSeparator <= 0)
                 return false;
 
-            int last;
-            if (!int.TryParse(text.Substring(lastSeparator + 1), out last))
+            if (!int.TryParse(text.Substring(lastSeparator + 1), out int last))
                 return false;
 
             string head = text.Substring(0, lastSeparator);
             int previousSeparator = head.LastIndexOf(':');
-            int previous;
-            if (previousSeparator > 0 && int.TryParse(head.Substring(previousSeparator + 1), out previous))
+            if (previousSeparator > 0 && int.TryParse(head.Substring(previousSeparator + 1), out int previous))
             {
                 file = head.Substring(0, previousSeparator);
                 lineNumber = previous;

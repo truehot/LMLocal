@@ -88,9 +88,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 return result;
             }
 
-            PythonExecutable python;
-            string locateError;
-            if (!_locator.TryLocate(target.Directory, solutionDir, target.PyProjectPath, out python, out locateError))
+            if (!_locator.TryLocate(target.Directory, solutionDir, target.PyProjectPath, out PythonExecutable python, out string locateError))
             {
                 result.Success = false;
                 result.ErrorMessage = locateError ?? PythonExecutableLocator.MissingPythonError;
@@ -101,8 +99,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 timeout = TimeSpan.FromSeconds(1);
 
             var stopwatch = Stopwatch.StartNew();
-            bool filesTruncated;
-            IReadOnlyList<string> files = CollectSourceFiles(target.Directory, out filesTruncated, _maxCheckedFiles);
+            IReadOnlyList<string> files = CollectSourceFiles(target.Directory, out bool filesTruncated, _maxCheckedFiles);
 
             PythonCompileOutcome compile = await RunCompileAsync(python, files, target, solutionDir, timeout, cancellationToken).ConfigureAwait(false);
             AddMessages(result, compile.Messages, compile.Total);
@@ -117,8 +114,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             TimeSpan remaining = timeout - stopwatch.Elapsed;
             bool ruffRan = false;
-            string ruffPath;
-            if (_locator.TryLocateRuff(python, out ruffPath) && remaining > TimeSpan.FromSeconds(1))
+            if (_locator.TryLocateRuff(python, out string ruffPath) && remaining > TimeSpan.FromSeconds(1))
             {
                 TimeSpan ruffBudget = remaining < RuffTimeout ? remaining : RuffTimeout;
                 PythonRuffOutcome ruff = await RunRuffAsync(ruffPath, target, solutionDir, ruffBudget, cancellationToken).ConfigureAwait(false);
@@ -148,8 +144,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
         /// <summary>Source files of the folder, pruned by the shared exclusion list and virtual environments.</summary>
         internal static IReadOnlyList<string> CollectSourceFiles(string directory)
         {
-            bool unused;
-            return CollectSourceFiles(directory, out unused);
+            return CollectSourceFiles(directory, out _);
         }
 
         /// <summary>Source files of the folder up to <see cref="MaxCheckedFiles"/>; sets <paramref name="truncated"/> when more exist.</summary>
@@ -252,8 +247,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 return outcome;
             }
 
-            JArray errors;
-            if (!TryParseArray(run.StdOut, out errors))
+            if (!TryParseArray(run.StdOut, out JArray errors))
             {
                 outcome.Error = "Python compilation check failed: " + DescribeFailure(run);
                 return outcome;
@@ -303,8 +297,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             if (run.ExitCode == 0)
                 return outcome;
 
-            List<JObject> violations;
-            if (!TryParseRuffViolations(run.StdOut, run.OutputTruncated, out violations))
+            if (!TryParseRuffViolations(run.StdOut, run.OutputTruncated, out List<JObject> violations))
             {
                 outcome.Error = "ruff check failed: " + DescribeFailure(run);
                 return outcome;
@@ -345,8 +338,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             string trimmed = text.Trim();
             if (trimmed.StartsWith("[", StringComparison.Ordinal))
             {
-                JArray array;
-                if (TryParseArray(trimmed, out array))
+                if (TryParseArray(trimmed, out JArray array))
                 {
                     items.AddRange(array.OfType<JObject>());
                     return true;

@@ -197,7 +197,7 @@ namespace LMLocal.Core.Models
 
             foreach (var step in EnumerateLeafSteps())
             {
-                var name = step.Agent == null ? null : step.Agent.Trim();
+                var name = step.Agent?.Trim();
                 if (string.IsNullOrEmpty(name))
                     continue;
 
@@ -215,7 +215,7 @@ namespace LMLocal.Core.Models
         {
             var errors = new List<string>();
 
-            var id = Id == null ? null : Id.Trim();
+            var id = Id?.Trim();
             if (string.IsNullOrEmpty(id))
                 errors.Add("'id' is required");
             else if (!SubAgentToolIdentifier.IsValid(id))
@@ -242,7 +242,7 @@ namespace LMLocal.Core.Models
                 return errors;
             }
 
-            var declaredIds = CollectDeclaredIds(errors, steps);
+            CollectDeclaredIds(errors, steps);
 
             var visibleIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -259,7 +259,7 @@ namespace LMLocal.Core.Models
 
                 errors.AddRange(step.Validate(prefix, i == 0, visibleIds));
 
-                var stepId = step.Id == null ? null : step.Id.Trim();
+                var stepId = step.Id?.Trim();
                 if (!string.IsNullOrEmpty(stepId))
                     visibleIds.Add(stepId);
 
@@ -299,7 +299,7 @@ namespace LMLocal.Core.Models
 
             foreach (var step in Steps)
             {
-                clone.Steps.Add(step == null ? null : step.Clone());
+                clone.Steps.Add(step?.Clone());
             }
 
             return clone;
@@ -522,7 +522,7 @@ namespace LMLocal.Core.Models
                 clone.Parallel = new List<SubAgentPipelineStep>();
                 foreach (var branch in Parallel)
                 {
-                    clone.Parallel.Add(branch == null ? null : branch.Clone());
+                    clone.Parallel.Add(branch?.Clone());
                 }
             }
 

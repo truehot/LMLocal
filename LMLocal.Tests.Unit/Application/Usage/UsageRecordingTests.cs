@@ -13,7 +13,6 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.LlmApi;
-using LMLocal.Infrastructure.LlmApi.Requests;
 using LMLocal.Infrastructure.LlmApi.Responses;
 using Moq;
 using NUnit.Framework;
@@ -272,32 +271,74 @@ namespace LMLocal.Tests.Unit.Application.Usage
         }
 
         [Test]
+        public async Task AutomaticSummary_StoppedWhileItsUsageIsWritten_IsNotAppliedAndIsRecordedOnce()
+        {
+            _settings.Setup(s => s.Current).Returns(new AppSettings { EnableHistoryCompaction = true });
+            _activeModel.SetupGet(a => a.MaxContextLength).Returns(4096);
+            _history.Setup(h => h.GetHistoryCopy()).Returns(new List<ChatMessage>
+            {
+                new ChatMessage("user", new string('a', 3500)),
+                new ChatMessage("assistant", new string('b', 3500)),
+                new ChatMessage("user", new string('c', 3500)),
+                new ChatMessage("assistant", new string('d', 3500))
+            });
+
+            var client = new Mock<IOpenApiAdapter>();
+            client
+                .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ChatCompletionResult { Text = "summary", FinishReason = "stop" });
+
+            using (var cts = new CancellationTokenSource())
+            {
+                var outcomes = new List<UsageOutcome>();
+                var recorder = new Mock<IUsageRecorder>();
+                recorder
+                    .Setup(r => r.AppendAsync(It.IsAny<UsageRecord>(), It.IsAny<CancellationToken>()))
+                    .Callback<UsageRecord, CancellationToken>((record, ct) =>
+                    {
+                        outcomes.Add(record.Outcome);
+                        cts.Cancel();
+                    })
+                    .Returns(Task.CompletedTask);
+
+                var compactor = new HistoryCompactor(
+                    _history.Object, client.Object, _settings.Object, _activeModel.Object, null, null, recorder.Object);
+
+                var plan = await compactor.PrepareAfterAnswerAsync("m", cts.Token).ConfigureAwait(false);
+                Assert.That(plan, Is.Not.Null);
+
+                await compactor.CompactAfterAnswerAsync(plan, cts.Token).ConfigureAwait(false);
+
+                Assert.That(outcomes, Is.EqualTo(new[] { UsageOutcome.Ok }), "one call to the model is one usage record");
+            }
+
+            _history.Verify(
+                h => h.ReplaceHistoryAndPersistAsync(It.IsAny<string>(), It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<int>(), It.IsAny<string>()),
+                Times.Never);
+        }
+
+        [Test]
         public async Task ManualSummarize_OutsideAChatRequest_IsRecordedUnderTheLiveSession()
         {
             var client = new Mock<IOpenApiAdapter>();
             client
                 .Setup(c => c.SendChatAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new SendChatResponse
+                .ReturnsAsync(new ChatCompletionResult
                 {
-                    Choices = new List<ChatChoice>
-                    {
-                        new ChatChoice
-                        {
-                            FinishReason = "stop",
-                            Message = new AssistantMessage { Role = "assistant", Content = "summary" }
-                        }
-                    },
-                    Usage = new CompletionUsage { PromptTokens = 900, CompletionTokens = 90, TotalTokens = 990 }
+                    Text = "summary",
+                    FinishReason = "stop",
+                    Usage = new TokenUsageMetadata { PromptTokens = 900, CompletionTokens = 90, TotalTokens = 990 }
                 });
 
             var compactor = new HistoryCompactor(
                 _history.Object, client.Object, _settings.Object, _activeModel.Object, null, null, _recorder.Object);
 
-            string summary = await compactor
+            var summary = await compactor
                 .SummarizeAsync(new List<ChatMessage> { new ChatMessage("user", "hi") }, "qwen3-coder-30b", CancellationToken.None)
                 .ConfigureAwait(false);
 
-            Assert.That(summary, Is.EqualTo("summary"));
+            Assert.That(summary.Text, Is.EqualTo("summary"));
+            Assert.That(summary.Usage.TotalTokens, Is.EqualTo(990), "the tokens the manual summary spent travel with it");
             Assert.That(_records, Has.Count.EqualTo(1),
                 "The manual summary runs outside a chat request and spends tokens, so it must be recorded as well.");
             Assert.That(_records[0].Source, Is.EqualTo(UsageSource.Compaction));

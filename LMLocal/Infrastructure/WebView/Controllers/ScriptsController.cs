@@ -22,6 +22,9 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         /// <summary>Opens the folder picker; answers with the chosen path or a cancellation, and saves nothing.</summary>
         Task<string> BrowseScriptFolderAsync(string currentPath);
 
+        /// <summary>Lists the scripts of the folder chosen in the dialog, or of the saved one when no folder is passed; reads only and runs nothing.</summary>
+        Task<string> ListScriptsAsync(string configuredFolder = null);
+
         Task<string> CheckSandboxAsync();
         Task<string> ResetSandboxAsync();
     }
@@ -33,6 +36,12 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private readonly IScriptSandbox _sandbox;
         private readonly IVsDependencies _vsDependencies;
         private readonly IFolderPicker _folderPicker;
+        private const string StateOff = "off";
+        private const string StateSolutionRequired = "solution-required";
+        private const string StateMissing = "missing";
+        private const string StateEmpty = "empty";
+        private const string StateOk = "ok";
+        private const string StateError = "error";
 
         internal ScriptsController(IScriptsConfigManager config, IScriptSandbox sandbox, IVsDependencies vsDependencies, IFolderPicker folderPicker)
         {
@@ -64,8 +73,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 DialogState state = JsonConvert.DeserializeObject<DialogState>(payloadJson ?? "{}") ?? new DialogState();
                 ScriptsConfigFile previous = await _config.GetAsync().ConfigureAwait(false);
 
-                List<ScriptsReadFolder> folders;
-                string parseError = ParseReadFolders(state.ReadFolders, out folders, previous.ReadFolders);
+                string parseError = ParseReadFolders(state.ReadFolders, out List<ScriptsReadFolder> folders, previous.ReadFolders);
                 if (parseError != null)
                     return JsonConvert.SerializeObject(new DialogResult { Error = parseError, Sandbox = DescribeSandbox() });
 
@@ -109,6 +117,79 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 InternalLogger.Warn("BrowseScriptFolderAsync failed", ex);
                 return JsonConvert.SerializeObject(new BrowseResult { Cancelled = true, Error = ex.Message });
             }
+        }
+
+        /// <summary>Lists the scripts of the folder chosen in the dialog without saving it, or of the saved folder when no folder is passed; reads only, never runs a script, creates a folder, checks the sandbox or changes the setting.</summary>
+        public async Task<string> ListScriptsAsync(string configuredFolder = null)
+        {
+            try
+            {
+                string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+                string folder = configuredFolder;
+                if (folder == null)
+                {
+                    ScriptsConfigFile config = await _config.GetAsync().ConfigureAwait(false);
+                    folder = config.ScriptFolder;
+                }
+
+                ScriptsListView view = await Task.Run(() => BuildScriptsList(folder, solutionDirectory)).ConfigureAwait(false);
+                return JsonConvert.SerializeObject(view);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("ListScriptsAsync failed", ex);
+                return JsonConvert.SerializeObject(new ScriptsListView { State = StateError, Error = ex.Message, Scripts = new List<ScriptsListItem>() });
+            }
+        }
+
+        /// <summary>The whole catalogue of the requested folder with the state the dialog shows; the dialog chooses which folder to view and the saved setting is used only when it passes none.</summary>
+        private static ScriptsListView BuildScriptsList(string configuredFolder, string solutionDirectory)
+        {
+            var view = new ScriptsListView { Scripts = new List<ScriptsListItem>() };
+            ScriptCatalogue catalogue = ScriptCatalogue.Resolve(configuredFolder, solutionDirectory);
+
+            if (!catalogue.Configured)
+            {
+                view.State = StateOff;
+                return view;
+            }
+
+            if (catalogue.SolutionRequired)
+            {
+                view.State = StateSolutionRequired;
+                return view;
+            }
+
+            if (catalogue.Error != null)
+            {
+                view.State = StateError;
+                view.Error = catalogue.Error;
+                return view;
+            }
+
+            view.Folder = catalogue.Folder;
+
+            if (catalogue.Folder == null || !Directory.Exists(catalogue.Folder))
+            {
+                view.State = StateMissing;
+                return view;
+            }
+
+            catalogue.List(CancellationToken.None);
+
+            if (catalogue.ReadError != null)
+            {
+                view.State = StateError;
+                view.Error = catalogue.ReadError;
+                return view;
+            }
+
+            foreach (string name in catalogue.Names)
+                view.Scripts.Add(new ScriptsListItem { Name = name, Summary = catalogue.ReadSummary(name) });
+
+            view.Truncated = catalogue.Truncated;
+            view.State = view.Scripts.Count == 0 ? StateEmpty : StateOk;
+            return view;
         }
 
         public async Task<string> CheckSandboxAsync()
@@ -400,6 +481,23 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             public string SelectedPath { get; set; }
             public bool Cancelled { get; set; }
             public string Error { get; set; }
+        }
+
+        /// <summary>Answer of the Show scripts button: the folder that was listed and the scripts inside it.</summary>
+        private sealed class ScriptsListView
+        {
+            public string State { get; set; }
+            public string Folder { get; set; }
+            public List<ScriptsListItem> Scripts { get; set; }
+            public bool Truncated { get; set; }
+            public string Error { get; set; }
+        }
+
+        /// <summary>One script of the dialog list: its path relative to the folder and its short description when the header has one.</summary>
+        private sealed class ScriptsListItem
+        {
+            public string Name { get; set; }
+            public string Summary { get; set; }
         }
     }
 }

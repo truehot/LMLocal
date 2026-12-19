@@ -67,8 +67,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
 
         public static async Task<string> ResolveAsync(string revision, GitRepositoryContext context, CancellationToken cancellationToken)
         {
-            string error;
-            string value = Validate(revision, out error);
+            string value = Validate(revision, out string error);
             if (error != null)
                 throw new GitToolException("Invalid revision: " + error);
 

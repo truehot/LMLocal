@@ -138,6 +138,17 @@ namespace LMLocal.Tests.Unit
             Assert.That(budget.Real(100), Is.EqualTo(150));
         }
 
+        [TestCase(0, 2457)]
+        [TestCase(5000, 1617)]
+        [TestCase(9000, 617)]
+        [TestCase(10600, ContextBudget.MinSummaryOutput)]
+        public void SummaryOutput_IsAShareOfWhatTheFixedOverheadLeaves(int fixedOverhead, int expected)
+        {
+            var budget = Create(profileContext: 16384, fixedOverhead: fixedOverhead);
+
+            Assert.That(budget.SummaryOutput, Is.EqualTo(expected));
+        }
+
         [Test]
         public void SummaryInput_LeavesRoomForTheAnswerAndThePrompt()
         {
@@ -295,6 +306,189 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(calibration.Factor, Is.EqualTo(1.0));
             Assert.That(calibration.ErrorContextLength, Is.EqualTo(8192), "the window hint is kept for diagnostics either way");
+        }
+
+        [TestCase(10000, 10000)]
+        [TestCase(10000, 20000)]
+        public void OutputReserve_FallsBackToDefaultShare_WhenMaxOutputDoesNotFit(int window, int maxOutputTokens)
+        {
+            var budget = Create(profileContext: window, maxOutputTokens: maxOutputTokens);
+
+            Assert.That(budget.OutputReserve, Is.EqualTo((int)(window * ContextBudget.DefaultOutputReserveShare)));
+            Assert.That(budget.HistoryLimit, Is.GreaterThan(1));
+            Assert.That(budget.SummaryOutput, Is.GreaterThan(1));
+        }
+
+        [Test]
+        public void LengthStops_PromptGrewAndSumBarelyChanged_RevealTheLargerSum()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.RecordLengthStop(6500, 1600, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.EqualTo(8100));
+        }
+
+        [Test]
+        public void LengthStops_SameCompletion_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 1000, 1000);
+            calibration.RecordLengthStop(6500, 1000, 1000);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_CompletionAtTheOutputCap_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 1000, null);
+            calibration.RecordLengthStop(6500, 950, 1000);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_SumChangedMuchMoreThanThePromptGrowth_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.RecordLengthStop(6500, 500, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_SeparatedByAnOrdinaryRound_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.RecordSuccessfulRound(6300, 1000);
+            calibration.RecordLengthStop(6600, 1500, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_WithoutUsage_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.RecordLengthStop(null, null, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_ForAnotherModelOrProvider_RevealNoWindow()
+        {
+            var calibration = new ContextCalibration();
+            calibration.ResetForModel("model-a", "lmstudio", null);
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.ResetForModel("model-b", "lmstudio", null);
+            calibration.RecordLengthStop(6500, 1500, null);
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+
+            calibration.ResetForModel("model-b", "openai", null);
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.ResetForModel("model-b", "openai", 7);
+            calibration.RecordLengthStop(6500, 1500, null);
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void LengthStops_DoNotOverwriteWindowFromProviderError()
+        {
+            var calibration = new ContextCalibration();
+            calibration.RecordOverflowError(null, 8192);
+
+            calibration.RecordLengthStop(6000, 2000, null);
+            calibration.RecordLengthStop(6500, 1500, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.EqualTo(8192));
+        }
+
+        [Test]
+        public void LengthStop_CalibratesTheEstimatorLikeAnyAcceptedRound()
+        {
+            var calibration = new ContextCalibration();
+
+            calibration.RecordLengthStop(900, 100, null, envelopeEstimate: 600);
+
+            Assert.That(calibration.Factor, Is.EqualTo(1.5).Within(0.001),
+                "the recovery starts right after this round and sizes the history with the coefficient");
+        }
+
+        [Test]
+        public void LengthStop_PromptLargerThanTheKnownWindow_ForgetsTheWindow()
+        {
+            var calibration = new ContextCalibration();
+            calibration.RecordOverflowError(null, 8192);
+
+            calibration.RecordLengthStop(9000, 500, null);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void SuccessfulRound_LargerThanTheKnownWindow_ForgetsTheWindow()
+        {
+            var calibration = new ContextCalibration();
+            calibration.RecordOverflowError(null, 8192);
+
+            calibration.RecordSuccessfulRound(9000, 1000);
+
+            Assert.That(calibration.ErrorContextLength, Is.Null);
+        }
+
+        [Test]
+        public void HistoryThreshold_WithoutOverhead_IsEightyPercentOfTheWindow()
+        {
+            var budget = Create(profileContext: 10000, maxOutputTokens: 1000);
+
+            Assert.That(budget.HistoryThreshold, Is.EqualTo(8000));
+            Assert.That(budget.HistoryTarget, Is.EqualTo(6000), "75% of the 80% threshold is the former 60% of the window");
+        }
+
+        [Test]
+        public void HistoryThreshold_SubtractsTheRealFixedOverhead()
+        {
+            var calibration = new ContextCalibration();
+            calibration.RecordSuccessfulRound(promptTokens: 1200, envelopeEstimate: 800); // k = 1.5
+
+            var budget = Create(calibration, profileContext: 10000, maxOutputTokens: 1000, fixedOverhead: 800);
+
+            Assert.That(budget.HistoryThreshold, Is.EqualTo(8000 - 1200),
+                "the overhead is an estimate, so it is converted before it leaves the window");
+            Assert.That(budget.HistoryTarget, Is.LessThan((int)(8000 * 0.75)),
+                "the target is counted from the same place as the threshold, not from the window");
+            Assert.That(budget.HistoryTarget, Is.LessThanOrEqualTo(budget.HistoryLimit));
+        }
+
+        [Test]
+        public void HistoryTarget_LargeMaxTokens_IsTheHistoryLimit()
+        {
+            var budget = Create(profileContext: 10000, maxOutputTokens: 7000);
+
+            Assert.That(budget.HistoryTarget, Is.EqualTo(budget.HistoryLimit),
+                "with a large output reserve the history limit is below the target share of the threshold");
+            Assert.That(budget.HistoryTarget, Is.LessThan(budget.HistoryThreshold));
+        }
+
+        [Test]
+        public void HistoryTarget_SmallMaxTokens_StaysBelowTheThreshold()
+        {
+            var budget = Create(profileContext: 10000, maxOutputTokens: 300);
+
+            Assert.That(budget.HistoryLimit, Is.GreaterThan(budget.HistoryThreshold), "a small output reserve leaves the history more room than the threshold");
+            Assert.That(budget.HistoryTarget, Is.EqualTo(6000), "the target follows the threshold, not the larger history limit");
         }
     }
 }

@@ -158,7 +158,8 @@ namespace LMLocal.Infrastructure.LlmApi.Converter
                         model.ContextLength,
                         model.ContextWindow,
                         model.MaxContextLength,
-                        model.MaxModelLen);
+                        model.MaxModelLen,
+                        model.MaxInputTokens);
 
                     var maxTokens = reportedContext.HasValue
                         ? (int)reportedContext.Value

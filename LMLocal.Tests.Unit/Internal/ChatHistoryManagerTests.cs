@@ -19,50 +19,29 @@ namespace LMLocal.Tests.Unit
     public class ChatHistoryManagerTests
     {
         [Test]
-        public void ReplaceHistoryInMemory_ReplacesHistory_WithoutTouchingPersistence()
+        public async Task ReplaceHistoryWithNewSessionAsync_ReplacesHistory_SkipsNulls_AndStartsNewSession()
         {
             var mockSettings = new Mock<ISettingsManager>();
             mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
             var mockPersistence = new Mock<IChatPersistenceService>();
+            mockPersistence
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());
-
             manager.AddUserMessage("first");
-            mockPersistence.Invocations.Clear();
 
-            manager.ReplaceHistoryInMemory(new List<ChatMessage>
+            var saved = await manager.ReplaceHistoryWithNewSessionAsync(new List<ChatMessage>
             {
-                new ChatMessage("user", "summary placeholder"),
-                new ChatMessage("assistant", "summary"),
-                new ChatMessage("user", "prompt")
+                new ChatMessage("user", "prompt"),
+                null,
+                new ChatMessage("assistant", "answer")
             });
 
-            var history = manager.GetHistoryCopy();
-            Assert.That(history.Count, Is.EqualTo(3));
-            Assert.That(history[0].Content, Is.EqualTo("summary placeholder"));
-            Assert.That(history[2].Content, Is.EqualTo("prompt"));
-
+            Assert.That(saved, Is.True);
+            Assert.That(manager.GetHistoryCopy().Select(m => m.Content), Is.EqualTo(new[] { "prompt", "answer" }));
             mockPersistence.Verify(
-                p => p.SaveMessagesAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<CancellationToken>()),
-                Times.Never);
-            mockPersistence.Verify(
-                p => p.MarkNewSessionAsync(It.IsAny<CancellationToken>()),
-                Times.Never);
-        }
-
-        [Test]
-        public void ReplaceHistoryInMemory_SkipsNullEntries()
-        {
-            var mockSettings = new Mock<ISettingsManager>();
-            mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
-            var manager = new ChatHistoryManager(mockSettings.Object, new Mock<IChatPersistenceService>().Object, new ProviderPolicy());
-
-            manager.ReplaceHistoryInMemory(new List<ChatMessage>
-            {
-                new ChatMessage("user", "kept"),
-                null
-            });
-
-            Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(1));
+                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 2), It.IsAny<CancellationToken>()),
+                Times.Once);
         }
 
         [Test]
@@ -159,7 +138,7 @@ namespace LMLocal.Tests.Unit
 
             manager.AddUserMessage("a");
 
-            var result = manager.ReplaceHistoryAndPersistAsync("summary", new System.Collections.Generic.List<ChatMessage> { new ChatMessage("user", "recent") }, expectedSize: 0).GetAwaiter().GetResult();
+            var result = manager.ReplaceHistoryAndPersistAsync("summary", new System.Collections.Generic.List<ChatMessage> { new ChatMessage("user", "recent") }, expectedSize: 0, summaryModelId: "m").GetAwaiter().GetResult();
 
             Assert.That(result, Is.False);
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(1));
@@ -1118,7 +1097,7 @@ namespace LMLocal.Tests.Unit
                 new ChatMessage("assistant", "recent assistant")
             };
 
-            var result = manager.ReplaceHistoryAndPersistAsync("compacted summary", recent, expectedSize: 4).GetAwaiter().GetResult();
+            var result = manager.ReplaceHistoryAndPersistAsync("compacted summary", recent, expectedSize: 4, summaryModelId: "model-x").GetAwaiter().GetResult();
 
             Assert.That(result, Is.True);
             var history = manager.GetHistoryCopy();
@@ -1129,6 +1108,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(history[0].Content, Is.EqualTo("Provide a brief summary of our previous session to continue."));
             Assert.That(history[1].Role, Is.EqualTo("assistant"));
             Assert.That(history[1].Content, Is.EqualTo("compacted summary"));
+            Assert.That(history[1].ModelId, Is.EqualTo("model-x"), "the summary answer shows the model that wrote it");
 
             // Recent messages preserved
             Assert.That(history[2].Role, Is.EqualTo("user"));
@@ -1148,7 +1128,7 @@ namespace LMLocal.Tests.Unit
             manager.AddAssistantMessage("b");
 
             var before = System.DateTime.UtcNow;
-            var result = manager.ReplaceHistoryAndPersistAsync("compacted summary", null, expectedSize: 2).GetAwaiter().GetResult();
+            var result = manager.ReplaceHistoryAndPersistAsync("compacted summary", null, expectedSize: 2, summaryModelId: "m").GetAwaiter().GetResult();
             var after = System.DateTime.UtcNow;
 
             Assert.That(result, Is.True);
@@ -1177,7 +1157,7 @@ namespace LMLocal.Tests.Unit
                 new ChatMessage("user", "recent")
             };
 
-            var result = manager.ReplaceHistoryAndPersistAsync(null, recent, expectedSize: 2).GetAwaiter().GetResult();
+            var result = manager.ReplaceHistoryAndPersistAsync(null, recent, expectedSize: 2, summaryModelId: null).GetAwaiter().GetResult();
 
             Assert.That(result, Is.True);
             var history = manager.GetHistoryCopy();
@@ -1495,7 +1475,7 @@ namespace LMLocal.Tests.Unit
         {
             var manager = CreateManager();
 
-            manager.SetNextAssistantReasoning("think A");
+            manager.SetNextAssistantMetadata("think A", null);
             manager.AddAssistantMessage("answer A", null);
             manager.AddAssistantMessage("answer B", null);
 
@@ -1510,7 +1490,7 @@ namespace LMLocal.Tests.Unit
             var manager = CreateManager();
             var toolCalls = new List<ToolCallRecord> { new ToolCallRecord { CallId = "c1", FunctionName = "f", ArgumentsJson = "{}" } };
 
-            manager.SetNextAssistantReasoning("think tools");
+            manager.SetNextAssistantMetadata("think tools", null);
             manager.SetPendingAssistant(null, toolCalls);
             manager.AddToolExecutionResultMessages(new[] { new ChatMessage("tool", "result", "c1") });
 
@@ -1523,7 +1503,7 @@ namespace LMLocal.Tests.Unit
         {
             var manager = CreateManager();
 
-            manager.SetNextAssistantReasoning("stale");
+            manager.SetNextAssistantMetadata("stale", null);
             manager.DiscardPendingAssistant();
             manager.AddAssistantMessage("answer", null);
 
@@ -2366,5 +2346,54 @@ namespace LMLocal.Tests.Unit
             Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
         }
 
+        [Test]
+        public void ReplaceHistoryInMemory_ReplacesHistory_WhenSizeMatches_WithoutTouchingDisk()
+        {
+            var mockSettings = new Mock<ISettingsManager>();
+            mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
+            var sessionId = System.Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+            var mockPersistence = new Mock<IChatPersistenceService>();
+            mockPersistence.SetupGet(p => p.CurrentSessionId).Returns(sessionId);
+            var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());
+            manager.AddUserMessage("first");
+            manager.AddUserMessage("second");
+
+            bool replaced = manager.ReplaceHistoryInMemory(new List<ChatMessage>
+            {
+                new ChatMessage("user", "summary"),
+                new ChatMessage("assistant", "compacted")
+            }, expectedSize: 2);
+
+            Assert.That(replaced, Is.True);
+            Assert.That(manager.GetHistoryCopy().Select(m => m.Content), Is.EqualTo(new[] { "summary", "compacted" }));
+            Assert.That(manager.CurrentSessionId, Is.EqualTo(sessionId), "the live session must not change");
+            mockPersistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+            mockPersistence.Verify(
+                p => p.SaveMessagesAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+            mockPersistence.Verify(
+                p => p.SaveLastMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(2),
+                "only the two AddUserMessage calls wrote to disk");
+        }
+
+        [Test]
+        public void ReplaceHistoryInMemory_ReturnsFalseAndKeepsHistory_WhenSizeChanged()
+        {
+            var mockSettings = new Mock<ISettingsManager>();
+            mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
+            var manager = new ChatHistoryManager(mockSettings.Object, new Mock<IChatPersistenceService>().Object, new ProviderPolicy());
+            manager.AddUserMessage("a");
+
+            bool replaced = manager.ReplaceHistoryInMemory(new List<ChatMessage>
+            {
+                new ChatMessage("user", "summary")
+            }, expectedSize: 5);
+
+            Assert.That(replaced, Is.False);
+            Assert.That(manager.GetHistoryCopy().Select(m => m.Content), Is.EqualTo(new[] { "a" }));
+        }
     }
 }

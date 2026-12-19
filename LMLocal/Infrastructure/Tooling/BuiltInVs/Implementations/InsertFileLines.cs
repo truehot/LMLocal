@@ -166,7 +166,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 string[] newLines = LineSplitter.Split(newLinesText);
 
                 int originalPosition = position;
-                AnchorResolution resolution = ResolveInsertPosition(linesList, position, expectedLine, reportedPath);
+                AnchorResolution resolution = ResolveInsertPosition(linesList, position, expectedLine);
                 if (resolution.Error != null)
                 {
                     if (resolution.ExpectedLineJsonEscaped)
@@ -427,7 +427,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             foreach (InsertRequest insert in group.Inserts)
             {
-                AnchorResolution resolution = ResolveInsertPosition(linesList, insert.RequestedPosition, insert.ExpectedLine, group.ReportedPath);
+                AnchorResolution resolution = ResolveInsertPosition(linesList, insert.RequestedPosition, insert.ExpectedLine);
                 if (resolution.Error != null)
                 {
                     if (resolution.ExpectedLineJsonEscaped)
@@ -685,7 +685,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// Confirms one insert position against the file as read: the exact line at the position, a single match in the
         /// window (±50) or a single match after character normalization. expected_line is ignored when position is 0.
         /// </summary>
-        private static AnchorResolution ResolveInsertPosition(List<string> linesList, int position, string expectedLine, string reportedPath)
+        private static AnchorResolution ResolveInsertPosition(List<string> linesList, int position, string expectedLine)
         {
             var resolution = new AnchorResolution { Position = position };
 

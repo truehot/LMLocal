@@ -1,18 +1,18 @@
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Streaming;
+using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit
 {
     [TestFixture]
-    public class LlmSseParserTests
+    public class ChatCompletionsSseParserTests
     {
-        private LlmSseParser _parser;
+        private ChatCompletionsSseParser _parser;
 
         [SetUp]
         public void SetUp()
         {
-            _parser = new LlmSseParser();
+            _parser = new ChatCompletionsSseParser();
         }
 
         [Test]

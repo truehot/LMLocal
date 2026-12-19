@@ -47,7 +47,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             _config.EnableScripts = true;
             _config.ScriptFolder = "Script";
 
-            _run = new ScriptHostRunResult { Completion = new ScriptCompletionMessage { Done = true, Output = "1" }, DurationMs = 5 };
+            _run = new ScriptHostRunResult { Completion = new ScriptCompletionMessage { Done = true, Output = "1" }, DurationMs = 5, ProcessStarted = true };
 
             var ready = new ScriptSandboxStatus(ScriptSandboxState.Ready, "ready");
             _sandbox = new Mock<IScriptSandbox>();
@@ -337,6 +337,76 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
             Assert.That(_tool.GetCompletionMessage(saved), Is.EqualTo("Saved 'x.cs' without running it."));
             Assert.That(_tool.GetCompletionMessage(failed), Does.StartWith("Saving failed: "));
+        }
+
+        [Test]
+        public async Task Run_ProcessWithoutACompletion_ReportsTheExitCodeWithoutClaimingMemoryLimit()
+        {
+            _run = new ScriptHostRunResult { ExitCode = 1, ProcessStarted = true };
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.ErrorMessage, Does.Contain("exit code 0x00000001"));
+            Assert.That(response.ErrorMessage, Does.Not.Contain("memory limit"));
+        }
+
+        [Test]
+        public async Task Run_CleanupError_IsAddedToTheFailureMessage()
+        {
+            _run = new ScriptHostRunResult { ExitCode = 1, CleanupError = "The script host process did not confirm its exit after it was stopped." };
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.ErrorMessage, Does.Contain("did not confirm its exit"));
+        }
+
+        [Test]
+        public async Task Run_CompletionWithCleanupError_IsNotASuccessAndKeepsTheOutput()
+        {
+            _run = new ScriptHostRunResult
+            {
+                Completion = new ScriptCompletionMessage { Done = true, Output = "1" },
+                ProcessStarted = true,
+                CleanupError = "The script host process did not confirm its exit after it was stopped."
+            };
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAndSaveAction, code: HeaderCode, path: "new.cs"));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Output, Is.EqualTo("1"));
+            Assert.That(response.ErrorMessage, Does.Contain("did not confirm its exit"));
+            Assert.That(File.Exists(Path.Combine(_scriptFolder, "new.cs")), Is.False, "a run that was not cleaned up saves nothing");
+        }
+
+        [Test]
+        public async Task Run_CompletionWithErrorAndCleanupError_ReportsBoth()
+        {
+            _run = new ScriptHostRunResult
+            {
+                Completion = new ScriptCompletionMessage { Done = true, Output = string.Empty, Error = new ScriptErrorMessage { Type = "System.InvalidOperationException", Message = "boom", Line = 1 } },
+                ProcessStarted = true,
+                CleanupError = "The script host output watcher did not stop in time."
+            };
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.ErrorMessage, Does.Contain("System.InvalidOperationException"));
+            Assert.That(response.ErrorMessage, Does.Contain("watcher did not stop"));
+        }
+
+        [Test]
+        public async Task Run_NoFreeSlotWithinTheTimeLimit_IsNotExecuted()
+        {
+            _run = new ScriptHostRunResult { TimedOut = true, ProcessStarted = false, HostError = "The script did not start: 2 other scripts ran for the whole time limit. Run it again when they end." };
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Executed, Is.False, "no script process was created");
+            Assert.That(_tool.GetCompletionMessage(response), Does.StartWith("Failed: "), "a run that did not start is not reported as a failed save");
         }
 
         private static Dictionary<string, object> Parameters(string action, string code = null, string path = null)

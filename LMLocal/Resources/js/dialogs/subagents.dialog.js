@@ -1,4 +1,4 @@
-﻿import { UIText } from '@app/constants/app.globals.js';
+﻿import { Icons, UIText } from '@app/constants/app.globals.js';
 import { createCallback } from '@app/lib/callback.js';
 import toast from '@app/lib/toast.js';
 import modelStore from '@app/store/model.store.js';
@@ -21,6 +21,7 @@ export class SubAgentsDialog {
         this._useActiveModelApplied = null;
         this._loadedDefaults = false;
         this._defaultRoot = null;
+        this._rootDefaults = {};
     }
 
     _getDialog() {
@@ -114,10 +115,27 @@ export class SubAgentsDialog {
 
     _applyActiveModel(defaults) {
         this._agents.forEach(agent => {
+            delete agent.providerOverride;
+
+            if (agent.ownProvider === true) {
+                if (defaults.providerType) agent.providerType = defaults.providerType;
+                if (defaults.customBaseUrl !== undefined) {
+                    if (defaults.customBaseUrl) agent.customBaseUrl = defaults.customBaseUrl;
+                    else delete agent.customBaseUrl;
+                }
+                if (defaults.customApiKey !== undefined) {
+                    if (defaults.customApiKey) agent.customApiKey = defaults.customApiKey;
+                    else delete agent.customApiKey;
+                }
+                if (defaults.model) agent.model = defaults.model;
+                delete agent.resetProvider;
+                return;
+            }
+
             if (agent.providerType && defaults.providerType) agent.providerType = defaults.providerType;
             if (agent.customBaseUrl && defaults.customBaseUrl !== undefined) agent.customBaseUrl = defaults.customBaseUrl || undefined;
             if (agent.customApiKey && defaults.customApiKey !== undefined) agent.customApiKey = defaults.customApiKey || undefined;
-            agent.model = defaults.model;
+            if (agent.model && defaults.model) agent.model = defaults.model;
         });
     }
 
@@ -158,6 +176,67 @@ export class SubAgentsDialog {
         }
     };
 
+    _sharedProviderDefaults() {
+        return this._useActiveModelApplied || this._rootDefaults || {};
+    }
+
+    _agentProviderDetails(agent) {
+        const root = this._sharedProviderDefaults();
+        const own = agent.ownProvider === true;
+        return {
+            model: agent.model || (own ? '' : (root.model || '')),
+            providerType: agent.providerType || (own ? '' : (root.providerType || '')),
+            customBaseUrl: agent.customBaseUrl || (own ? '' : (root.customBaseUrl || ''))
+        };
+    }
+
+    _onAgentUseActiveModel(agent) {
+        const defaults = this._resolveActiveModelDefaults();
+        if (!defaults) {
+            toast.show('No active model selected', 'error', 4000, this.el?.useActiveModelBtn);
+            return;
+        }
+
+        if (String(defaults.customApiKey || '').startsWith('dpapi:v1:')) {
+            toast.show(UIText.API_KEY_UNREADABLE, 'error', 6000, this.el?.useActiveModelBtn);
+            return;
+        }
+
+        if (!defaults.customBaseUrl) {
+            toast.show('Active model has no base URL', 'error', 4000, this.el?.useActiveModelBtn);
+            return;
+        }
+
+        agent.providerOverride = {
+            providerType: defaults.providerType,
+            model: defaults.model,
+            customBaseUrl: defaults.customBaseUrl,
+            customApiKey: defaults.customApiKey || ''
+        };
+        delete agent.resetProvider;
+
+        agent.providerType = defaults.providerType;
+        agent.model = defaults.model;
+        agent.customBaseUrl = defaults.customBaseUrl;
+        if (defaults.customApiKey) agent.customApiKey = defaults.customApiKey;
+        else delete agent.customApiKey;
+        agent.ownProvider = true;
+
+        this._renderList();
+    }
+
+    _onAgentResetProvider(agent) {
+        agent.resetProvider = true;
+        delete agent.providerOverride;
+        delete agent.providerType;
+        delete agent.customBaseUrl;
+        delete agent.customApiKey;
+        delete agent.model;
+        agent.ownProvider = false;
+
+        this._renderList();
+    }
+
     _onAgentToggle = (index, checked) => {
         const agent = this._agents[index];
         if (agent) {
@@ -174,6 +253,29 @@ export class SubAgentsDialog {
         }
     };
 
+    _agentForReplacePayload(agent) {
+        const payload = { ...agent, enabled: !!agent.enabled };
+        delete payload.ownProvider;
+        delete payload.providerOverride;
+        delete payload.resetProvider;
+        return payload;
+    }
+
+    _agentForUpdatePayload(agent) {
+        const item = { id: agent.id, enabled: !!agent.enabled };
+
+        if (agent.providerOverride) {
+            item.providerType = agent.providerOverride.providerType;
+            item.model = agent.providerOverride.model;
+            item.customBaseUrl = agent.providerOverride.customBaseUrl || '';
+            item.customApiKey = agent.providerOverride.customApiKey || '';
+        } else if (agent.resetProvider) {
+            item.resetProvider = true;
+        }
+
+        return item;
+    }
+
     _onDialogConfirm = async () => {
         try {
             let result;
@@ -186,7 +288,7 @@ export class SubAgentsDialog {
                 const config = {
                     ...root,
                     __replace: true,
-                    agents: this._agents.map(agent => ({ ...agent, enabled: !!agent.enabled }))
+                    agents: this._agents.map(agent => this._agentForReplacePayload(agent))
                 };
 
                 const pipelines = this._pipelinesForPayload();
@@ -196,10 +298,7 @@ export class SubAgentsDialog {
             } else {
                 const config = {
                     ...(this._useActiveModelApplied || {}),
-                    agents: this._agents.map(agent => ({
-                        id: agent.id,
-                        enabled: !!agent.enabled
-                    }))
+                    agents: this._agents.map(agent => this._agentForUpdatePayload(agent))
                 };
 
                 if (this._pipelines.length > 0) {
@@ -289,6 +388,7 @@ export class SubAgentsDialog {
         this._useActiveModelApplied = null;
         this._loadedDefaults = false;
         this._defaultRoot = null;
+        this._rootDefaults = {};
     }
 
     _renderList() {
@@ -374,6 +474,37 @@ export class SubAgentsDialog {
             nameRow.appendChild(badge);
         }
 
+        const actions = document.createElement('div');
+        actions.className = 'subagent-agent-actions';
+
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'subagent-agent-btn subagent-agent-apply';
+        applyBtn.title = 'Use active model for this agent';
+        applyBtn.setAttribute('aria-label', 'Use active model for this agent');
+        applyBtn.innerHTML = Icons.PLUG;
+        applyBtn.onclick = (e) => {
+            e.preventDefault();
+            this._onAgentUseActiveModel(agent);
+        };
+        actions.appendChild(applyBtn);
+
+        if (agent.ownProvider === true) {
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'subagent-agent-btn subagent-agent-reset';
+            resetBtn.title = 'Use shared provider';
+            resetBtn.setAttribute('aria-label', 'Use shared provider');
+            resetBtn.innerHTML = Icons.UNPLUG;
+            resetBtn.onclick = (e) => {
+                e.preventDefault();
+                this._onAgentResetProvider(agent);
+            };
+            actions.appendChild(resetBtn);
+        }
+
+        nameRow.appendChild(actions);
+
         const description = document.createElement('div');
         description.className = 'tool-description';
         description.textContent = agent.description || 'No description available.';
@@ -382,8 +513,10 @@ export class SubAgentsDialog {
         infoBlock.appendChild(description);
 
         // Details: model · provider · base url
-        const detailsParts = [agent.model, agent.providerType, agent.customBaseUrl].filter(Boolean);
+        const detailsInfo = this._agentProviderDetails(agent);
+        const detailsParts = [detailsInfo.model, detailsInfo.providerType, detailsInfo.customBaseUrl].filter(Boolean);
         if (detailsParts.length > 0) {
+            if (agent.ownProvider === true) detailsParts.push('own provider');
             const details = document.createElement('div');
             details.className = 'subagents-details';
             details.textContent = detailsParts.join(' · ');
@@ -600,6 +733,7 @@ export class SubAgentsDialog {
         this._useActiveModelApplied = null;
         this._loadedDefaults = false;
         this._defaultRoot = null;
+        this._rootDefaults = {};
         this._pipelines = [];
         try {
             const result = await this.onLoad.emitResult();
@@ -611,6 +745,7 @@ export class SubAgentsDialog {
             } else if (payload && Array.isArray(payload.agents)) {
                 this._agents = payload.agents;
                 this._pipelines = Array.isArray(payload.pipelines) ? payload.pipelines : [];
+                this._rootDefaults = (payload.defaults && typeof payload.defaults === 'object') ? payload.defaults : {};
             } else {
                 this._agents = [];
             }

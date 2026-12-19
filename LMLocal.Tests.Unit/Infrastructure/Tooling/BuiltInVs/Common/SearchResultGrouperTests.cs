@@ -158,5 +158,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         {
             Assert.That(SearchResultGrouper.GroupByText(new List<SearchResult>()), Is.Empty);
         }
+
+        [Test]
+        public void GroupByText_KeepsTheAbsolutePathOutOfTheResponse()
+        {
+            var first = File("a.cs", "x");
+            first.AbsolutePath = @"C:\sol\a.cs";
+            var second = File("b.cs", "x");
+            second.AbsolutePath = @"C:\sol\b.cs";
+
+            var group = SearchResultGrouper.GroupByText(new List<SearchResult> { first, second })[0];
+
+            Assert.That(group.Files[0].AbsolutePath, Is.EqualTo(@"C:\sol\a.cs"));
+            Assert.That(group.Files[1].AbsolutePath, Is.EqualTo(@"C:\sol\b.cs"));
+            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(group), Does.Not.Contain("sol"));
+        }
     }
 }
