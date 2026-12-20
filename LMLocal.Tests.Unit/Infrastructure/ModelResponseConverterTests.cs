@@ -51,6 +51,24 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(result.SupportsIsLoaded, Is.True);
         }
 
+        [TestCase("true")]
+        [TestCase("false")]
+        [TestCase("\"auto\"")]
+        public void ConvertLmStudioResponseToUnified_AnyFlashAttentionFormat_ReturnsModels(string flashAttention)
+        {
+            var json = @"{ ""models"": [
+                { ""type"": ""llm"", ""key"": ""loaded"", ""max_context_length"": 131072, ""loaded_instances"": [
+                    { ""id"": ""loaded"", ""config"": { ""context_length"": 80128, ""parallel"": 4, ""flash_attention"": " + flashAttention + @" } } ] },
+                { ""type"": ""llm"", ""key"": ""unloaded"", ""max_context_length"": 4096, ""loaded_instances"": [] } ] }";
+
+            var result = ModelResponseConverter.ConvertLmStudioResponseToUnified(json);
+
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Models.Count, Is.EqualTo(2));
+            Assert.That(result.Models[0].IsLoaded, Is.True);
+            Assert.That(result.Models[0].MaxTokens, Is.EqualTo(80128));
+        }
+
         [Test]
         public void ConvertLmStudioResponseToUnified_InvalidJson_ReturnsError()
         {

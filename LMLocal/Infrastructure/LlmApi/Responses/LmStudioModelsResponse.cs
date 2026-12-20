@@ -146,27 +146,12 @@ namespace LMLocal.Infrastructure.LlmApi.Responses
     }
 
     /// <summary>
-    /// Configuration for a loaded model instance.
+    /// Configuration for a loaded model instance. Declares only the fields in use, so a format change in any other field cannot break the model list.
     /// </summary>
     internal class InstanceConfig
     {
         [JsonProperty("context_length")]
         public int ContextLength { get; set; }
-
-        [JsonProperty("eval_batch_size", NullValueHandling = NullValueHandling.Ignore)]
-        public int? EvalBatchSize { get; set; }
-
-        [JsonProperty("parallel", NullValueHandling = NullValueHandling.Ignore)]
-        public int? Parallel { get; set; }
-
-        [JsonProperty("flash_attention", NullValueHandling = NullValueHandling.Ignore)]
-        public bool? FlashAttention { get; set; }
-
-        [JsonProperty("num_experts", NullValueHandling = NullValueHandling.Ignore)]
-        public int? NumExperts { get; set; }
-
-        [JsonProperty("offload_kv_cache_to_gpu", NullValueHandling = NullValueHandling.Ignore)]
-        public bool? OffloadKvCacheToGpu { get; set; }
     }
 
     /// <summary>
