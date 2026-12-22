@@ -79,7 +79,7 @@ namespace LMLocal.Tests.Unit
             }
         }
 
-        private static async Task<StreamCompletionResult> ProcessAsync(string input, ISseParser parser, CancellationToken cancellationToken = default(CancellationToken))
+        private static async Task<StreamCompletionResult> ProcessAsync(string input, ISseParser parser, CancellationToken cancellationToken = default)
         {
             var settings = new Mock<ISettingsManager>();
             settings.Setup(s => s.Current).Returns(new AppSettings { StreamInactivityTimeoutSeconds = 0 });

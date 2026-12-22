@@ -57,6 +57,11 @@ namespace LMLocal.Core.Models
         public bool AutoLoadLastHistory { get; set; } = true;
 
         /// <summary>
+        /// When true, the current conversation continues in the solution you open instead of being replaced with the chat of that solution.
+        /// </summary>
+        public bool KeepChatOnSolutionChange { get; set; } = false;
+
+        /// <summary>
         /// API key for authenticating to remote services. Optional for most local servers.
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
@@ -161,6 +166,7 @@ namespace LMLocal.Core.Models
                 && StreamInactivityTimeoutSeconds == other.StreamInactivityTimeoutSeconds
                 && EnableChatLogging == other.EnableChatLogging
                 && AutoLoadLastHistory == other.AutoLoadLastHistory
+                && KeepChatOnSolutionChange == other.KeepChatOnSolutionChange
                 && EnableAiTools == other.EnableAiTools
                 && EnableAiWriteTools == other.EnableAiWriteTools
                 && EnableSubAgents == other.EnableSubAgents
@@ -197,6 +203,7 @@ namespace LMLocal.Core.Models
                 hash = hash * 23 + StreamInactivityTimeoutSeconds.GetHashCode();
                 hash = hash * 23 + EnableChatLogging.GetHashCode();
                 hash = hash * 23 + AutoLoadLastHistory.GetHashCode();
+                hash = hash * 23 + KeepChatOnSolutionChange.GetHashCode();
                 hash = hash * 23 + EnableAiTools.GetHashCode();
                 hash = hash * 23 + EnableAiWriteTools.GetHashCode();
                 hash = hash * 23 + EnableSubAgents.GetHashCode();

@@ -3,7 +3,7 @@ namespace LMLocal.Tests.E2E.AppTests;
 [TestFixture]
 public class McpSettingsTests : AppTestBase
 {
-    private static readonly string[] ApprovalModes = { "ask", "session", "allow" };
+    private static readonly string[] ApprovalModes = ["ask", "session", "allow"];
 
     [Test]
     [Category("McpSettings")]

@@ -59,6 +59,9 @@ namespace LMLocal.Application.ChatSession
         private const int MAX_DUPLICATE_TOOL_ROUNDS = 1;
         private const int MAX_CONTEXT_OVERFLOW_RETRIES = 2;
 
+        /// <summary>Answer to a prompt sent while the chat on screen was not started in the open solution.</summary>
+        private const string ChatOfAnotherSolutionText = "This chat was not started in the open solution. Your prompt was not sent.";
+
         private delegate Task<ChatSessionState> StateHandler(
             ChatSessionOrchestrator instance,
             SessionStateContext context,
@@ -140,6 +143,19 @@ namespace LMLocal.Application.ChatSession
 
             try
             {
+                if (_history.BelongsToAnotherSolution())
+                {
+                    InternalLogger.Info("ChatSessionOrchestrator: The chat on screen was not started in the open solution; the prompt is not sent.");
+
+                    await messageSink.SendAsync(new SessionMessage
+                    {
+                        Type = SessionMessageType.ChatOfAnotherSolution,
+                        Payload = ChatOfAnotherSolutionText
+                    }).ConfigureAwait(false);
+
+                    return;
+                }
+
                 if (!string.IsNullOrEmpty(context.ReplaceLast))
                 {
                     if (!ReplaceLastModes.TryGetKeepUserMessage(context.ReplaceLast, out bool keepUserMessage))
@@ -170,6 +186,8 @@ namespace LMLocal.Application.ChatSession
                         InternalLogger.Info($"ChatSessionOrchestrator: Replaced the last exchange (replaceLast={context.ReplaceLast}) before the first round.");
                     }
                 }
+
+                await _history.EnsureSessionSavedAsync().ConfigureAwait(false);
 
                 usageScope = BeginUsageScope(sessionContext, context);
 

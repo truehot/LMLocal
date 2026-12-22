@@ -71,9 +71,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.OpenAiResponses
 
         private static JObject BuildUserItem(ChatMessage message)
         {
-            var contentParts = message.Content as IEnumerable<ContentPart>;
-
-            if (contentParts == null)
+            if (!(message.Content is IEnumerable<ContentPart> contentParts))
             {
                 return new JObject
                 {

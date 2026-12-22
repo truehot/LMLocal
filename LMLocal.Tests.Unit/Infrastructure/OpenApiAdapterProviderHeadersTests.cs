@@ -332,8 +332,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
         private static string HeaderValue(CapturedRequest request, string name)
         {
-            string value;
-            return request.Headers.TryGetValue(name, out value) ? value : null;
+            return request.Headers.TryGetValue(name, out string value) ? value : null;
         }
 
         private class CapturedRequest

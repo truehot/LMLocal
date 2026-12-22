@@ -19,14 +19,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
         private TempFolder _folder;
-        private FakePythonProcessRunner _runner;
+        private FakeToolProcessRunner _runner;
         private FakePythonExecutableLocator _locator;
 
         [SetUp]
         public void SetUp()
         {
             _folder = new TempFolder();
-            _runner = new FakePythonProcessRunner();
+            _runner = new FakeToolProcessRunner();
             _locator = new FakePythonExecutableLocator
             {
                 Executable = new PythonExecutable(@"C:\Python313\python.exe", new Version(3, 13, 0), PythonExecutable.PathSource)
@@ -49,7 +49,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             _runner.Handler = invocation =>
             {
                 compileInput = invocation.StandardInput;
-                return new PythonProcessResult { ExitCode = 0, StdOut = new JArray(Message(broken, 1, 6, "PY-SYNTAX", "invalid syntax")).ToString() };
+                return new ToolProcessResult { ExitCode = 0, StdOut = new JArray(Message(broken, 1, 6, "PY-SYNTAX", "invalid syntax")).ToString() };
             };
 
             PythonCheckResult result = Check();
@@ -84,7 +84,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             _runner.Handler = invocation =>
             {
                 compileInput = invocation.StandardInput;
-                return new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+                return new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
             };
 
             Check();
@@ -99,7 +99,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         public void CheckAsync_CleanProject_SucceedsWithoutRuff()
         {
             _folder.CreateFile("app.py", "print('ok')\n");
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
 
             PythonCheckResult result = Check();
 
@@ -127,10 +127,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                         ["filename"] = absolute,
                         ["location"] = new JObject { ["row"] = 1, ["column"] = 7 }
                     };
-                    return new PythonProcessResult { ExitCode = 1, StdOut = new JArray(issue).ToString() };
+                    return new ToolProcessResult { ExitCode = 1, StdOut = new JArray(issue).ToString() };
                 }
 
-                return new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+                return new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
             };
 
             PythonCheckResult result = Check();
@@ -164,10 +164,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                         ["filename"] = broken,
                         ["location"] = new JObject { ["row"] = 1, ["column"] = 6 }
                     };
-                    return new PythonProcessResult { ExitCode = 1, StdOut = new JArray(issue).ToString() };
+                    return new ToolProcessResult { ExitCode = 1, StdOut = new JArray(issue).ToString() };
                 }
 
-                return new PythonProcessResult { ExitCode = 0, StdOut = new JArray(Message(broken, 1, 6, "PY-SYNTAX", "invalid syntax")).ToString() };
+                return new ToolProcessResult { ExitCode = 0, StdOut = new JArray(Message(broken, 1, 6, "PY-SYNTAX", "invalid syntax")).ToString() };
             };
 
             PythonCheckResult result = Check();
@@ -185,8 +185,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             _runner.Handler = invocation =>
                 invocation.ExecutablePath.EndsWith("ruff.exe", StringComparison.OrdinalIgnoreCase)
-                    ? new PythonProcessResult { ExitCode = 2, StdOut = string.Empty, StdErr = "error: Failed to parse pyproject.toml" }
-                    : new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+                    ? new ToolProcessResult { ExitCode = 2, StdOut = string.Empty, StdErr = "error: Failed to parse pyproject.toml" }
+                    : new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
 
             PythonCheckResult result = Check();
 
@@ -264,14 +264,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             {
                 if (invocation.ExecutablePath.EndsWith("ruff.exe", StringComparison.OrdinalIgnoreCase))
                 {
-                    var ruffErrors = new JArray();
-                    ruffErrors.Add(new JObject
+                    var ruffErrors = new JArray
                     {
-                        ["code"] = "E999",
-                        ["filename"] = broken,
-                        ["message"] = "SyntaxError",
-                        ["location"] = new JObject { ["row"] = 1, ["column"] = 6 }
-                    });
+                        new JObject
+                        {
+                            ["code"] = "E999",
+                            ["filename"] = broken,
+                            ["message"] = "SyntaxError",
+                            ["location"] = new JObject { ["row"] = 1, ["column"] = 6 }
+                        }
+                    };
                     for (int i = 2; i <= 30; i++)
                     {
                         ruffErrors.Add(new JObject
@@ -282,10 +284,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                             ["location"] = new JObject { ["row"] = i, ["column"] = 1 }
                         });
                     }
-                    return new PythonProcessResult { ExitCode = 1, StdOut = ruffErrors.ToString() };
+                    return new ToolProcessResult { ExitCode = 1, StdOut = ruffErrors.ToString() };
                 }
 
-                return new PythonProcessResult
+                return new ToolProcessResult
                 {
                     ExitCode = 0,
                     StdOut = new JArray(Message(broken, 1, 6, "PY-SYNTAX", "invalid syntax")).ToString()
@@ -319,7 +321,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             _folder.CreateFile("a.py", "x = 1\n");
             _folder.CreateFile("b.py", "x = 2\n");
             _folder.CreateFile("c.py", "x = 3\n");
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
 
             var checker = new PythonBuildChecker(_locator, _runner, maxCheckedFiles: 2);
             var target = new PythonBuildTarget(_folder.Path, null, "App");
@@ -349,7 +351,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             {
                 if (invocation.ExecutablePath.EndsWith("ruff.exe", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new PythonProcessResult
+                    return new ToolProcessResult
                     {
                         ExitCode = 1,
                         OutputTruncated = true,
@@ -357,7 +359,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                     };
                 }
 
-                return new PythonProcessResult { ExitCode = 0, StdOut = "[]" };
+                return new ToolProcessResult { ExitCode = 0, StdOut = "[]" };
             };
 
             PythonCheckResult result = Check();

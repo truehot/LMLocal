@@ -25,7 +25,7 @@ namespace LMLocal.Tests.Unit
             mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());
             manager.AddUserMessage("first");
@@ -40,7 +40,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(saved, Is.True);
             Assert.That(manager.GetHistoryCopy().Select(m => m.Content), Is.EqualTo(new[] { "prompt", "answer" }));
             mockPersistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 2), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 2), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -334,6 +334,7 @@ namespace LMLocal.Tests.Unit
                         m.Count == 2
                         && (string)m[0].Content == "q1"
                         && (string)m[1].Content == "a1"),
+                    false,
                     It.IsAny<System.Threading.CancellationToken>()),
                 Times.Once,
                 "Must fork a new session with the loaded messages so continuation does not mutate the loaded session");
@@ -1858,7 +1859,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(0));
             // Marker-only atomic write: nothing is carried over, but the new session still starts.
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Once);
             persistence.Verify(
                 p => p.MarkNewSessionAsync(It.IsAny<CancellationToken>()),
@@ -1874,8 +1875,8 @@ namespace LMLocal.Tests.Unit
             var persistence = CreatePersistenceMock();
             List<ChatMessage> saved = null;
             persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
-                .Callback<IReadOnlyList<ChatMessage>, CancellationToken>((messages, _) => saved = new List<ChatMessage>(messages))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<IReadOnlyList<ChatMessage>, bool, CancellationToken>((messages, _, __) => saved = new List<ChatMessage>(messages))
                 .ReturnsAsync(true);
 
             var manager = CreateManager(persistence);
@@ -2026,7 +2027,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(second[0].Content, Is.EqualTo("q1"));
             Assert.That(second[1].Content, Is.EqualTo("a1"));
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Exactly(2));
         }
 
@@ -2036,8 +2037,8 @@ namespace LMLocal.Tests.Unit
             var persistence = CreatePersistenceMock();
             List<ChatMessage> saved = null;
             persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
-                .Callback<IReadOnlyList<ChatMessage>, CancellationToken>((messages, _) => saved = new List<ChatMessage>(messages))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<IReadOnlyList<ChatMessage>, bool, CancellationToken>((messages, _, __) => saved = new List<ChatMessage>(messages))
                 .ReturnsAsync(true);
 
             var manager = CreateManager(persistence);
@@ -2052,7 +2053,7 @@ namespace LMLocal.Tests.Unit
             await manager.MoveLastExchangeToNewSessionAsync();
 
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Once);
             persistence.Verify(
                 p => p.MarkNewSessionAsync(It.IsAny<CancellationToken>()),
@@ -2122,7 +2123,7 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             return (new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy()), mockPersistence);
@@ -2185,7 +2186,7 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.NothingToReplace));
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -2236,6 +2237,7 @@ namespace LMLocal.Tests.Unit
             persistence.Verify(
                 p => p.StartSessionWithMessagesAsync(
                     It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 1 && m[0].Role == "user"),
+                    true,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
         }
@@ -2253,7 +2255,7 @@ namespace LMLocal.Tests.Unit
 
             // Logging is disabled (or the write failed): the log writer reports it, nothing else cares.
             persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(false);
 
             var outcome = await manager.TruncateLastExchangeAsync(false).ConfigureAwait(false);
@@ -2304,7 +2306,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(2), "Nothing may be dropped when the prompt does not match");
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -2368,7 +2370,7 @@ namespace LMLocal.Tests.Unit
             Assert.That(manager.GetHistoryCopy().Select(m => m.Content), Is.EqualTo(new[] { "summary", "compacted" }));
             Assert.That(manager.CurrentSessionId, Is.EqualTo(sessionId), "the live session must not change");
             mockPersistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
             mockPersistence.Verify(
                 p => p.SaveMessagesAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<CancellationToken>()),

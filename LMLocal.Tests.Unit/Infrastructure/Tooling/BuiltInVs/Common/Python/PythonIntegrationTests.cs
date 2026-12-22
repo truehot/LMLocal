@@ -20,8 +20,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         public void SetUp()
         {
             // NUnit skips TearDown when SetUp throws, so the folder is created only after Assert.Ignore.
-            string error;
-            if (!PythonExecutableLocator.Shared.TryLocateGlobal(out _python, out error))
+            if (!PythonExecutableLocator.Shared.TryLocateGlobal(out _python, out string error))
                 Assert.Ignore("Python 3.8+ is not installed on this machine: " + error);
 
             _folder = new TempFolder();
@@ -39,12 +38,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             var checker = new PythonSyntaxChecker();
 
-            List<SyntaxError> validErrors;
-            Assert.That(checker.IsSyntaxValid("# привет мир\nprint('тест')\n", out validErrors), Is.True);
+            Assert.That(checker.IsSyntaxValid("# привет мир\nprint('тест')\n", out List<SyntaxError> validErrors), Is.True);
             Assert.That(validErrors, Is.Empty);
 
-            List<SyntaxError> invalidErrors;
-            Assert.That(checker.IsSyntaxValid("def broken(\n    pass\n", out invalidErrors), Is.False);
+            Assert.That(checker.IsSyntaxValid("def broken(\n    pass\n", out List<SyntaxError> invalidErrors), Is.False);
             Assert.That(invalidErrors.Count, Is.EqualTo(1));
             Assert.That(invalidErrors[0].Id, Is.EqualTo("PY-SYNTAX"));
         }
@@ -58,7 +55,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             _folder.CreateFile(Path.Combine("env", "Lib", "broken.py"), "def broken(:\n");
 
             var locator = new FakePythonExecutableLocator { Executable = _python };
-            var checker = new PythonBuildChecker(locator, new PythonProcessRunner());
+            var checker = new PythonBuildChecker(locator, new ToolProcessRunner());
             var target = new PythonBuildTarget(_folder.Path, null, "App");
 
             PythonCheckResult clean = checker.CheckAsync(target, _folder.Path, TimeSpan.FromSeconds(30), CancellationToken.None).GetAwaiter().GetResult();
@@ -89,7 +86,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = new FakePythonExecutableLocator { Executable = _python };
             var detector = new FakePythonTestRunnerDetector { Kind = PythonTestRunnerKind.Unittest };
-            var runner = new PythonTestRunner(locator, new PythonProcessRunner(), detector);
+            var runner = new PythonTestRunner(locator, new ToolProcessRunner(), detector);
             var target = new PythonTestTarget(_folder.Path, _folder.Path, "test_sample.py", targetArgument: "test_sample.py", unittestTargetFile: "test_sample.py");
 
             PythonTestRunSummary all = runner.RunAsync(target, null, false, TimeSpan.FromSeconds(30), CancellationToken.None).GetAwaiter().GetResult();
@@ -125,7 +122,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = new FakePythonExecutableLocator { Executable = _python };
             var detector = new FakePythonTestRunnerDetector { Kind = PythonTestRunnerKind.Unittest };
-            var runner = new PythonTestRunner(locator, new PythonProcessRunner(), detector);
+            var runner = new PythonTestRunner(locator, new ToolProcessRunner(), detector);
 
             PythonTestRunSummary plain = runner.RunAsync(
                 new PythonTestTarget(_folder.Path, _folder.Path, "plain_tests", startDirectory: "plain_tests"),
@@ -154,14 +151,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 Path.Combine("tests", "sub", "test_same.py"),
                 "import unittest\nclass SubTests(unittest.TestCase):\n    def test_sub_should_not_run(self): self.fail('subfolder file ran')\n");
 
-            string error;
-            PythonTestTarget target = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.RunTests.ResolvePythonTarget(topFile, _folder.Path, out error);
+            PythonTestTarget target = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.RunTests.ResolvePythonTarget(topFile, _folder.Path, out string error);
             Assert.That(error, Is.Null);
             Assert.That(target, Is.Not.Null);
 
             var locator = new FakePythonExecutableLocator { Executable = _python };
             var detector = new FakePythonTestRunnerDetector { Kind = PythonTestRunnerKind.Unittest };
-            var runner = new PythonTestRunner(locator, new PythonProcessRunner(), detector);
+            var runner = new PythonTestRunner(locator, new ToolProcessRunner(), detector);
 
             PythonTestRunSummary summary = runner.RunAsync(target, null, false, TimeSpan.FromSeconds(30), CancellationToken.None).GetAwaiter().GetResult();
 
@@ -192,13 +188,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 "            with self.subTest(i=i):\n" +
                 "                self.skipTest('skip')\n");
 
-            string error;
-            PythonTestTarget target = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.RunTests.ResolvePythonTarget(file, _folder.Path, out error);
+            PythonTestTarget target = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.RunTests.ResolvePythonTarget(file, _folder.Path, out string error);
             Assert.That(error, Is.Null);
 
             var locator = new FakePythonExecutableLocator { Executable = _python };
             var detector = new FakePythonTestRunnerDetector { Kind = PythonTestRunnerKind.Unittest };
-            var runner = new PythonTestRunner(locator, new PythonProcessRunner(), detector);
+            var runner = new PythonTestRunner(locator, new ToolProcessRunner(), detector);
 
             PythonTestRunSummary summary = runner.RunAsync(target, null, false, TimeSpan.FromSeconds(30), CancellationToken.None).GetAwaiter().GetResult();
 

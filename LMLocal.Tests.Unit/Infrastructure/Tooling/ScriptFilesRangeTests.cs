@@ -11,8 +11,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         private static Dictionary<string, object> Params(params (string Key, object Value)[] pairs)
         {
             var parameters = new Dictionary<string, object>();
-            foreach (var pair in pairs)
-                parameters[pair.Key] = pair.Value;
+            foreach (var (key, value) in pairs)
+                parameters[key] = value;
             return parameters;
         }
 

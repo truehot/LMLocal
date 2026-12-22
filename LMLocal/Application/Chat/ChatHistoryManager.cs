@@ -128,6 +128,22 @@ namespace LMLocal.Application.Chat
         /// Clears history, starts a new session, and persists the provided messages in that new session.
         /// </summary>
         Task ClearAndSaveMessagesAsync(IEnumerable<ChatMessage> messages);
+
+        /// <summary>
+        /// True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, or is not on disk.
+        /// </summary>
+        bool KeepsChatInOpenSolution();
+
+        /// <summary>
+        /// True when the chat on screen has messages and does not stay when the open solution is shown, so its request is refused.
+        /// </summary>
+        bool BelongsToAnotherSolution();
+
+        /// <summary>
+        /// Writes the chat on screen as a new session when it is not on disk: in the open solution, or in the folder of the chat when no solution is open; the history stays as it is.
+        /// </summary>
+        Task EnsureSessionSavedAsync();
+
         /// <summary>
         /// Id of the session that is being written or was loaded last (the live session), or null when nothing is
         /// persisted. Read-only: querying it never mutates state.
@@ -170,6 +186,11 @@ namespace LMLocal.Application.Chat
         private ProviderState _nextAssistantProviderState;
 
         private string _chatDateLine;
+
+        /// <summary>
+        /// True while the history on screen is the conversation the startup auto-load put there and the user has not written in it yet.
+        /// </summary>
+        private bool _restoredAutomatically;
 
         private ProjectInstructions _projectInstructions;
         private string _projectInstructionsKey;
@@ -325,6 +346,7 @@ namespace LMLocal.Application.Chat
             lock (_lock)
             {
                 _history.Add(userMessage);
+                _restoredAutomatically = false;
             }
 
             _ = _persistence.SaveLastMessageAsync(userMessage, CancellationToken.None);
@@ -423,6 +445,7 @@ namespace LMLocal.Application.Chat
         private void ReplaceHistoryLocked(IEnumerable<ChatMessage> messages, bool keepProviderState = false)
         {
             _history.Clear();
+            _restoredAutomatically = false;
 
             foreach (var message in messages)
                 _history.Add(keepProviderState || message?.ProviderState == null ? message : message.CopyWith(message.Content, message.ToolCalls));
@@ -478,7 +501,7 @@ namespace LMLocal.Application.Chat
                 ReplaceHistoryLocked(replacement, keepProviderState);
             }
 
-            return await _persistence.StartSessionWithMessagesAsync(replacement, CancellationToken.None).ConfigureAwait(false);
+            return await _persistence.StartSessionWithMessagesAsync(replacement, true, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -645,7 +668,7 @@ namespace LMLocal.Application.Chat
                 }
             }
 
-            await _persistence.StartSessionWithMessagesAsync(list, CancellationToken.None).ConfigureAwait(false);
+            await _persistence.StartSessionWithMessagesAsync(list, list.Count > 0, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -675,6 +698,7 @@ namespace LMLocal.Application.Chat
 
             await _persistence.StartSessionWithMessagesAsync(
                 historyFragment ?? new List<ChatMessage>(),
+                historyFragment?.Count > 0,
                 CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -752,6 +776,7 @@ namespace LMLocal.Application.Chat
 
             await _persistence.StartSessionWithMessagesAsync(
                 consolidatedFragment ?? new List<ChatMessage>(),
+                consolidatedFragment?.Count > 0,
                 CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -812,7 +837,7 @@ namespace LMLocal.Application.Chat
                     return false;
             }
 
-            await _persistence.StartSessionWithMessagesAsync(newHistory, CancellationToken.None).ConfigureAwait(false);
+            await _persistence.StartSessionWithMessagesAsync(newHistory, true, CancellationToken.None).ConfigureAwait(false);
             return true;
         }
 
@@ -868,7 +893,8 @@ namespace LMLocal.Application.Chat
             if (current.Count > 0)
                 return current.ToList();
 
-            var sessions = await _persistence.ListSessionsAsync(_persistence.CurrentSolutionKey).ConfigureAwait(false);
+            string solutionKey = _persistence.CurrentSolutionKey;
+            var sessions = await _persistence.ListSessionsAsync(solutionKey).ConfigureAwait(false);
 
             if (sessions == null || sessions.Count == 0)
                 return new List<ChatMessage>();
@@ -893,6 +919,7 @@ namespace LMLocal.Application.Chat
                     continue;
 
                 ApplyLoadedHistory(own);
+                _restoredAutomatically = true;
                 return own;
             }
 
@@ -906,8 +933,12 @@ namespace LMLocal.Application.Chat
                 if (!HasConversation(copy))
                     continue;
 
+                // The solution changed while its session was read: a chat of the previous one must not become a chat of the one open now.
+                if (!await _persistence.TryStartCopyAsync(copy, solutionKey, CancellationToken.None).ConfigureAwait(false))
+                    return new List<ChatMessage>();
+
                 ApplyLoadedHistory(copy);
-                await _persistence.StartSessionWithMessagesAsync(copy, CancellationToken.None).ConfigureAwait(false);
+                _restoredAutomatically = true;
                 return copy;
             }
 
@@ -1087,10 +1118,60 @@ namespace LMLocal.Application.Chat
                     ReplaceHistoryLocked(messages);
                 }
 
-                await _persistence.StartSessionWithMessagesAsync(messages, CancellationToken.None).ConfigureAwait(false);
+                await _persistence.StartSessionWithMessagesAsync(messages, false, CancellationToken.None).ConfigureAwait(false);
             }
 
             return messages;
+        }
+
+        /// <summary>
+        /// True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, is not on disk, or the solution was closed again before the page asked.
+        /// </summary>
+        public bool KeepsChatInOpenSolution()
+        {
+            if (GetHistoryCopy().Count == 0)
+                return false;
+
+            SolutionListing current = _persistence.CurrentSolution;
+
+            if (current == null)
+                return true;
+
+            string key = _persistence.CurrentSessionSolutionKey;
+
+            if (string.IsNullOrEmpty(key))
+                return true;
+
+            if (string.Equals(key, current.Key, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.Equals(key, ChatLogConstants.NoSolutionKey, StringComparison.OrdinalIgnoreCase) && _restoredAutomatically)
+                return false;
+
+            return _settingsManager?.Current?.EnableChatLogging != true
+                || _persistence.IsSessionUnsaved
+                || _settingsManager?.Current?.KeepChatOnSolutionChange == true;
+        }
+
+        /// <summary>
+        /// True when the chat on screen has messages and does not stay when the open solution is shown, so its request is refused.
+        /// </summary>
+        public bool BelongsToAnotherSolution()
+        {
+            return GetHistoryCopy().Count > 0 && !KeepsChatInOpenSolution();
+        }
+
+        /// <summary>
+        /// Writes the chat on screen as a new session when it is not on disk: in the open solution, or in the folder of the chat when no solution is open; the history stays as it is.
+        /// </summary>
+        public async Task EnsureSessionSavedAsync()
+        {
+            var history = GetHistoryCopy();
+
+            if (history.Count == 0 || !_persistence.IsSessionUnsaved)
+                return;
+
+            await _persistence.StartSessionWithMessagesAsync(history, _persistence.CurrentSolution == null, CancellationToken.None).ConfigureAwait(false);
         }
     }
 }

@@ -91,8 +91,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(header.Metadata.Examples.Count, Is.EqualTo(2));
             Assert.That(header.Metadata.Examples[0].Args, Is.EqualTo(new[] { "README.md", "known issues" }));
 
-            var values = new List<string>();
-            Assert.That(ScriptArguments.TryBind(header.Metadata, header.Metadata.Examples[1].Args, out values, out string error), Is.True, error);
+            Assert.That(ScriptArguments.TryBind(header.Metadata, header.Metadata.Examples[1].Args, out List<string> values, out string error), Is.True, error);
             Assert.That(values, Is.EqualTo(new[] { "src/Program.cs", "TODO" }), "a default fills the position the example leaves out");
         }
 
@@ -294,8 +293,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                 "/// <param name=\"c\" default=\"z\">C.</param>\n" +
                 "Console.WriteLine(1);");
 
-            var values = new List<string>();
-            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { " padded ", string.Empty }, out values, out string error), Is.True, error);
+            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { " padded ", string.Empty }, out List<string> values, out string error), Is.True, error);
 
             Assert.That(values, Is.EqualTo(new[] { " padded ", string.Empty, "z" }));
         }
@@ -306,8 +304,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             ScriptHeader header = ScriptMetadataParser.Read(
                 "/// <summary>Counts.</summary>\n/// <param name=\"file\" type=\"solution-path\">Path.</param>\n/// <param name=\"count\" type=\"integer\">Count.</param>\nConsole.WriteLine(1);");
 
-            var values = new List<string>();
-            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { "README.md" }, out values, out string error), Is.False);
+            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { "README.md" }, out _, out string error), Is.False);
 
             Assert.That(error, Does.Contain("Argument 1 ('count')"));
             Assert.That(error, Does.Contain("integer"));
@@ -319,8 +316,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         {
             ScriptHeader header = ScriptMetadataParser.Read("/// <summary>Counts.</summary>\nConsole.WriteLine(1);");
 
-            var values = new List<string>();
-            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { "extra" }, out values, out string error), Is.False);
+            Assert.That(ScriptArguments.TryBind(header.Metadata, new[] { "extra" }, out _, out string error), Is.False);
             Assert.That(error, Does.Contain("takes no arguments"));
         }
 
@@ -329,8 +325,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         {
             ScriptHeader header = ScriptMetadataParser.Read("/// <summary>Counts.</summary>\n/// <param name=\"a\">A.</param>\nConsole.WriteLine(1);");
 
-            var values = new List<string>();
-            Assert.That(ScriptArguments.TryBind(header.Metadata, new string[] { null }, out values, out string error), Is.False);
+            Assert.That(ScriptArguments.TryBind(header.Metadata, new string[] { null }, out _, out string error), Is.False);
             Assert.That(error, Does.Contain("is null"));
         }
 

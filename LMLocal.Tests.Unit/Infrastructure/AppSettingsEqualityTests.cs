@@ -144,5 +144,23 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(a.Equals(b), Is.True, "the setting is compared without case");
             Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
         }
+
+        [Test]
+        public void AppSettings_Equals_IncludesKeepChatOnSolutionChange()
+        {
+            var a = new AppSettings();
+            var b = new AppSettings();
+
+            Assert.That(a.KeepChatOnSolutionChange, Is.False, "the chat is replaced with the chat of the opened solution by default");
+            Assert.That(a.Equals(b), Is.True);
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.KeepChatOnSolutionChange = true;
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.KeepChatOnSolutionChange = false;
+            Assert.That(a.Equals(b), Is.True);
+        }
     }
 }

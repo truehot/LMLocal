@@ -256,6 +256,10 @@ class AppController {
             await this._resyncAfterRefusedReplace(refused, errorMessage);
         });
 
+        bridgeMessageHandler.onChatOfAnotherSolution.on(async (errorMessage) => {
+            await this._resyncAfterChatOfAnotherSolution(errorMessage);
+        });
+
         bridgeMessageHandler.onProjectInstructionsChanged.on(() => {
             this._refreshProjectInstructions();
             this._refreshSkills();
@@ -598,6 +602,21 @@ class AppController {
         }
     }
 
+    /**
+     * The chat on screen was not started in the open solution: it is replaced with the conversation of that solution,
+     * the refusal is shown and the prompt goes back to the input with its images.
+     */
+    async _resyncAfterChatOfAnotherSolution(errorMessage) {
+        const prompt = appManager.getLastPrompt();
+
+        await appManager.replaceChatWithOpenSolutionAsync();
+
+        if (errorMessage) toast.show(`${errorMessage}`, 'error');
+
+        inputComponent.appendImages(prompt.images);
+        if (prompt.text) inputComponent.appendText(prompt.text);
+    }
+
     _detachEvents() {
         if (this._appStoreListener) {
             appStore.unsubscribe(this._appStoreListener);
@@ -657,6 +676,7 @@ class AppController {
         bridgeMessageHandler.onToolCode.off();
         bridgeMessageHandler.onHistorySummarized.off();
         bridgeMessageHandler.onReplaceRefused.off();
+        bridgeMessageHandler.onChatOfAnotherSolution.off();
         inputComponent.onEditModeChanged.off();
         inputComponent.onSkillsRequested.off();
         menuComponent.onClick.off();

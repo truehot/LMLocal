@@ -67,7 +67,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Name = ToolName,
                 Description = "Use this tool to find where a C# symbol (class, interface, struct, enum, method, property, field) is declared and every place it is used. Prefer it over a text search for a C# identifier: it resolves the symbol through the compiler, so matches in comments, strings and unrelated same-named text are not returned. " +
                     $"Several symbols whose declarations you need: pass them all in 'symbol_names' (up to {MaxSymbolNames}) in ONE call, not one call per symbol; the response has 'symbols', one block per name in request order with its 'symbol_name' and 'definitions' (or its own success=false and error_message). 'symbol_names' returns definitions only: for usages call again with one 'symbol_name'. " +
-                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, read exactly that range. References (default included): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project, or, with 'file:line' in file_path, the declaration at or nearest to that line (one of several overloads); without file_path, the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name, 'note' says whose references these are and gives the 'file:line' of another one. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
+                    "Definitions: declaration sites of every matching symbol (file, line, text of that line, end_line, column, full signature with parameters, modifiers, namespace), deduplicated, up to 100; not paginated. line..end_line is the whole declaration (attributes through the closing brace, or the ';' line of an expression-bodied member): to read a whole method or property, read exactly that range. References (only when include_references is true; default false): usages of ONE symbol grouped by file (file_path, lines), up to 5000 total, paginated (page size default 50, max 200) via page_token. Reference target: if file_path is set, the first symbol declared in that file, folder or project, or, with 'file:line' in file_path, the declaration at or nearest to that line (one of several overloads); without file_path, the first exact case-sensitive name match, else the first case-insensitive match. For overloads/partials, definitions include all declarations, but references cover only the selected symbol; when several different symbols share the name, 'note' says whose references these are and gives the 'file:line' of another one. Name matching prefers exact case-sensitive matches and falls back to case-insensitive only if no exact match exists. file_path restricts only the returned definitions to that place; references are still searched across the whole solution. Does NOT return method bodies, fields, properties, base classes, or dependencies. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -75,7 +75,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     {
                         { SymbolNameParameter, new ToolDetails { Type = "string", Description = "The name of the symbol to look up, like 'ToolCalls'. 'Type.Member' (like 'ChatMessage.ToolCalls') selects the member of that type. Exact case-sensitive matches are preferred; if none exist, case-insensitive matches are used. Required unless 'symbol_names' is passed." } },
                         { "file_path", new ToolDetails { Type = "string", Description = "Restricts returned definitions to this file, folder or project of the solution (relative or absolute path, or a project name): only declaration sites inside it are returned. Also selects the reference target — usages are computed for the first symbol declared there; 'file:line' selects the declaration at or nearest to that line (one of several overloads). References themselves are still searched across the entire solution." } },
-                        { "include_references", new ToolDetails { Type = "boolean", Description = "Whether to include usages (references). Default true." } },
+                        { "include_references", new ToolDetails { Type = "boolean", Description = "Whether to include usages (references). Default false." } },
                         { "max_references", new ToolDetails { Type = "integer", Description = "Number of references per page (page size). Default 50, max 200. Total references never exceed 5000 regardless of page size." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so symbol_name and file_path may be left out. Pass 'last' (together with the same symbol_name and file_path) to get the last page of references, 'first' for the first." } },
                         {
@@ -177,7 +177,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Definitions = info.Definitions ?? new List<DefinitionItem>(),
                 References = pagedRefs,
                 TotalReferences = total,
-                Showing = ToolPagination.Describe(skip, pagedRefs.Count, total, nextToken != null, pageSize),
+                Showing = ToolPagination.Describe(skip, pagedRefs.Count, total, pageSize),
                 NextPageToken = nextToken,
                 HasMoreResults = nextToken != null || info.HasMoreResults,
                 Note = info.Note,
@@ -323,7 +323,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     if (namedProject != null)
                     {
                         scopeProject = namedProject.Name;
-                        scopeNote = BuildScopeNote(scopePath, true);
+                        scopeNote = BuildScopeNote(scopePath, true, includeReferences);
                     }
                     else
                     {
@@ -335,7 +335,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         if (resolved.IsFolder)
                         {
                             scopeFolder = resolved.AbsolutePath.TrimEnd('\\', '/') + "\\";
-                            scopeNote = BuildScopeNote(scopePath, false);
+                            scopeNote = BuildScopeNote(scopePath, false, includeReferences);
+                        }
+                        else if (!IsCSharpSourceFile(resolved.AbsolutePath))
+                        {
+                            scopeNote = JoinNotes(resolved.Note, BuildIgnoredNonCSharpFileNote(scopePath));
                         }
                         else
                         {
@@ -455,7 +459,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             TotalReferences = 0,
                             NextPageToken = null,
                             HasMoreResults = false,
-                            Note = JoinNotes(BuildSymbolSearchNote(symbolName, memberName, containerName, foundSymbols.Count > 0), scopeNote)
+                            Note = JoinNotes(
+                                containerName == null && foundSymbols.Count == 0 && (scoped || scopeProject != null)
+                                    ? $"Symbol '{symbolName}' was not found in file_path '{filePathParam}'. Verify file_path, or omit it to search the whole solution."
+                                    : BuildSymbolSearchNote(symbolName, memberName, containerName, foundSymbols.Count > 0),
+                                scopeNote)
                         };
 
                         // 'file:line' picks the declaration at or nearest to that line, with or without references: definitions start with it.
@@ -746,10 +754,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Note for a file_path that names a project or a folder: it was used as the place of the declarations, not as a file.
         /// </summary>
-        internal static string BuildScopeNote(string filePath, bool isProjectName)
+        internal static string BuildScopeNote(string filePath, bool isProjectName, bool includeReferences = true)
         {
             string what = isProjectName ? "a project" : "a folder";
-            return $"file_path '{filePath}' is {what}: definitions are only the declarations inside it, and the references are those of the first of them; references are still searched across the whole solution.";
+            string definitions = $"file_path '{filePath}' is {what}: definitions are only the declarations inside it";
+            return includeReferences
+                ? definitions + ", and the references are those of the first of them; references are still searched across the whole solution."
+                : definitions + ".";
+        }
+
+        internal static bool IsCSharpSourceFile(string filePath)
+        {
+            return string.Equals(Path.GetExtension(filePath), ".cs", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string BuildIgnoredNonCSharpFileNote(string filePath)
+        {
+            return $"Ignored file_path '{filePath}' because it is not a C# source file (.cs); searched the whole solution instead.";
         }
 
         /// <summary>
@@ -924,7 +945,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             ParameterStatus includeStatus = ToolParameter.ReadBool(parameters, "include_references", out bool includeReferences);
             if (includeStatus != ParameterStatus.Valid)
-                includeReferences = true;
+                includeReferences = false;
 
             int pageSize = ReadPageSize(parameters);
 

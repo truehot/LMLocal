@@ -120,11 +120,13 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             {
                 ModelOverride = "override-model",
                 MaxRoundsOverride = 1,
+                TimeoutSecondsOverride = 5,
                 RootDefaults = RootDefaults()
             });
 
             Assert.That(request.Model, Is.EqualTo("override-model"));
             Assert.That(request.MaxRounds, Is.EqualTo(1));
+            Assert.That(request.TimeoutSeconds, Is.EqualTo(5));
         }
 
         [Test]

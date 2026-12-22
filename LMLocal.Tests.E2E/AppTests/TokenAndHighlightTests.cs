@@ -162,9 +162,12 @@ public class TokenAndHighlightTests : AppTestBase
         var headerSvg = await Page.Locator(".header-copy-btn svg").First.EvaluateAsync<string>(normalize);
         var messageSvg = await Page.Locator(".message-copy-btn svg").First.EvaluateAsync<string>(normalize);
 
-        Assert.That(headerSvg, Is.Not.Empty, "Code block copy button should render an icon");
-        Assert.That(headerSvg, Is.EqualTo(messageSvg),
-            "Code block copy button and message copy button must use the same icon");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(headerSvg, Is.Not.Empty, "Code block copy button should render an icon");
+            Assert.That(headerSvg, Is.EqualTo(messageSvg),
+                "Code block copy button and message copy button must use the same icon");
+        }
     }
 
     [Test]

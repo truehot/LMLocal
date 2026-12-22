@@ -207,7 +207,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(first.Note, Is.EqualTo("SubAgent recovered from unresolved ref markers (attempt 1 of 1)."));
             Assert.That(first.Nudge, Does.StartWith("[AUTOMATED GUARD: UNRESOLVED REF MARKERS]\n"));
             Assert.That(first.Nudge, Does.Not.Contain("\r"), "one line ending in the whole nudge");
-            Assert.That(first.Nudge, Does.Contain("cannot be expanded:\n@src\\A.cs:210-247\n@src\\B.cs:5\nFor each marker"));
+            Assert.That(first.Nudge, Does.Contain("(diagnostic list):\n@src\\A.cs:210-247\n@src\\B.cs:5\nDo not copy"));
             Assert.That(first.Nudge, Does.Contain("@src\\A.cs:210-247"));
             Assert.That(first.Nudge, Does.Contain("@src\\B.cs:5"));
             Assert.That(second.Action, Is.EqualTo(RecoveryAction.Proceed), "the answer goes out as it is after the one attempt");

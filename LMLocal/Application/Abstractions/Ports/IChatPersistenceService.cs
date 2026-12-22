@@ -28,9 +28,14 @@ namespace LMLocal.Application.Abstractions.Ports
         Task MarkNewSessionAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Starts a new session and writes its session_start line together with <paramref name="messages"/> as a single append.
+        /// Starts a new session and writes its session_start line together with <paramref name="messages"/> as a single append; with <paramref name="sameChat"/> a chat takes the next session in the folder it was started in, including a chat started without a solution, even while another solution or none is open, and even when no message is left; a chat that is not on disk goes into the open solution instead.
         /// </summary>
-        Task<bool> StartSessionWithMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default);
+        Task<bool> StartSessionWithMessagesAsync(IReadOnlyList<ChatMessage> messages, bool sameChat = false, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Starts a new session with a copy of <paramref name="messages"/> read for the solution <paramref name="solutionKey"/>; false when another solution, or none, is open by the time the copy is written: the current session then stays as it is and nothing is written.
+        /// </summary>
+        Task<bool> TryStartCopyAsync(IReadOnlyList<ChatMessage> messages, string solutionKey, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Reads the messages of one session file in chronological order; with <paramref name="continueSession"/> the file is taken over at once and later messages are appended to it, and a session another window holds gives no messages.
@@ -51,6 +56,16 @@ namespace LMLocal.Application.Abstractions.Ports
         /// Name of the folder that holds the sessions of the open solution, or no-solution when none is open.
         /// </summary>
         string CurrentSolutionKey { get; }
+
+        /// <summary>
+        /// Name of the folder that holds the sessions of the solution the current session was started in; null while a new chat has no message yet.
+        /// </summary>
+        string CurrentSessionSolutionKey { get; }
+
+        /// <summary>
+        /// True when the chat on screen is not on disk (its file could not be opened, a write failed, or messages arrived while chat logging was off), so the chat stays in memory only until the whole chat is started again; always false while chat logging is off.
+        /// </summary>
+        bool IsSessionUnsaved { get; }
 
         /// <summary>
         /// Visual Studio installation and hive that a new session records, so a window finds its own conversations again.

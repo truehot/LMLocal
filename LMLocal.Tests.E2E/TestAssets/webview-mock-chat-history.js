@@ -223,8 +223,15 @@ function __startMock() {
                 currentSolution: null,
                 solutions: []
             }),
+            // Like the host: a loaded session becomes the current history, and one that cannot be read (__unreadableSession) leaves it as it is.
             GetChatSessionByIdAsync: async (sessionId) => {
-                const msgs = __MOCK_SESSION_MESSAGES[sessionId] || [];
+                const msgs = sessionId === window.__unreadableSession ? [] : (__MOCK_SESSION_MESSAGES[sessionId] || []);
+                if (msgs.length > 0) window.__currentHistory = msgs;
+                return JSON.stringify({ hasSession: msgs.length > 0, messages: msgs });
+            },
+            GetCurrentChatHistoryAsync: async () => {
+                if (window.__currentHistoryDelay) await new Promise(resolve => setTimeout(resolve, window.__currentHistoryDelay));
+                const msgs = window.__currentHistory || [];
                 return JSON.stringify({ hasSession: msgs.length > 0, messages: msgs });
             },
         };

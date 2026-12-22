@@ -144,8 +144,11 @@ public class ModelsConfigDialogTests : AppTestBase
         await Expect(dialog).Not.ToBeVisibleAsync();
 
         var saved = await Page.EvaluateAsync<string>("window.__lastSavedModelsConfig || 'null'");
-        Assert.That(saved, Does.Contain("persisted-model"));
-        Assert.That(saved, Does.Contain("Persisted Model"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Does.Contain("persisted-model"));
+            Assert.That(saved, Does.Contain("Persisted Model"));
+        }
     }
 
     [Test]
@@ -184,8 +187,11 @@ public class ModelsConfigDialogTests : AppTestBase
         await Expect(dialog).Not.ToBeVisibleAsync();
 
         var saved = await Page.EvaluateAsync<string>("window.__lastSavedModelsConfig || 'null'");
-        Assert.That(saved, Does.Not.Contain("manual/custom-model"));
-        Assert.That(saved, Does.Contain("qwen2.5-coder-7b-instruct"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Does.Not.Contain("manual/custom-model"));
+            Assert.That(saved, Does.Contain("qwen2.5-coder-7b-instruct"));
+        }
     }
 }
 

@@ -85,7 +85,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(response.Files[0].Success, Is.False);
             Assert.That(response.Files[0].ErrorMessage, Does.Contain("File not found"));
             Assert.That(response.Files[1].Success, Is.True);
-            Assert.That(response.Files[2].ErrorMessage, Does.Contain("end_line must be greater"));
+            Assert.That(response.Files[2].ErrorMessage, Does.Contain("Invalid line range"));
             Assert.That(_reader.GetCompletionMessage(response), Does.StartWith("Read 1 line from 1 of 3 ranges (2 failed: File not found"));
         }
 
@@ -385,7 +385,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 ["end_line"] = 2
             });
 
-            Assert.That(result.ErrorMessage, Does.EndWith($"not a line count: omit end_line to read from line {int.MaxValue}."));
+            Assert.That(result.ErrorMessage, Does.Contain("Verify start_line and end_line (end_line is the last line number, not a count)."));
             Assert.That(result.ErrorMessage, Does.Not.Contain("2147483648"));
         }
 
@@ -503,8 +503,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.ErrorMessage, Is.EqualTo(
-                "end_line must be greater than or equal to start_line (got start_line 413, end_line 30). " +
-                "end_line is the last line number to read, not a line count: to read 30 lines from line 413, pass end_line 442, or omit end_line."));
+                "Invalid line range: start_line (413) > end_line (30). " +
+                "Verify start_line and end_line (end_line is the last line number, not a count)."));
         }
 
         [Test]

@@ -6,6 +6,9 @@
     <VSTestHostRootSuffix>Exp</VSTestHostRootSuffix>
     <CopyVsixToTestDirectory>true</CopyVsixToTestDirectory>
     <IsTestProject>true</IsTestProject>
+    <!-- E2E tests share one experimental VS instance, a fixed named pipe and LM Studio: keep them sequential. -->
+    <ParallelizeAssembly>false</ParallelizeAssembly>
+    <ParallelizeTestWorkers>false</ParallelizeTestWorkers>
     <Platforms>AnyCPU;x64</Platforms>
     <SonarQubeTestProject>True</SonarQubeTestProject>
   </PropertyGroup>

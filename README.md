@@ -211,7 +211,8 @@ To use LM Local, you need:
 ### Infrastructure & Settings
 - ⚙️ **Persistent Settings** – Centralized configuration for API URLs, stream timeouts, and history management.
 - 🔌 **Connect on Startup** – Automatically connects to the LLM server on extension startup.
-- 🔄 **Auto-Load History on Startup** – Restores the most recent conversation of the open solution, also when you open another solution; closing a solution starts an empty chat. Two Visual Studio windows never continue the same conversation; each gets back its own.
+- 🔄 **Auto-Load History on Startup** – Restores the most recent conversation of the open solution, also when you open another solution. Two Visual Studio windows never continue the same conversation; each gets back its own.
+- 📌 **Keep the Chat Between Solutions** – Optional setting: the current conversation continues in the solution you open instead of being replaced with the chat of that solution. When chat history is not saved, the chat always stays.
 - ⏳ **Customizable Timeout** – Adjustable streaming inactivity limit for slower local models (0 = never timeout).
 - 🔔 **Flash Taskbar When Done** – Flashes the Visual Studio taskbar icon when a response is ready while Visual Studio is in the background.
 - 🚦 **Retry once on rate limit** – Optional setting: when the provider reports too many requests, LM Local waits and sends the request once more.
@@ -228,10 +229,10 @@ The **"Providers..."** dialog allows you to create and save multiple provider pr
 
 > 🔒 **Privacy & Data Usage Note:** Unlike local servers which keep 100% of your data offline on your machine, **cloud remote providers** process your requests on external servers. Data retention policies vary significantly by provider - some services may use your prompt history and codebase context for model training by default. Always verify the provider's privacy policy and terms of service before transmitting proprietary or sensitive source code.
 
-Once configured, you can seamlessly switch between your saved profiles via the main settings.
+Once configured, you can seamlessly switch between your saved profiles: click the model name in the top header and pick a profile in the **Select Model** window.
 
 > **⚠️ Note on Settings:**
-> LM Local always uses the values in **Settings**. A provider profile only fills them in (API base URL, API key, etc.) when you select it there.
+> LM Local always uses the values in **Settings**. A provider profile only fills them in (API base URL, API key, etc.) when you select it in the **Select Model** window or in Settings.
 > * **Single provider:** You can configure Settings directly without needing a profile.
 > * **Multiple providers:** Set them up as profiles via **Providers...** and keep provider-specific endpoints and keys inside each profile.
 > * **Headers:** extra HTTP headers live in the profile only and are never copied into Settings, so they need a profile even when you use a single provider.
@@ -257,14 +258,10 @@ How to configure a custom remote endpoint and activate it inside the extension.
    * > 💡 **Note:** The extension allows any profile names, but if you create multiple profiles with completely identical fields, the system will always use the first one.
 3. Click **Apply**, then click **Save Changes** to close the window.
 
-#### Step 2: Switch to the New Provider
-1. Open the menu (**`…`**) again and select **"Settings..."**.
-2. In the **AI provider** dropdown, select your newly created **`Ollama cloud`** profile.
-3. Save settings, and you are ready to chat!
-
-#### Step 3: Select Your Model
-1. Click the model name (or **"Select model..."** placeholder) in the top header.
-2. Search, filter, and select your desired model from the window to activate it.
+#### Step 2: Switch to the New Provider and Model
+1. Click the model name (or **"Select model..."** placeholder) in the top header to open the **Select Model** window.
+2. In the provider dropdown at the top, select your newly created **`Ollama cloud`** profile. The switch is saved immediately and the model list reloads.
+3. Select a model from the list, and you are ready to chat!
 
 ### Custom HTTP headers
 
@@ -410,11 +407,13 @@ Open this from the extension's main menu. You’ll see all built‑in tools (for
 | `csharp_script` | Runs a short C# script written by the AI (or a saved one) in an isolated process and returns its output, or saves a script without running it. | C# (.NET Framework 4.8) | Off by default; see **C# scripts** below. Needs write/modify tools. |
 | `script_files` | Lists, describes and reads saved scripts, the results scripts wrote in this chat session, and the read-only folders a script may read. | – | Available together with `csharp_script`. |
 
-`*` **Automatic syntax check applies to:** C#, VB, `.js`/`.mjs`/`.cjs`, `.py`/`.pyw`/`.pyi`, C/C++ (`.c`, `.cpp`, `.cc`, `.cxx`, `.c++`, `.ixx`, `.cppm`, `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tpp`, `.txx`), `.html`/`.htm`/`.css`, `.xml`/`.csproj`/`.vcxproj`/`.filters`/`.xaml`/`.props`/`.targets`/`.config`, `.json` and `.yaml`/`.yml`.
+`*` **Automatic syntax check applies to:** C#, VB.NET, C/C++, JavaScript (except `.jsx`), TypeScript (including `.tsx`), Python, HTML, CSS, JSON, YAML and XML (including `.xaml`, `.config`, `.props`, `.targets`, `.csproj` and `.vcxproj`).
 
 > **Project files:** Editing a project file (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`, `.pyproj`) reloads the project in Visual Studio right away so the next build picks up the changes (any unsaved changes to that project in Visual Studio are discarded, and the tool reports this). Edits to the `.sln` file take effect only after you reload the solution.
 
 > **Python support:** Requires Python 3.8+ (auto-detected from `.venv`, `.pyproj`, `PATH`, or standard installation folders; `ruff` and `pytest` are used automatically when installed). If Python is not installed, syntax checks on `.py` files are skipped.
+
+> **TypeScript support:** Syntax checks on TypeScript files need the "JavaScript and TypeScript language support" component of Visual Studio, which the ASP.NET and Node.js workloads install. Without it, these checks are skipped.
 
 > **C++ support:** A `.vcxproj` of the open solution is built by MSBuild; run `build_solution` before `run_tests`, which tests the last build. Native Unit Test projects run through Visual Studio's test tools; GoogleTest, Catch2, doctest and Boost.Test projects are recognized from their references. A project without a test framework reference is never started. Syntax checks on C/C++ files are structural and need no compiler.
 
@@ -501,17 +500,24 @@ Side benefits:
 ### Subagents Setup & Configuration
 
 > **⚡ Model & Hardware Notes:** 
-> * **Prompt Optimization:** Built-in subagent system prompts are currently tested and verified only with **`google_gemma-4-e4b-it`** ([`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF)). Using other models may require adjusting the prompts.
+> * **Prompt Optimization:** Built-in subagent system prompts are currently tested and verified with **`google_gemma-4-e4b-it`** ([`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF)) and **`gemma-4-e4b-it-artemis`** ([`turintech/gemma-4-E4B-it-Artemis-GGUF`](https://huggingface.co/turintech/gemma-4-E4B-it-Artemis-GGUF)). Using other models may require adjusting the prompts.
 > * **When to Run Locally:** Running subagents locally makes sense if your hardware can sustain **60–80+ tokens/sec** (achievable with MTP enabled on an NVIDIA GPU with 6GB+ VRAM, 8GB+ recommended). If your local generation is slower, consider binding a fast cloud API via **Option 2**.
 
 ---
 
 ### Option 1: Quick Start (Default Local Setup)
 
-Out of the box, subagents use `google_gemma-4-e4b-it` on the default local LM Studio server (`http://localhost:1234`). For Ollama or any other server, use **Option 2**.
+Two local models are supported on the default LM Studio server (`http://localhost:1234`): **`google_gemma-4-e4b-it`** and **`gemma-4-e4b-it-artemis`**. Pick either one. For any other model or server (Ollama, cloud API), use **Option 2**.
 
-1. **Start the Local Server:** Open LM Studio and load `google_gemma-4-e4b-it` (`bartowski/google_gemma-4-E4B-it-GGUF`).
-   * **Enable MTP:** Select the draft model ([`gemma-4-E4B-it-assistant`](https://huggingface.co/AtomicChat/gemma-4-E4B-it-assistant-GGUF)) in the LM Studio settings to hit high token speeds.
+1. **Start the Local Server:** Open LM Studio and load one of the models:
+
+   | Model | Tested quant | Download | MTP draft model |
+   | :--- | :--- | :--- | :--- |
+   | `google_gemma-4-e4b-it` | **Q4_K_M** | [`bartowski/google_gemma-4-E4B-it-GGUF`](https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF) | [`gemma-4-E4B-it-assistant`](https://huggingface.co/AtomicChat/gemma-4-E4B-it-assistant-GGUF), **F16** |
+   | `gemma-4-e4b-it-artemis` | **Q4_0** | [`turintech/gemma-4-E4B-it-Artemis-GGUF`](https://huggingface.co/turintech/gemma-4-E4B-it-Artemis-GGUF) | `mtp-gemma-4-E4B-it-Artemis`, **Q4_0** (same repository, `MTP` folder) |
+
+   * **Select the Model:** `google_gemma-4-e4b-it` is preselected. For Artemis, select it once: make it the active chat model, open **Sub Agents** from the main menu, click **Use Active Model**, then **Save**.
+   * **Enable MTP:** Select the draft model in the LM Studio settings to hit high token speeds.
    * **Set Context Size:** Set context length to **40,000** (scale up for parallel execution, e.g., **80,000** for parallelism = 2).
 2. **Enable & Run:** In Visual Studio, select your primary heavy model for the main chat (e.g., GPT-5, DeepSeek), enable subagents via the **'s'** toolbar icon, and send a task (e.g., *"Find my class in the solution"*).
 

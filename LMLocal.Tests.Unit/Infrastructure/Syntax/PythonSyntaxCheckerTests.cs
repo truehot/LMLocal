@@ -20,8 +20,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_ValidSource_ReturnsTrueWithoutErrors()
         {
-            var runner = new FakePythonProcessRunner();
-            runner.Handler = invocation => new PythonProcessResult { ExitCode = 0 };
+            var runner = new FakeToolProcessRunner { Handler = invocation => new ToolProcessResult { ExitCode = 0 } };
 
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
@@ -32,7 +31,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_RunsTheIsolatedInterpreterWithTheSourceOnStdin()
         {
-            var runner = new FakePythonProcessRunner();
+            var runner = new FakeToolProcessRunner();
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
             checker.IsSyntaxValid("print('hi')", out _);
@@ -51,7 +50,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_LeadingBom_IsRemovedFromTheSource()
         {
-            var runner = new FakePythonProcessRunner();
+            var runner = new FakeToolProcessRunner();
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
             checker.IsSyntaxValid("\uFEFFprint('hi')", out _);
@@ -62,11 +61,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_SyntaxErrorJson_ReturnsTheReportedPosition()
         {
-            var runner = new FakePythonProcessRunner();
-            runner.Handler = invocation => new PythonProcessResult
+            var runner = new FakeToolProcessRunner
             {
-                ExitCode = 1,
-                StdOut = "{\"id\": \"PY-SYNTAX\", \"line\": 3, \"column\": 12, \"end_line\": 3, \"end_column\": 13, \"message\": \"expected ':'\"}"
+                Handler = invocation => new ToolProcessResult
+                {
+                    ExitCode = 1,
+                    StdOut = "{\"id\": \"PY-SYNTAX\", \"line\": 3, \"column\": 12, \"end_line\": 3, \"end_column\": 13, \"message\": \"expected ':'\"}"
+                }
             };
 
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
@@ -90,7 +91,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_NoInterpreter_AcceptsTheSource()
         {
-            var runner = new FakePythonProcessRunner();
+            var runner = new FakeToolProcessRunner();
             var checker = new PythonSyntaxChecker(new FakePythonExecutableLocator(), runner);
 
             Assert.That(checker.IsSyntaxValid("def broken(", out var errors), Is.True);
@@ -101,8 +102,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_CheckTimedOut_AcceptsTheSource()
         {
-            var runner = new FakePythonProcessRunner();
-            runner.Handler = invocation => new PythonProcessResult { ExitCode = -1, TimedOut = true };
+            var runner = new FakeToolProcessRunner { Handler = invocation => new ToolProcessResult { ExitCode = -1, TimedOut = true } };
 
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
@@ -113,8 +113,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [Test]
         public void IsSyntaxValid_UnexpectedOutput_AcceptsTheSource()
         {
-            var runner = new FakePythonProcessRunner();
-            runner.Handler = invocation => new PythonProcessResult { ExitCode = 1, StdOut = "Traceback (most recent call last):" };
+            var runner = new FakeToolProcessRunner { Handler = invocation => new ToolProcessResult { ExitCode = 1, StdOut = "Traceback (most recent call last):" } };
 
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
@@ -125,7 +124,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Syntax
         [TestCase("")]
         public void IsSyntaxValid_EmptySource_IsValidWithoutRunningPython(string source)
         {
-            var runner = new FakePythonProcessRunner();
+            var runner = new FakeToolProcessRunner();
             var checker = new PythonSyntaxChecker(Locator(Python), runner);
 
             Assert.That(checker.IsSyntaxValid(source, out var errors), Is.True);

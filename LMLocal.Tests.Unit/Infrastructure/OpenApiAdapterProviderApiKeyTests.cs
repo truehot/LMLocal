@@ -89,8 +89,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             if (_wrapper.Requests.Count == 0)
                 return null;
 
-            string value;
-            return _wrapper.Requests[_wrapper.Requests.Count - 1].Headers.TryGetValue("Authorization", out value) ? value : null;
+            return _wrapper.Requests[_wrapper.Requests.Count - 1].Headers.TryGetValue("Authorization", out string value) ? value : null;
         }
 
         private class CapturedRequest

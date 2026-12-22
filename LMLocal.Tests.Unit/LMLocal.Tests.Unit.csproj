@@ -99,6 +99,7 @@
     <Compile Include="Application\SubAgents\FileRefMarkerTests.cs" />
     <Compile Include="Application\SubAgents\ReadLedgerTests.cs" />
     <Compile Include="Application\SubAgents\ReadRefExpanderTests.cs" />
+    <Compile Include="Application\SubAgents\RepeatedAnswerDetectorTests.cs" />
     <Compile Include="Application\SubAgents\SearchRefExpansionTests.cs" />
     <Compile Include="Application\SubAgents\SubAgentPipelineConfigTests.cs" />
     <Compile Include="Application\SubAgents\SubAgentPipelineProgressTests.cs" />
@@ -197,6 +198,9 @@
     <Compile Include="Infrastructure\Syntax\PythonSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\Syntax\SyntaxCheckerFactoryCppTests.cs" />
     <Compile Include="Infrastructure\Syntax\SyntaxCheckerFactoryPythonTests.cs" />
+    <Compile Include="Infrastructure\Syntax\SyntaxCheckerFactoryTypeScriptTests.cs" />
+    <Compile Include="Infrastructure\Syntax\TypeScriptIntegrationTests.cs" />
+    <Compile Include="Infrastructure\Syntax\TypeScriptSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\ToolApprovalJournalTests.cs" />
     <Compile Include="Infrastructure\Mcp\HttpMcpClientTests.cs" />
     <Compile Include="Infrastructure\Mcp\McpConfigManagerTests.cs" />
@@ -272,13 +276,14 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitLogParserTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitParserRobustnessTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\Parsers\GitStatusParserTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\NodeJs\TypeScriptToolLocatorTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\JsonTextParameterTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ToolParameterTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectFileKindTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonBuildCheckerTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonExecutableLocatorTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonIntegrationTests.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonProcessRunnerTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\ToolProcessRunnerTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonTestFakes.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchQueryFallbackTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\DeclarationMatcherTests.cs" />

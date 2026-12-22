@@ -55,9 +55,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects
                 if (ErrorHandler.Failed(solution.GetProjectOfUniqueName(project.UniqueName, out IVsHierarchy hierarchy)) || hierarchy == null)
                     throw new InvalidOperationException("the project is not part of the open solution");
 
-                storage = hierarchy as IVsBuildPropertyStorage;
-                if (storage == null)
+                if (!(hierarchy is IVsBuildPropertyStorage itemStorage))
                     throw new InvalidOperationException("the project does not support item metadata");
+
+                storage = itemStorage;
 
                 if (ErrorHandler.Failed(hierarchy.ParseCanonicalName(absolutePath, out itemId)) || itemId == VSConstants.VSITEMID_NIL)
                     throw new InvalidOperationException("the file is not an item of the project");

@@ -82,7 +82,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         }
 
         /// <summary>Starts a request and waits until the page would have received its card.</summary>
-        private Task<bool> StartCard(CancellationToken ct = default(CancellationToken))
+        private Task<bool> StartCard(CancellationToken ct = default)
         {
             var shown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 

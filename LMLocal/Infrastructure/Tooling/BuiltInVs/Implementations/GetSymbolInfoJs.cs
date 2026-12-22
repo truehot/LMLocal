@@ -243,7 +243,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 References = pagedRefs,
                 Files = BuildFileGroups(fullResult.Definitions ?? new List<JsDefinitionItem>(), pagedRefs, fullResult.Importers ?? new List<JsImporterLink>()),
                 TotalReferences = totalReferences,
-                Showing = ToolPagination.Describe(skip, pagedRefs.Count, totalReferences, nextToken != null, pageSize),
+                Showing = ToolPagination.Describe(skip, pagedRefs.Count, totalReferences, pageSize),
                 NextPageToken = nextToken,
                 HasMoreResults = nextToken != null || fullResult.HasMoreResults,
                 DefinitionChain = fullResult.DefinitionChain ?? new List<JsImportChainLink>(),

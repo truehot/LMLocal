@@ -244,6 +244,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         var term = scanned[k];
                         string resultNote = TrimResultFiles(term.Results);
                         string note = AppendNote(AppendNote(AppendNote(term.FallbackNote, limitNote), resultNote), scopeNote);
+                        if (term.Results.Count == 0 && scope?.Kind == SearchScopeKind.Folder && scope.Files.Count == 0)
+                        {
+                            var paths = scope.Directories.Select(directory =>
+                                _pathResolver.TryGetRelativePath(directory, solutionDir, out string relativePath) ? relativePath : directory).ToArray();
+                            if (!paths.Contains("."))
+                            {
+                                string pathLabel = string.Join("', '", paths);
+                                note = AppendNote(note, $"No matches found in path '{pathLabel}' (other projects in the solution were not searched). Omit path to search the whole solution.");
+                            }
+                        }
                         string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping, request.ContextLines);
 
                         if (grouping == SearchGrouping.Text)
@@ -386,7 +396,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 Results = page,
                 Note = note,
-                Showing = ToolPagination.Describe(offset, pageMatches, totalMatches, nextToken != null, pageSize),
+                Showing = ToolPagination.Describe(offset, pageMatches, totalMatches, pageSize),
                 NextPageToken = nextToken,
                 TotalMatches = totalMatches,
                 TotalFiles = allResults?.Count ?? 0,
@@ -405,7 +415,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 Results = page,
                 Note = note,
-                Showing = ToolPagination.Describe(offset, page.Count, total, nextToken != null, pageSize),
+                Showing = ToolPagination.Describe(offset, page.Count, total, pageSize),
                 NextPageToken = nextToken,
                 TotalMatches = SearchResultGrouper.CountOccurrences(groups),
                 TotalFiles = SearchResultGrouper.CountDistinctFiles(groups),

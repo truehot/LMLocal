@@ -34,6 +34,9 @@ namespace LMLocal.Application.SubAgents
         /// <summary>Max rounds override of the caller (IPC); takes precedence over the agent value.</summary>
         public int? MaxRoundsOverride { get; set; }
 
+        /// <summary>Timeout override of the caller (IPC); takes precedence over the agent and root values.</summary>
+        public int? TimeoutSecondsOverride { get; set; }
+
         /// <summary>
         /// Root defaults of the config for the fields the agent leaves empty.
         /// </summary>
@@ -95,7 +98,7 @@ namespace LMLocal.Application.SubAgents
                     : root?.ReasoningEffort,
                 MaxTokens = agent.MaxTokens ?? root?.MaxTokens,
                 MaxRounds = o.MaxRoundsOverride ?? agent.MaxRounds ?? root?.MaxRounds,
-                TimeoutSeconds = agent.TimeoutSeconds ?? root?.TimeoutSeconds,
+                TimeoutSeconds = o.TimeoutSecondsOverride ?? agent.TimeoutSeconds ?? root?.TimeoutSeconds,
                 ProviderType = providerType,
                 BaseUrl = baseUrl,
                 ApiKey = apiKey,

@@ -88,15 +88,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         private const int FailureDetailsMaxChars = TestOutputBudgets.SummaryMaxChars;
 
         private readonly IPythonExecutableLocator _locator;
-        private readonly IPythonProcessRunner _runner;
+        private readonly IToolProcessRunner _runner;
         private readonly IPythonTestRunnerDetector _detector;
 
         internal PythonTestRunner(
             IPythonExecutableLocator locator = null,
-            IPythonProcessRunner runner = null,
+            IToolProcessRunner runner = null,
             IPythonTestRunnerDetector detector = null)
         {
-            _runner = runner ?? new PythonProcessRunner();
+            _runner = runner ?? new ToolProcessRunner();
             _locator = locator ?? (runner == null ? PythonExecutableLocator.Shared : new PythonExecutableLocator(_runner));
             _detector = detector ?? new PythonTestRunnerDetector(_runner);
         }
@@ -144,7 +144,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                     topLevelDirectory);
             }
 
-            PythonProcessResult run;
+            ToolProcessResult run;
             PythonTestStatistics statistics;
             try
             {
@@ -172,7 +172,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             return Summarize(target, python, kind, run, statistics, normalizedFilter, includeFullOutput);
         }
 
-        private static PythonTestStatistics Parse(PythonTestRunnerKind kind, PythonProcessResult run, string junitXmlPath)
+        private static PythonTestStatistics Parse(PythonTestRunnerKind kind, ToolProcessResult run, string junitXmlPath)
         {
             PythonTestStatistics statistics = null;
             if (kind == PythonTestRunnerKind.Pytest && junitXmlPath != null)
@@ -190,7 +190,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             PythonTestTarget target,
             PythonExecutable python,
             PythonTestRunnerKind kind,
-            PythonProcessResult run,
+            ToolProcessResult run,
             PythonTestStatistics statistics,
             string normalizedFilter,
             bool includeFullOutput)
@@ -220,7 +220,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         private static string BuildErrorText(
             PythonTestTarget target,
             PythonTestRunnerKind kind,
-            PythonProcessResult run,
+            ToolProcessResult run,
             PythonTestStatistics statistics,
             string normalizedFilter,
             bool success,
@@ -248,7 +248,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             return tail == null ? exit : exit + " " + tail;
         }
 
-        private static bool IsNoTestsExit(PythonTestRunnerKind kind, PythonProcessResult run, PythonTestStatistics statistics)
+        private static bool IsNoTestsExit(PythonTestRunnerKind kind, ToolProcessResult run, PythonTestStatistics statistics)
         {
             if (kind == PythonTestRunnerKind.Pytest)
                 return run.ExitCode == 0 || run.ExitCode == 5;
@@ -288,7 +288,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             PythonExecutable python,
             PythonTestRunnerKind kind,
             string runnerName,
-            PythonProcessResult run,
+            ToolProcessResult run,
             PythonTestStatistics statistics,
             bool includeFullOutput)
         {

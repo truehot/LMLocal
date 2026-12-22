@@ -110,7 +110,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             SubAgentPipelineDefinition pipeline,
             string task,
             IProgress<ToolActivityEvent> progress = null,
-            CancellationToken cancellationToken = default(CancellationToken))
+            CancellationToken cancellationToken = default)
         {
             var built = SubAgentPipelineRequestFactory.Create(pipeline, Config(), task, progress);
             Assert.That(built.Request, Is.Not.Null, built.Error);

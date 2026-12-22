@@ -87,7 +87,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IFileSystem fileSystem,
             IToolPathResolver toolPathResolver = null,
             IPythonExecutableLocator pythonLocator = null,
-            IPythonProcessRunner pythonRunner = null,
+            IToolProcessRunner pythonRunner = null,
             IPythonTestRunnerDetector pythonTestRunnerDetector = null,
             ICppToolchainLocator cppToolchainLocator = null,
             ICppProcessRunner cppProcessRunner = null,
@@ -98,7 +98,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
 
-            IPythonProcessRunner runner = pythonRunner ?? new PythonProcessRunner();
+            IToolProcessRunner runner = pythonRunner ?? new ToolProcessRunner();
             _pythonLocator = pythonLocator ?? (pythonRunner == null ? PythonExecutableLocator.Shared : new PythonExecutableLocator(runner));
             IPythonTestRunnerDetector detector = pythonTestRunnerDetector ?? new PythonTestRunnerDetector(runner);
             _pythonTestRunner = new PythonTestRunner(_pythonLocator, runner, detector);

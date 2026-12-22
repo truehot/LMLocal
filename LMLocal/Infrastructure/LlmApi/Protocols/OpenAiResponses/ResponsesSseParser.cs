@@ -153,8 +153,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.OpenAiResponses
         /// <summary>Keeps a finished item for the provider state; the arguments of a finished call replace the streamed ones, so the executed call is the saved one.</summary>
         private void AddDoneItem(List<StreamChunk> chunks, JObject json)
         {
-            var item = json["item"] as JObject;
-            if (item == null)
+            if (!(json["item"] is JObject item))
                 return;
 
             int index = OutputIndex(json, _doneItems.Count);

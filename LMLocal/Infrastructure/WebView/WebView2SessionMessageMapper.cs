@@ -224,6 +224,8 @@ namespace LMLocal.Infrastructure.WebView
                     return WebView2MessageType.ProjectInstructionsChanged;
                 case SessionMessageType.SolutionChanged:
                     return WebView2MessageType.SolutionChanged;
+                case SessionMessageType.ChatOfAnotherSolution:
+                    return WebView2MessageType.ChatOfAnotherSolution;
                 default:
                     throw new ArgumentOutOfRangeException(
                         nameof(type), type, "No WebView2 message type for this session message type.");

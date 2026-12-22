@@ -1,13 +1,22 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSessionStream;
+using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.LlmApi;
 using LMLocal.Infrastructure.LlmApi.Protocols.ChatCompletions;
+using LMLocal.Infrastructure.LlmApi.Provider;
+using LMLocal.Infrastructure.LlmApi.Responses;
+using LMLocal.Infrastructure.ModelsConfig;
+using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Streaming;
 using Moq;
 using NUnit.Framework;
@@ -76,7 +85,7 @@ namespace LMLocal.Tests.Unit
             return settings.Object;
         }
 
-        private static async Task<StreamCompletionResult> ReplayAsync(IToolCallArgumentsGuard guard)
+        private static string ReadFixtureSse()
         {
             string path = ResolveFixturePath();
             Assert.That(path != null && File.Exists(path), Is.True, "Fixture not found: " + FixtureRelativePath);
@@ -85,9 +94,13 @@ namespace LMLocal.Tests.Unit
             foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
                 sse.AppendLine(line);
             sse.AppendLine("data: [DONE]");
+            return sse.ToString();
+        }
 
+        private static async Task<StreamCompletionResult> ReplayAsync(IToolCallArgumentsGuard guard)
+        {
             var processor = new StreamProcessor(Mock.Of<ITokenSpeedCalculator>(), CreateSettings(), guard);
-            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sse.ToString())))
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(ReadFixtureSse())))
             {
                 return await processor.ProcessStreamAsync(stream, new ChatCompletionsSseParser(), CancellationToken.None,
                     async (chunk, stats) => { await Task.CompletedTask; }, batchIntervalMs: 1);
@@ -139,6 +152,86 @@ namespace LMLocal.Tests.Unit
             Assert.That(result.StopReason, Is.EqualTo(StreamStopReason.Completed));
             Assert.That(result.ToolCalls.Count, Is.EqualTo(1));
             Assert.That(result.ToolCalls[0].IsInvalid, Is.True);
+        }
+
+        private static StreamingResponse CreateResponse(string sse)
+        {
+            return new StreamingResponse(new MemoryStream(Encoding.UTF8.GetBytes(sse)), new HttpResponseMessage(), new HttpRequestMessage(), new StringContent(string.Empty))
+            {
+                Parser = new ChatCompletionsSseParser()
+            };
+        }
+
+        /// <summary>The broken generation goes through the real round service into a SubAgent run, which must drop the call and continue.</summary>
+        [Test]
+        public async Task Replay_SubAgentRun_BrokenCallIsNotExecuted_AndRunRecovers()
+        {
+            const string answerSse =
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"recovered answer\"},\"finish_reason\":null}]}\n\n" +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: [DONE]\n\n";
+
+            var settings = new Mock<ISettingsManager>();
+            settings.SetupGet(s => s.LocalAppDataFolder).Returns("LMLocalChat.Tests");
+            settings.SetupGet(s => s.SystemPrompt).Returns("system");
+            settings.SetupGet(s => s.WindowSeconds).Returns(5);
+            settings.SetupGet(s => s.BatchIntervalMs).Returns(1);
+            settings.SetupGet(s => s.Current).Returns(new AppSettings { StreamInactivityTimeoutSeconds = 0 });
+
+            var responses = new Queue<string>(new[] { ReadFixtureSse(), answerSse });
+            var requests = new List<MessageContext>();
+            var adapter = new Mock<IOpenApiAdapter>();
+            adapter
+                .Setup(a => a.SendChatStreamingAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<ProviderContext>(), It.IsAny<IReadOnlyList<ToolDefinition>>(), It.IsAny<CancellationToken>()))
+                .Callback<MessageContext, ModelContext, ProviderContext, IReadOnlyList<ToolDefinition>, CancellationToken>((messages, model, provider, tools, token) => requests.Add(messages))
+                .ReturnsAsync(() => CreateResponse(responses.Dequeue()));
+
+            var modelsConfig = new Mock<IModelsConfigManager>();
+            modelsConfig
+                .Setup(m => m.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ModelsConfigFile { Models = new List<ModelDefinition>() });
+
+            var roundService = new StreamingRoundService(
+                adapter.Object,
+                settings.Object,
+                new StreamProcessorFactory(settings.Object, new ToolCallArgumentsGuardFactory()),
+                modelsConfig.Object);
+
+            var queueProvider = new Mock<IToolQueueProvider>();
+            queueProvider
+                .Setup(q => q.GetSubAgentQueue(It.IsAny<SubAgentRunRequest>()))
+                .Returns(ToolQueue.ForSubAgent("agent", new List<ToolDefinition> { new ToolDefinition { Name = "find_files" } }));
+
+            var persistence = new Mock<IChatPersistenceService>();
+            persistence.Setup(p => p.MarkNewSessionAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            var persistenceFactory = new Mock<IChatPersistenceFactory>();
+            persistenceFactory.Setup(f => f.Create(It.IsAny<string>())).Returns(persistence.Object);
+
+            var toolExecution = new Mock<IToolExecutionManager>(MockBehavior.Strict);
+            var service = new SubAgentsService(
+                settings.Object,
+                Mock.Of<IFileSystem>(),
+                roundService,
+                () => toolExecution.Object,
+                queueProvider.Object,
+                persistenceFactory.Object,
+                new ProviderPolicy());
+
+            var response = await service.ExecutePromptAsync(
+                new SubAgentRunRequest { AgentName = "agent", Prompt = "find the file", Model = "google_gemma-4-e4b-it" },
+                CancellationToken.None);
+
+            Assert.That(response.Success, Is.True, response.Error);
+            Assert.That(response.Content, Is.EqualTo("recovered answer"));
+            Assert.That(response.Rounds, Is.EqualTo(2));
+            Assert.That(response.Recoveries, Has.Count.EqualTo(1));
+            Assert.That(response.Recoveries[0], Does.Contain("malformed tool call"));
+            toolExecution.VerifyNoOtherCalls();
+
+            Assert.That(requests, Has.Count.EqualTo(2));
+            Assert.That(requests[1].Input.Last().Content, Is.EqualTo(SubAgentRecoveryPolicy.MalformedToolCallNudge));
+            Assert.That(requests[1].Input.Any(m => m.ToolCalls != null && m.ToolCalls.Any()), Is.False,
+                "The broken call must not be sent back to the model.");
         }
     }
 }

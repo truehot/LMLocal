@@ -28,8 +28,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols
 
             try
             {
-                json = dataJson.ParseJson() as JObject;
-                return json != null;
+                return dataJson.ParseJson() is JObject parsed && (json = parsed) != null;
             }
             catch
             {

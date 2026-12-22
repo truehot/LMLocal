@@ -559,7 +559,7 @@
                                 <input type="checkbox" data-setting="EnableChatLogging">
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Save chat history &amp; stats</span>
-                                    <span class="checkbox-description">Saves all conversations and their token usage to disk. Required for session recovery and for Usage &amp; Stats. You can find logs in <code>%LOCALAPPDATA%\LMLocalChat\ChatHistory\</code> and usage in <code>%LOCALAPPDATA%\LMLocalChat\Usage\</code></span>
+                                    <span class="checkbox-description">Saves all conversations and their token usage to disk. Turning it on also saves the conversation on screen when you send the next prompt. Required for session recovery and for Usage &amp; Stats. You can find logs in <code>%LOCALAPPDATA%\LMLocalChat\ChatHistory\</code> and usage in <code>%LOCALAPPDATA%\LMLocalChat\Usage\</code></span>
                                 </span>
                             </label>
                         </div>
@@ -569,6 +569,15 @@
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Auto-load last history on startup</span>
                                     <span class="checkbox-description">Automatically restores the most recent conversation of the open solution from saved history (excluding tool execution steps).</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableChatLogging">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="KeepChatOnSolutionChange">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Keep the chat when another solution is opened</span>
+                                    <span class="checkbox-description">The current conversation continues in the solution you open. When off, the chat of that solution is shown instead.</span>
                                 </span>
                             </label>
                         </div>

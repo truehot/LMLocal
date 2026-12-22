@@ -15,6 +15,11 @@ namespace LMLocal.Application.Chat
     internal interface IChatHistoryService
     {
         /// <summary>
+        /// True when the chat on screen stays when a solution is opened: it belongs to the open solution, or it was started without one and the user has written in it or chosen it.
+        /// </summary>
+        bool KeepsChatInOpenSolution();
+
+        /// <summary>
         /// Resets the current chat history using the given action ("none", "last-prompt", "last-exchange"); a session that is still finishing is waited for, and false means the history was not reset.
         /// </summary>
         Task<bool> ResetHistoryAsync(string action);
@@ -74,6 +79,14 @@ namespace LMLocal.Application.Chat
             _chatHistoryManager = chatHistoryManager ?? throw new ArgumentNullException(nameof(chatHistoryManager));
             _historyCompactor = historyCompactor ?? throw new ArgumentNullException(nameof(historyCompactor));
             _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
+        }
+
+        /// <summary>
+        /// True when the chat on screen stays when a solution is opened.
+        /// </summary>
+        public bool KeepsChatInOpenSolution()
+        {
+            return _chatHistoryManager.KeepsChatInOpenSolution();
         }
 
         /// <summary>

@@ -222,10 +222,13 @@ public partial class InputTests : AppTestBase
 
             // The textarea should now contain the file wrapped in a markdown code fence
             var value = await userInput.InputValueAsync();
-            Assert.That(value, Does.Contain("```csharp"));
-            // Same "file: <name>" comment as MarkdownCodeBlockFormatter (C#) writes, so search_chat_history recognises the file.
-            Assert.That(value, Does.Contain("\n// file: lm-local-e2e-sample.cs\n"));
-            Assert.That(value, Does.Contain("public class Sample { }"));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(value, Does.Contain("```csharp"));
+                // Same "file: <name>" comment as MarkdownCodeBlockFormatter (C#) writes, so search_chat_history recognises the file.
+                Assert.That(value, Does.Contain("\n// file: lm-local-e2e-sample.cs\n"));
+                Assert.That(value, Does.Contain("public class Sample { }"));
+            }
 
             // Focus must be restored to the textarea after inserting the file content
             await Expect(userInput).ToBeFocusedAsync();

@@ -98,7 +98,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
         /// The 'showing' text of a page: only data, never an instruction. "page 2 of 3", "page 1 of 1" for a result that fits one page,
         /// "past the end (120 total)" for an offset beyond the list; null for an empty result.
         /// </summary>
-        public static string Describe(int offset, int shown, int total, bool hasNext, int pageSize)
+        public static string Describe(int offset, int shown, int total, int pageSize)
         {
             if (total <= 0)
                 return null;

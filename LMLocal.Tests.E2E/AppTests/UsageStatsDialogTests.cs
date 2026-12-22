@@ -400,8 +400,11 @@ public partial class UsageStatsDialogTests : AppTestBase
         var tops = await Page.EvaluateAsync<double[]>(
             "() => Array.from(document.querySelectorAll('#usage-period-nav .usage-period-btn')).map(b => Math.round(b.getBoundingClientRect().top))");
 
-        Assert.That(tops, Has.Length.EqualTo(6), "Current | Today | Yday | 3d | 7d | 30d.");
-        Assert.That(tops.Distinct().Count(), Is.EqualTo(1), "The period buttons must not wrap.");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tops, Has.Length.EqualTo(6), "Current | Today | Yday | 3d | 7d | 30d.");
+            Assert.That(tops.Distinct().Count(), Is.EqualTo(1), "The period buttons must not wrap.");
+        }
 
         var widths = await Page.EvaluateAsync<double[]>(
             "() => { const nav = document.getElementById('usage-period-nav'); return [nav.scrollWidth, nav.clientWidth]; }");

@@ -10,6 +10,10 @@ window.__resetAction = null;
 window.__resetResult = true;
 window.__stopCalls = 0;
 window.__lastSessionCalls = 0;
+window.__keepsChat = false;
+window.__promptResponds = true;
+window.__lastSessionDelay = 0;
+window.__hostHasHistory = false;
 
 window.__emitBridgeMessage = (msg) => {
     _listeners.forEach(fn => { try { fn({ data: msg }); } catch (e) { /* swallow */ } });
@@ -36,6 +40,8 @@ const __mockBridge = {
         }
     },
     ExecutePromptAsync: async (requestJson) => {
+        if (window.__promptResponds === false) return;
+
         _timers.push(setTimeout(() => {
             _listeners.forEach(fn => fn({
                 data: { Type: 'StreamContent', Payload: 'still answering', Count: 3, TokensPerSecond: 15.5 }
@@ -66,7 +72,13 @@ const __mockBridge = {
     },
     ResetHistoryWithActionAsync: async (action) => {
         window.__resetAction = action;
+        if (window.__resetResult) window.__hostHasHistory = false;
         return window.__resetResult;
+    },
+    KeepsChatInOpenSolutionAsync: async () => {
+        if (window.__keepsChat === 'throw') throw new Error('keepsChat failed');
+        if (window.__keepsChat === 'history') return window.__hostHasHistory;
+        return window.__keepsChat === true;
     },
     CopyToClipboardAsync: async (text) => true,
     GetInstructionsAsync: async () => JSON.stringify({ tabs: [] }),
@@ -94,13 +106,17 @@ function __startMock() {
             UpdateToolsAsync: async (json) => true,
         };
         window.__modelsOverride = {
-            ListModelsAsync: async () => JSON.stringify({
+            ListModelsAsync: async () => {
+                while (window.__holdModels) await new Promise(resolve => setTimeout(resolve, 20));
+                if (window.__modelsError) return JSON.stringify({ models: [], error: window.__modelsError });
+                return JSON.stringify({
                 models: [{ id: "test-model-1", name: "Test Model", maxTokens: 16384, supportsMaxTokens: true, isLoaded: false, supportsToolUse: null }],
                 hasActiveModel: true,
                 activeModel: { id: "test-model-instance", name: "Test Model", maxTokens: 16384, supportsMaxTokens: true, isLoaded: true, supportsToolUse: null },
                 supportsIsLoaded: true,
                 error: null
-            }),
+                });
+            },
             SetActiveModelAsync: async (modelId, contextLength) => true,
         };
         window.__recentModelsOverride = {
@@ -110,6 +126,8 @@ function __startMock() {
         window.__chatSessionOverride = {
             GetLastChatSessionAsync: async () => {
                 window.__lastSessionCalls++;
+                if (window.__lastSessionDelay) await new Promise(resolve => setTimeout(resolve, window.__lastSessionDelay));
+                window.__hostHasHistory = true;
                 return __restoredSession;
             },
             GetCurrentChatHistoryAsync: async () => JSON.stringify({ hasSession: false, messages: [] }),

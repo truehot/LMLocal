@@ -135,7 +135,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         // Each returned line is a ["line_number","text"] pair of strings.
                         var firstEntry = content[0] as JArray;
                         Assert.IsNotNull(firstEntry, "First returned line should be a [line_number, text] pair");
-                        Assert.AreEqual(2, firstEntry.Count, "A line pair should have two elements");
+                        Assert.HasCount(2, firstEntry, "A line pair should have two elements");
                         Assert.AreEqual("1", firstEntry[0].Value<string>(), "First returned line should have line number \"1\"");
                         var firstText = firstEntry[1]?.Value<string>();
                         Assert.IsFalse(string.IsNullOrEmpty(firstText), "First returned line should have non-empty text");

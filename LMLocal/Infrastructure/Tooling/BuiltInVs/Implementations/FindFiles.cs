@@ -201,7 +201,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Note = note,
                 NextPageToken = nextToken,
                 TotalFiles = all.Count,
-                Showing = ToolPagination.Describe(offset, page.Count, all.Count, nextToken != null, pageSize),
+                Showing = ToolPagination.Describe(offset, page.Count, all.Count, pageSize),
                 Success = true,
                 ErrorMessage = null,
                 Warning = warning

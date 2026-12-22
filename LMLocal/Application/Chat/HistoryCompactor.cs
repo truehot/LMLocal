@@ -846,8 +846,8 @@ namespace LMLocal.Application.Chat
         private async Task<SummaryResult> SendSummaryAsync(
             string formattedInput, string modelId, string systemPrompt, int? maxTokens, string reasoning, bool rejectTruncated,
             CancellationToken ct,
-            CancellationToken userToken = default(CancellationToken),
-            CancellationToken timeoutToken = default(CancellationToken))
+            CancellationToken userToken = default,
+            CancellationToken timeoutToken = default)
         {
             UsageCallContext usageContext = ResolveUsageContext();
             var summaryRequest = new List<ChatMessage>
@@ -1018,8 +1018,8 @@ namespace LMLocal.Application.Chat
         /// </summary>
         private async Task<SummaryResult> SummarizeBoundedAsync(
             IReadOnlyList<ChatMessage> toSummarize, string modelId, ContextBudget budget, CancellationToken ct,
-            CancellationToken userToken = default(CancellationToken),
-            CancellationToken timeoutToken = default(CancellationToken))
+            CancellationToken userToken = default,
+            CancellationToken timeoutToken = default)
         {
             var (inputLimit, maxTokens) = GetSummaryBudget(budget);
             string input = SummaryInputFormatter.Format(toSummarize, inputLimit);

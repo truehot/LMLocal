@@ -73,9 +73,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         {
             var context = await GitTestContext.CreateAsync(GitTestContext.CreateRunner());
 
-            string relative;
-            string error;
-            bool ok = context.TryResolveRepoPath(@"src\Foo.cs", out relative, out error);
+            bool ok = context.TryResolveRepoPath(@"src\Foo.cs", out string relative, out string error);
 
             Assert.That(ok, Is.True, error);
             Assert.That(relative, Is.EqualTo("src/solution/src/Foo.cs"));
@@ -86,9 +84,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         {
             var context = await GitTestContext.CreateAsync(GitTestContext.CreateRunner());
 
-            string relative;
-            string error;
-            bool ok = context.TryResolveRepoPath(@"C:\other\Foo.cs", out relative, out error);
+            bool ok = context.TryResolveRepoPath(@"C:\other\Foo.cs", out _, out string error);
 
             Assert.That(ok, Is.False);
             Assert.That(error, Does.Contain("outside the repository"));
@@ -99,9 +95,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         {
             var context = await GitTestContext.CreateAsync(GitTestContext.CreateRunner());
 
-            string relative;
-            string error;
-            bool ok = context.TryResolveRepoPath(@"..\..\.git\config", out relative, out error);
+            bool ok = context.TryResolveRepoPath(@"..\..\.git\config", out _, out string error);
 
             Assert.That(ok, Is.False);
             Assert.That(error, Does.Contain(".git"));

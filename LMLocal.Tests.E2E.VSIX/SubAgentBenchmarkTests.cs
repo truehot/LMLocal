@@ -782,9 +782,9 @@ line six - foxtrot";
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
         //[Ignore("Disable to run benchmark")]
-        public async Task Run_Knowledge_Benchmark(int iteration)
+        public async Task Run_Knowledge_Benchmark(int _)
         {
-            // iteration only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
+            // _ only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
             var fixturePath = GetKnowledgeFixtureSolutionPath();
             AssertKnowledgeBaseReachesFixtureDocs(Path.GetDirectoryName(fixturePath));
 
@@ -838,9 +838,9 @@ line six - foxtrot";
         [TestMethod]
         [DynamicData(nameof(GetIterations))]
         //[Ignore("Disable to run benchmark")]
-        public async Task Run_Build_Benchmark(int iteration)
+        public async Task Run_Build_Benchmark(int _)
         {
-            // iteration only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
+            // _ only gives GetIterations its rows: each row is a separate run with its own VS instance and report.
             AssertWriteToolsEnabled();
 
             var fixturePath = GetBuildFixtureSolutionPath();
@@ -2037,9 +2037,7 @@ line six - foxtrot";
 
             foreach (var entry in s.ExpectedLocations)
             {
-                string path;
-                int line;
-                SplitExpectedLocation(entry, out path, out line);
+                SplitExpectedLocation(entry, out string path, out int line);
 
                 var ok = found.Any(f => Covers(f, path, line, s.MaxCoverLines));
                 if (!ok && line == 0)
@@ -2059,9 +2057,7 @@ line six - foxtrot";
             {
                 var ok = group.Any(entry =>
                 {
-                    string path;
-                    int line;
-                    SplitExpectedLocation(entry, out path, out line);
+                    SplitExpectedLocation(entry, out string path, out int line);
                     return found.Any(f => Covers(f, path, line, s.MaxCoverLines));
                 });
 
@@ -2094,9 +2090,7 @@ line six - foxtrot";
                 {
                     var known = allowed.Any(entry =>
                     {
-                        string path;
-                        int line;
-                        SplitExpectedLocation(entry, out path, out line);
+                        SplitExpectedLocation(entry, out string path, out int line);
                         return Covers(f, path, line, s.MaxCoverLines);
                     });
                     if (!known)

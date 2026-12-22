@@ -22,6 +22,7 @@ class BridgeMessageHandler {
         this.onReplaceRefused = createCallback();
         this.onProjectInstructionsChanged = createCallback();
         this.onSolutionChanged = createCallback();
+        this.onChatOfAnotherSolution = createCallback();
     }
 
     handleCompactionStart() {
@@ -222,6 +223,24 @@ class BridgeMessageHandler {
         }
     }
 
+    /** The chat on screen was not started in the open solution: the prompt was not sent, so the chat must be replaced. */
+    handleChatOfAnotherSolution(errorMessage) {
+        this.contentBuffer.reset();
+        this.thoughtBuffer.reset();
+
+        appStore.setState({
+            status: AppStatus.ERROR,
+            error: errorMessage,
+            stoppedByUser: false,
+            tokenSpeed: 0,
+            rateLimitWait: null,
+            replacePending: null,
+            subAgentTokens: {}
+        });
+
+        this.onChatOfAnotherSolution.emit(errorMessage);
+    }
+
     /** A tool call started; a SubAgent call is registered, so its live token events have an entry to update. */
     handleStreamToolCall(toolCall) {
         const callId = toolCall.CallId || "";
@@ -347,7 +366,7 @@ class BridgeMessageHandler {
         });
     }
 
-    /** A solution was opened or closed: the conversation of the previous one is over. */
+    /** A solution was opened or closed: the page decides with the host whether the chat on screen stays. */
     handleSolutionChanged(data) {
         this.onSolutionChanged.emit(!!(data && data.Opened));
     }

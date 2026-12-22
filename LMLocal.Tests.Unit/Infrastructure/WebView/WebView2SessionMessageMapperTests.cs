@@ -325,6 +325,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         }
 
         [Test]
+        public void ChatOfAnotherSolutionMessage_KeepsTypeAndRefusal()
+        {
+            var json = ToJson(new SessionMessage
+            {
+                Type = SessionMessageType.ChatOfAnotherSolution,
+                Payload = "This chat was not started in the open solution. Your prompt was not sent."
+            });
+
+            Assert.That((string)json["Type"], Is.EqualTo("ChatOfAnotherSolution"));
+            Assert.That((string)json["Payload"], Is.EqualTo("This chat was not started in the open solution. Your prompt was not sent."));
+        }
+
+        [Test]
         public void UnknownType_Throws()
         {
             Assert.Throws<ArgumentOutOfRangeException>(() =>

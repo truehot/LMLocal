@@ -28,7 +28,10 @@ public class DisabledSelectedInstructionTests : AppTestBase
         await Page.WaitForFunctionAsync("() => !!window.__lastPromptRequest");
 
         string request = await Page.EvaluateAsync<string>("window.__lastPromptRequest");
-        Assert.That(request, Does.Contain("DEFAULT PROMPT"), "the request must carry the prompt of the mode shown in the dropdown");
-        Assert.That(request, Does.Not.Contain("REVIEW PROMPT"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(request, Does.Contain("DEFAULT PROMPT"), "the request must carry the prompt of the mode shown in the dropdown");
+            Assert.That(request, Does.Not.Contain("REVIEW PROMPT"));
+        }
     }
 }

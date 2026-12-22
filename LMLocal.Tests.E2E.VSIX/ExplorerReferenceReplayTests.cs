@@ -38,9 +38,9 @@ namespace LMLocal.Tests.E2E.VSIX
             var definition = pages.First()["definitions"].Single();
             var declaration = Location((string)definition["file_path"], (int)definition["line"]);
             int total = (int)pages.Last()["total_references"];
-            Assert.AreEqual(2, pages.Count);
+            Assert.HasCount(2, pages);
             Assert.IsFalse((bool)pages.Last()["has_more_results"]);
-            Assert.AreEqual(96, expected.Count, "Recorded distinct path:line pairs; total_references counts occurrences.");
+            Assert.HasCount(96, expected, "Recorded distinct path:line pairs; total_references counts occurrences.");
 
             var failures = new List<string>();
             for (int pair = 1; pair <= 3; pair++)
@@ -76,7 +76,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         failures.Add(score);
                 }
             }
-            Assert.AreEqual(0, failures.Count, string.Join("\n", failures));
+            Assert.IsEmpty(failures, string.Join("\n", failures));
         }
 
         private static string Location(string path, int line) => path.Replace('/', '\\') + ":" + line;

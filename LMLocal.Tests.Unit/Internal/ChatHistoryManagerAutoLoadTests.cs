@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Chat;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi.Provider;
 using Moq;
@@ -22,23 +23,44 @@ namespace LMLocal.Tests.Unit.Internal
         private const string Vs = "17.0_9fc9171c";
         private const string Tab = "main";
 
+        private Mock<ISettingsManager> _settings;
         private Mock<IChatPersistenceService> _persistence;
         private ChatHistoryManager _manager;
 
         [SetUp]
         public void SetUp()
         {
-            var settings = new Mock<ISettingsManager>();
+            _settings = new Mock<ISettingsManager>();
+            SetupSettings();
 
             _persistence = new Mock<IChatPersistenceService>();
             _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(Key);
             _persistence.SetupGet(p => p.CurrentVsKey).Returns(Vs);
             _persistence.SetupGet(p => p.CurrentTabId).Returns(Tab);
+            _persistence.SetupGet(p => p.CurrentSolution).Returns(new SolutionListing
+            {
+                Key = Key,
+                Name = "LMLocal",
+                Path = @"D:\Work\lmlocal\LMLocal.sln"
+            });
             _persistence
                 .Setup(p => p.ReadSessionHeaderAsync(It.IsAny<ChatSessionInfo>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
+            _persistence
+                .Setup(p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((IReadOnlyList<ChatMessage> messages, string solutionKey, CancellationToken token) =>
+                    Task.FromResult(solutionKey == _persistence.Object.CurrentSolutionKey));
 
-            _manager = new ChatHistoryManager(settings.Object, _persistence.Object, new ProviderPolicy());
+            _manager = new ChatHistoryManager(_settings.Object, _persistence.Object, new ProviderPolicy());
+        }
+
+        private void SetupSettings(bool loggingEnabled = true, bool keepChat = false)
+        {
+            _settings.Setup(s => s.Current).Returns(new AppSettings
+            {
+                EnableChatLogging = loggingEnabled,
+                KeepChatOnSolutionChange = keepChat
+            });
         }
 
         private static ChatSessionInfo Session(string id, string vs = Vs, string tab = Tab)
@@ -97,7 +119,7 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "restored" }));
             Assert.That(_manager.GetHistoryCopy(), Has.Count.EqualTo(1));
             _persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
                 Times.Never,
                 "a session of this window is continued, not copied");
         }
@@ -134,9 +156,48 @@ namespace LMLocal.Tests.Unit.Internal
 
             Assert.That(messages, Has.Count.EqualTo(1));
             _persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), Key, It.IsAny<CancellationToken>()),
                 Times.Once,
                 "the conversation of another window is copied so both can continue apart");
+        }
+
+        [TestCase(OtherKey, TestName = "SessionToCopy_WhenAnotherSolutionOpensMeanwhile_IsNotRestored")]
+        [TestCase(ChatLogConstants.NoSolutionKey, TestName = "SessionToCopy_WhenTheSolutionClosesMeanwhile_IsNotRestored")]
+        public async Task SessionToCopy_WhenTheSolutionChangesMeanwhile_IsNotRestored(string keyAfterTheRead)
+        {
+            SetupSessions(Session("theirs", vs: "18.0_ce0e8ea2"));
+            SetupCopyDuringWhichTheSolutionChanges("theirs", keyAfterTheRead);
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(_manager.GetHistoryCopy(), Is.Empty, "the chat of the previous solution must not become a chat of the one open now");
+        }
+
+        [Test]
+        public async Task OldChatWithoutASolution_WhenASolutionOpensMeanwhile_IsNotRestored()
+        {
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            _persistence
+                .Setup(p => p.ListSessionsAsync(ChatLogConstants.NoSolutionKey, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<ChatSessionInfo> { Session("imported", vs: null) });
+            SetupCopyDuringWhichTheSolutionChanges("imported", Key);
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(_manager.GetHistoryCopy(), Is.Empty, "an imported chat must not move into the solution that opens while Visual Studio starts");
+        }
+
+        /// <summary>
+        /// The solution changes while the session is being read.
+        /// </summary>
+        private void SetupCopyDuringWhichTheSolutionChanges(string sessionId, string keyAfterTheRead)
+        {
+            _persistence
+                .Setup(p => p.LoadSessionAsync(It.Is<ChatSessionInfo>(session => session.SessionId == sessionId), false, It.IsAny<CancellationToken>()))
+                .Callback(() => _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(keyAfterTheRead))
+                .ReturnsAsync(Conversation(sessionId));
         }
 
         [Test]
@@ -193,7 +254,7 @@ namespace LMLocal.Tests.Unit.Internal
             await _manager.LoadLastSessionAsync();
 
             _persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), Key, It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -292,8 +353,350 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(messages, Is.Empty);
             Assert.That(_manager.GetHistoryCopy(), Is.Empty);
             _persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
                 Times.Never);
+        }
+
+        private const string OtherKey = "2b6c1d0a9e8f7a61";
+
+        /// <summary>
+        /// Another solution is open: the chat on screen has to be replaced with the last conversation of it.
+        /// </summary>
+        private void SetupOpenSolution(string key, string name)
+        {
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(key);
+            _persistence.SetupGet(p => p.CurrentSolution).Returns(new SolutionListing
+            {
+                Key = key,
+                Name = name,
+                Path = @"D:\Work\" + name + @"\" + name + ".sln"
+            });
+        }
+
+        private void SetupSessionKey(string key)
+        {
+            _persistence.SetupGet(p => p.CurrentSessionSolutionKey).Returns(key);
+        }
+
+        private void SetupRestoredChatWithoutASolution()
+        {
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            _persistence
+                .Setup(p => p.ListSessionsAsync(ChatLogConstants.NoSolutionKey, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<ChatSessionInfo>
+                {
+                    new ChatSessionInfo
+                    {
+                        SessionId = "loose",
+                        Vs = Vs,
+                        TabId = Tab,
+                        SolutionKey = ChatLogConstants.NoSolutionKey,
+                        FilePath = @"C:\LMLocalChat\ChatHistory\no-solution\202611\loose.jsonl"
+                    }
+                });
+            _persistence
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            SetupLoad("loose", true, Conversation("without a solution"));
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+        }
+
+        private void VerifyNoSessionStarted(string because = "the chat needs no new session")
+        {
+            _persistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                because);
+        }
+
+        [TestCase(true, false, TestName = "KeepsChatInOpenSolution_OfAnEmptyChat_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, TestName = "KeepsChatInOpenSolution_OfAnEmptyChat_IsFalseWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, TestName = "KeepsChatInOpenSolution_OfAnEmptyChat_IsFalseWithoutHistory")]
+        public void KeepsChatInOpenSolution_OfAnEmptyChat_IsFalse(bool loggingEnabled, bool keepChat)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.False, "an empty chat gets the last conversation of the opened solution");
+        }
+
+        [TestCase(true, false, TestName = "KeepsChatInOpenSolution_OfAChatStartedInTheOpenSolution_IsTrueWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, TestName = "KeepsChatInOpenSolution_OfAChatStartedInTheOpenSolution_IsTrueWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, TestName = "KeepsChatInOpenSolution_OfAChatStartedInTheOpenSolution_IsTrueWithoutHistory")]
+        public void KeepsChatInOpenSolution_OfAChatStartedInTheOpenSolution_IsTrue(bool loggingEnabled, bool keepChat)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.True, "closing A and opening it again keeps the chat");
+        }
+
+        [Test]
+        public void KeepsChatInOpenSolution_WhenTheSolutionIsClosedAgain_IsTrue()
+        {
+            _persistence.SetupGet(p => p.CurrentSolution).Returns((SolutionListing)null);
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.True, "a late open event must not clear the chat of a closed solution");
+        }
+
+        [TestCase(true, false, false, TestName = "KeepsChatInOpenSolution_OfAChatStartedInAnotherSolution_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, true, TestName = "KeepsChatInOpenSolution_OfAChatStartedInAnotherSolution_IsTrueWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, true, TestName = "KeepsChatInOpenSolution_OfAChatStartedInAnotherSolution_IsTrueWithoutHistory")]
+        public void KeepsChatInOpenSolution_OfAChatStartedInAnotherSolution(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.EqualTo(expected));
+        }
+
+        [TestCase(true, false, false, TestName = "KeepsChatInOpenSolution_OfAChatWithoutASolutionTheUserWroteIn_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, true, TestName = "KeepsChatInOpenSolution_OfAChatWithoutASolutionTheUserWroteIn_IsTrueWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, true, TestName = "KeepsChatInOpenSolution_OfAChatWithoutASolutionTheUserWroteIn_IsTrueWithoutHistory")]
+        public void KeepsChatInOpenSolution_OfAChatWithoutASolutionTheUserWroteIn(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.EqualTo(expected), "a chat without a solution stays only when the setting is on");
+        }
+
+        [TestCase(true, false, TestName = "KeepsChatInOpenSolution_OfARestoredChatWithoutASolution_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, TestName = "KeepsChatInOpenSolution_OfARestoredChatWithoutASolution_IsFalseWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, TestName = "KeepsChatInOpenSolution_OfARestoredChatWithoutASolution_IsFalseWithoutHistory")]
+        public async Task KeepsChatInOpenSolution_OfARestoredChatWithoutASolution_IsFalse(bool loggingEnabled, bool keepChat)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupRestoredChatWithoutASolution();
+            await _manager.LoadLastSessionAsync();
+
+            SetupOpenSolution(Key, "LMLocal");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.False, "an imported chat of another project does not move into the opened solution");
+        }
+
+        [TestCase(true, false, false, TestName = "KeepsChatInOpenSolution_OfARestoredChatTheUserWroteIn_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, true, TestName = "KeepsChatInOpenSolution_OfARestoredChatTheUserWroteIn_IsTrueWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, true, TestName = "KeepsChatInOpenSolution_OfARestoredChatTheUserWroteIn_IsTrueWithoutHistory")]
+        public async Task KeepsChatInOpenSolution_OfARestoredChatTheUserWroteIn(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupRestoredChatWithoutASolution();
+            await _manager.LoadLastSessionAsync();
+
+            _manager.AddUserMessage("my question");
+            SetupOpenSolution(Key, "LMLocal");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.EqualTo(expected));
+        }
+
+        [TestCase(true, false, false, TestName = "KeepsChatInOpenSolution_OfARestoredChatAskedAgain_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, true, TestName = "KeepsChatInOpenSolution_OfARestoredChatAskedAgain_IsTrueWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, true, TestName = "KeepsChatInOpenSolution_OfARestoredChatAskedAgain_IsTrueWithoutHistory")]
+        public async Task KeepsChatInOpenSolution_OfARestoredChatAskedAgain(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupRestoredChatWithoutASolution();
+            await _manager.LoadLastSessionAsync();
+
+            await _manager.ReplaceHistoryWithNewSessionAsync(new[]
+            {
+                new ChatMessage("user", "hello"),
+                new ChatMessage("assistant", "hi")
+            });
+
+            SetupOpenSolution(Key, "LMLocal");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.EqualTo(expected), "a chat that was asked again is kept only when the setting is on");
+        }
+
+        [Test]
+        public void KeepsChatInOpenSolution_OfAnUnsavedChatStartedInAnotherSolution_IsTrue()
+        {
+            _persistence.SetupGet(p => p.IsSessionUnsaved).Returns(true);
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.True, "a chat that is not on disk is not replaced");
+        }
+
+        [Test]
+        public void BelongsToAnotherSolution_IsFalseWithoutHistory()
+        {
+            SetupSessionKey(OtherKey);
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.False);
+        }
+
+        [Test]
+        public void BelongsToAnotherSolution_IsFalseWithoutAnOpenSolution()
+        {
+            _persistence.SetupGet(p => p.CurrentSolution).Returns((SolutionListing)null);
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.False, "the chat keeps running with no solution open");
+        }
+
+        [Test]
+        public void BelongsToAnotherSolution_IsFalseForTheOpenSolution()
+        {
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.False);
+        }
+
+        [TestCase(true, false, TestName = "BelongsToAnotherSolution_OfTheOpenSolution_IsFalseWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, TestName = "BelongsToAnotherSolution_OfTheOpenSolution_IsFalseWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, TestName = "BelongsToAnotherSolution_OfTheOpenSolution_IsFalseWithoutHistory")]
+        public void BelongsToAnotherSolution_OfTheOpenSolution_IsFalseInEveryMode(bool loggingEnabled, bool keepChat)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.False);
+        }
+
+        [TestCase(true, false, true, TestName = "BelongsToAnotherSolution_OfAChatWithoutASolution_IsTrueWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, false, TestName = "BelongsToAnotherSolution_OfAChatWithoutASolution_IsFalseWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, false, TestName = "BelongsToAnotherSolution_OfAChatWithoutASolution_IsFalseWithoutHistory")]
+        public void BelongsToAnotherSolution_OfAChatWithoutASolution(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.EqualTo(expected), "a chat without a solution is refused only when history is saved and the setting is off");
+        }
+
+        [TestCase(true, false, true, TestName = "BelongsToAnotherSolution_OfAChatStartedInAnotherSolution_IsTrueWithHistoryOnAndSettingOff")]
+        [TestCase(true, true, false, TestName = "BelongsToAnotherSolution_OfAChatStartedInAnotherSolution_IsFalseWithHistoryOnAndSettingOn")]
+        [TestCase(false, false, false, TestName = "BelongsToAnotherSolution_OfAChatStartedInAnotherSolution_IsFalseWithoutHistory")]
+        public void BelongsToAnotherSolution_OfAChatStartedInAnotherSolution(bool loggingEnabled, bool keepChat, bool expected)
+        {
+            SetupSettings(loggingEnabled, keepChat);
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void BelongsToAnotherSolution_IsFalseForAChatNotOnDisk()
+        {
+            _persistence.SetupGet(p => p.IsSessionUnsaved).Returns(true);
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            Assert.That(_manager.BelongsToAnotherSolution(), Is.False, "the unsaved chat is written in the open solution, not refused");
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAChatWithoutASolution_StartsNoSession()
+        {
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted("a chat without a solution keeps its own session");
+            Assert.That(_manager.GetHistoryCopy(), Has.Count.EqualTo(1), "the history stays as it is");
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAChatKeptFromAnotherSolution_StartsNoSession()
+        {
+            SetupSettings(keepChat: true);
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted("the kept chat continues in its own session");
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAnUnsavedSession_StartsASessionOfTheOpenSolution()
+        {
+            SetupSessionKey(Key);
+            _persistence.SetupGet(p => p.IsSessionUnsaved).Returns(true);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            _persistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 1), false, It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAnUnsavedSessionWithoutAnOpenSolution_KeepsTheChatFolder()
+        {
+            _persistence.SetupGet(p => p.CurrentSolution).Returns((SolutionListing)null);
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            _persistence.SetupGet(p => p.IsSessionUnsaved).Returns(true);
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            _persistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 1), true, It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the unsaved chat stays in its folder while no solution is open");
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfTheOpenSolution_DoesNothing()
+        {
+            SetupSessionKey(Key);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted();
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAnotherSolution_DoesNothing()
+        {
+            SetupSessionKey(OtherKey);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted("the chat of another solution is refused, not copied");
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_OfAnEmptyChat_DoesNothing()
+        {
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted();
+        }
+
+        [Test]
+        public async Task EnsureSessionSaved_WithoutAnOpenSolution_DoesNothing()
+        {
+            _persistence.SetupGet(p => p.CurrentSolution).Returns((SolutionListing)null);
+            _persistence.SetupGet(p => p.CurrentSolutionKey).Returns(ChatLogConstants.NoSolutionKey);
+            SetupSessionKey(ChatLogConstants.NoSolutionKey);
+            _manager.AddUserMessage("hello");
+
+            await _manager.EnsureSessionSavedAsync();
+
+            VerifyNoSessionStarted("a chat without a solution stays in its folder while no solution is open");
         }
     }
 }

@@ -160,7 +160,7 @@ class InputComponent {
         for (const file of files) {
 
             const pending = this._inputSession.pendingImages.size;
-            if (this._images.length + pending + accepted >= Config.IMAGE_MAX_COUNT) {
+            if (this._images.length + pending >= Config.IMAGE_MAX_COUNT) {
                 this._warnImage(UIText.IMAGE_TOO_MANY);
                 break;
             }
@@ -722,6 +722,26 @@ class InputComponent {
 
         el.value = el.value ? `${el.value}\n\n${value}` : value;
         this._handleInput();
+        this._focusUserInput();
+    }
+
+    /**
+     * Gives images back to the field as data URLs, up to the image limit. Used for a prompt the host did not send.
+     */
+    appendImages(dataUrls) {
+        const urls = Array.isArray(dataUrls)
+            ? dataUrls.filter(url => typeof url === 'string' && url.startsWith('data:image/'))
+            : [];
+        if (urls.length === 0) return;
+
+        const free = Math.max(0, Config.IMAGE_MAX_COUNT - this._images.length - this._inputSession.pendingImages.size);
+
+        for (const dataUrl of urls.slice(0, free)) {
+            const mimeType = dataUrl.slice('data:'.length, dataUrl.search(/[;,]/));
+            this._addImage({ name: `image.${mimeType.split('/')[1] || 'png'}`, mimeType, dataUrl });
+        }
+
+        if (urls.length > free) this._warnImage(UIText.IMAGE_TOO_MANY);
         this._focusUserInput();
     }
 

@@ -63,12 +63,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
         private static readonly IReadOnlyList<string> RuffArguments = new[] { "check", "--output-format", "json-lines", "--no-fix", "." };
 
         private readonly IPythonExecutableLocator _locator;
-        private readonly IPythonProcessRunner _runner;
+        private readonly IToolProcessRunner _runner;
         private readonly int _maxCheckedFiles;
 
-        internal PythonBuildChecker(IPythonExecutableLocator locator = null, IPythonProcessRunner runner = null, int maxCheckedFiles = MaxCheckedFiles)
+        internal PythonBuildChecker(IPythonExecutableLocator locator = null, IToolProcessRunner runner = null, int maxCheckedFiles = MaxCheckedFiles)
         {
-            _runner = runner ?? new PythonProcessRunner();
+            _runner = runner ?? new ToolProcessRunner();
             _locator = locator ?? (runner == null ? PythonExecutableLocator.Shared : new PythonExecutableLocator(_runner));
             _maxCheckedFiles = maxCheckedFiles > 0 ? maxCheckedFiles : MaxCheckedFiles;
         }
@@ -234,7 +234,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 return outcome;
 
             string input = string.Join("\n", files);
-            PythonProcessResult run = await _runner
+            ToolProcessResult run = await _runner
                 .RunAsync(python, CompileArguments, target.Directory, timeout, cancellationToken, input)
                 .ConfigureAwait(false);
 
@@ -280,7 +280,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             CancellationToken cancellationToken)
         {
             var outcome = new PythonRuffOutcome();
-            PythonProcessResult run = await _runner
+            ToolProcessResult run = await _runner
                 .RunExecutableAsync(ruffPath, RuffArguments, target.Directory, timeout, cancellationToken)
                 .ConfigureAwait(false);
 
@@ -462,7 +462,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             }
         }
 
-        private static string DescribeFailure(PythonProcessResult run)
+        private static string DescribeFailure(ToolProcessResult run)
         {
             string text = run.StdErr;
             if (string.IsNullOrWhiteSpace(text))

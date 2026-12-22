@@ -124,6 +124,10 @@ class BridgeMessageDispatcher {
                 this._handler.handleSolutionChanged(data);
                 break;
 
+            case 'ChatOfAnotherSolution':
+                this._handler.handleChatOfAnotherSolution(data.Payload);
+                break;
+
             case 'RateLimitWait':
                 this._handler.handleRateLimitWait(data);
                 break;

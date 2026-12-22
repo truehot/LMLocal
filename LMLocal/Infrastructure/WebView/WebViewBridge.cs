@@ -35,6 +35,9 @@ namespace LMLocal.Infrastructure.WebView
         /// <summary>Resets the chat history using the specified action.</summary>
         Task<bool> ResetHistoryWithActionAsync(string action);
 
+        /// <summary>True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, or is not on disk.</summary>
+        Task<bool> KeepsChatInOpenSolutionAsync();
+
         /// <summary>Summarizes and compacts the current chat history via the given model and returns the outcome with the tokens and the time of the summary as JSON.</summary>
         Task<string> SummarizeAndCompactAsync(string modelId);
 
@@ -198,6 +201,14 @@ namespace LMLocal.Infrastructure.WebView
         public Task<bool> ResetHistoryWithActionAsync(string action)
         {
             return _chatHistoryService.ResetHistoryAsync(action);
+        }
+
+        /// <summary>
+        /// True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, or is not on disk.
+        /// </summary>
+        public Task<bool> KeepsChatInOpenSolutionAsync()
+        {
+            return Task.FromResult(_chatHistoryService.KeepsChatInOpenSolution());
         }
 
         /// <summary>
@@ -482,7 +493,7 @@ namespace LMLocal.Infrastructure.WebView
             await _scriptExecutor.PostMessageAsJsonAsync(message).ConfigureAwait(false);
         }
 
-        /// <summary>Tells the page the solution is another one, so it starts a new conversation and, when a solution is open, restores the one of that solution.</summary>
+        /// <summary>Tells the page a solution was opened or closed: the running answer stops, and an opened solution may replace the chat with its last conversation.</summary>
         private void OnSolutionOpenedOrClosed(bool opened)
         {
             _ = Task.Run(async () =>

@@ -83,28 +83,24 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.OpenAiResponses
         /// <summary>Text of the output_text parts of every message the answer holds; separate messages are joined by a line break.</summary>
         private static string ReadText(JObject response)
         {
-            var output = response?["output"] as JArray;
-            if (output == null)
+            if (!(response?["output"] is JArray output))
                 return null;
 
             var messages = new List<string>();
 
             foreach (var token in output)
             {
-                var message = token as JObject;
-                if (message == null || !string.Equals(message["type"]?.ToString(), "message", StringComparison.Ordinal))
+                if (!(token is JObject message) || !string.Equals(message["type"]?.ToString(), "message", StringComparison.Ordinal))
                     continue;
 
-                var content = message["content"] as JArray;
-                if (content == null)
+                if (!(message["content"] is JArray content))
                     continue;
 
                 var parts = new StringBuilder();
 
                 foreach (var partToken in content)
                 {
-                    var part = partToken as JObject;
-                    if (part == null || !string.Equals(part["type"]?.ToString(), "output_text", StringComparison.Ordinal))
+                    if (!(partToken is JObject part) || !string.Equals(part["type"]?.ToString(), "output_text", StringComparison.Ordinal))
                         continue;
 
                     parts.Append(part["text"]?.ToString() ?? string.Empty);

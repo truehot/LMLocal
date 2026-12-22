@@ -40,8 +40,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols
             if (content is string text)
                 return text;
 
-            var parts = content as IEnumerable<ContentPart>;
-            if (parts == null)
+            if (!(content is IEnumerable<ContentPart> parts))
                 return null;
 
             var builder = new StringBuilder();

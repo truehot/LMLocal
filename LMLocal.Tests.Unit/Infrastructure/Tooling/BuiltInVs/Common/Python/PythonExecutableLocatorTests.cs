@@ -15,17 +15,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
     public class PythonExecutableLocatorTests
     {
         private TempFolder _folder;
-        private FakePythonProcessRunner _runner;
+        private FakeToolProcessRunner _runner;
 
         [SetUp]
         public void SetUp()
         {
             _folder = new TempFolder();
-            _runner = new FakePythonProcessRunner();
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner = new FakeToolProcessRunner
             {
-                ExitCode = 0,
-                StdOut = "Python " + VersionFor(invocation.ExecutablePath)
+                Handler = _ => new ToolProcessResult
+                {
+                    ExitCode = 0,
+                    StdOut = "Python " + VersionFor()
+                }
             };
         }
 
@@ -47,9 +49,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 [pathPython] = "3.13.15"
             });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(_folder.Path, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(_folder.Path, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(venvPython));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.VenvSource));
             Assert.That(executable.DisplayVersion, Is.EqualTo("3.12.1"));
@@ -63,9 +63,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator();
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(_folder.Path, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(_folder.Path, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(venvPython), "venv comes before env");
 
             File.Delete(venvPython);
@@ -82,9 +80,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator();
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(_folder.Path, null, pyproj, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(_folder.Path, null, pyproj, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(projectPython));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.PyProjectSource));
         }
@@ -98,9 +94,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator(pathCandidates: new[] { pathPython });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, pyproj, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(null, null, pyproj, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(pathPython));
         }
 
@@ -114,9 +108,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 pathCandidates: new[] { storePython, realPython },
                 versions: new Dictionary<string, string> { [storePython] = "3.13.15", [realPython] = "3.13.15" });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(null, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(realPython));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.PathSource));
         }
@@ -128,9 +120,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator(standardCandidates: new[] { standardPython });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(null, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(standardPython));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.StandardDirectorySource));
         }
@@ -142,9 +132,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator(launcherCandidates: new[] { launcher });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(null, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(launcher));
             Assert.That(executable.PrefixArgs, Is.EqualTo(new[] { "-3" }));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.PyLauncherSource));
@@ -160,9 +148,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 pathCandidates: new[] { oldPython, newPython },
                 versions: new Dictionary<string, string> { [oldPython] = "2.7.18", [newPython] = "3.13.15" });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, null, out executable, out error), Is.True, error);
+            Assert.That(locator.TryLocate(null, null, null, out PythonExecutable executable, out string error), Is.True, error);
             Assert.That(executable.ExecutablePath, Is.EqualTo(newPython));
         }
 
@@ -171,9 +157,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             var locator = CreateLocator();
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(null, null, null, out executable, out error), Is.False);
+            Assert.That(locator.TryLocate(null, null, null, out PythonExecutable executable, out string error), Is.False);
             Assert.That(executable, Is.Null);
             Assert.That(error, Is.EqualTo(PythonExecutableLocator.MissingPythonError));
         }
@@ -184,11 +168,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             string python = _folder.CreateFile(Path.Combine("Python313", "python.exe"));
             var locator = CreateLocator(pathCandidates: new[] { python });
 
-            PythonExecutable first;
-            PythonExecutable second;
-            string error;
-            Assert.That(locator.TryLocateGlobal(out first, out error), Is.True, error);
-            Assert.That(locator.TryLocateGlobal(out second, out error), Is.True, error);
+            Assert.That(locator.TryLocateGlobal(out PythonExecutable first, out string error), Is.True, error);
+            Assert.That(locator.TryLocateGlobal(out PythonExecutable second, out error), Is.True, error);
 
             Assert.That(second, Is.SameAs(first));
             Assert.That(_runner.Invocations.Count, Is.EqualTo(1), "the version is probed once per session");
@@ -202,8 +183,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator();
 
-            string ruffPath;
-            Assert.That(locator.TryLocateRuff(PythonFor(python), out ruffPath), Is.True);
+            Assert.That(locator.TryLocateRuff(PythonFor(python), out string ruffPath), Is.True);
             Assert.That(ruffPath, Is.EqualTo(ruff));
         }
 
@@ -215,8 +195,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator(ruffCandidates: new[] { ruff });
 
-            string ruffPath;
-            Assert.That(locator.TryLocateRuff(PythonFor(python), out ruffPath), Is.True);
+            Assert.That(locator.TryLocateRuff(PythonFor(python), out string ruffPath), Is.True);
             Assert.That(ruffPath, Is.EqualTo(ruff));
         }
 
@@ -227,8 +206,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator();
 
-            string ruffPath;
-            Assert.That(locator.TryLocateRuff(PythonFor(python), out ruffPath), Is.False);
+            Assert.That(locator.TryLocateRuff(PythonFor(python), out string ruffPath), Is.False);
             Assert.That(ruffPath, Is.Null);
         }
 
@@ -263,7 +241,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         public void ParseInstallationVersion_ReadsTheVersionOfTheFolderName(string directory, string expected)
         {
             Version version = PythonExecutableLocator.ParseInstallationVersion(directory);
-            Assert.That(version == null ? null : version.ToString(), Is.EqualTo(expected));
+            Assert.That(version?.ToString(), Is.EqualTo(expected));
         }
 
         [Test]
@@ -285,9 +263,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var locator = CreateLocator();
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocate(projectDir, _folder.Path, pyproj, out executable, out error), Is.True);
+            Assert.That(locator.TryLocate(projectDir, _folder.Path, pyproj, out PythonExecutable executable, out _), Is.True);
             Assert.That(executable.ExecutablePath, Is.EqualTo(customVenvPython));
             Assert.That(executable.Source, Is.EqualTo(PythonExecutable.PyProjectSource));
         }
@@ -302,8 +278,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             {
                 calls++;
                 return calls == 1
-                    ? new PythonProcessResult { TimedOut = true, ExitCode = -1 }
-                    : new PythonProcessResult { ExitCode = 0, StdOut = "Python 3.13.15" };
+                    ? new ToolProcessResult { TimedOut = true, ExitCode = -1 }
+                    : new ToolProcessResult { ExitCode = 0, StdOut = "Python 3.13.15" };
             };
 
             var locator = new PythonExecutableLocator(
@@ -313,17 +289,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 () => now,
                 TimeSpan.FromSeconds(30));
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocateGlobal(out executable, out error), Is.False);
+            Assert.That(locator.TryLocateGlobal(out PythonExecutable executable, out _), Is.False);
             Assert.That(calls, Is.EqualTo(1));
 
             now = now.AddSeconds(10);
-            Assert.That(locator.TryLocateGlobal(out executable, out error), Is.False);
+            Assert.That(locator.TryLocateGlobal(out executable, out _), Is.False);
             Assert.That(calls, Is.EqualTo(1), "negative result stays cached within TTL");
 
             now = now.AddSeconds(25);
-            Assert.That(locator.TryLocateGlobal(out executable, out error), Is.True);
+            Assert.That(locator.TryLocateGlobal(out executable, out _), Is.True);
             Assert.That(executable.ExecutablePath, Is.EqualTo(realPython));
             Assert.That(calls, Is.EqualTo(2));
         }
@@ -336,16 +310,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             _runner.Handler = invocation =>
             {
                 calls++;
-                return new PythonProcessResult { ExitCode = 0, StdOut = "Python 3.12.4" };
+                return new ToolProcessResult { ExitCode = 0, StdOut = "Python 3.12.4" };
             };
 
             var locator = new PythonExecutableLocator(_runner, _ => new string[0], () => new string[0]);
 
-            PythonExecutable first;
-            PythonExecutable second;
-            string error;
-            Assert.That(locator.TryLocate(_folder.Path, null, null, out first, out error), Is.True);
-            Assert.That(locator.TryLocate(_folder.Path, null, null, out second, out error), Is.True);
+            Assert.That(locator.TryLocate(_folder.Path, null, null, out PythonExecutable first, out _), Is.True);
+            Assert.That(locator.TryLocate(_folder.Path, null, null, out PythonExecutable second, out _), Is.True);
             Assert.That(first.ExecutablePath, Is.EqualTo(venvPython));
             Assert.That(second.DisplayVersion, Is.EqualTo("3.12.4"));
             Assert.That(calls, Is.EqualTo(1));
@@ -359,9 +330,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 pathCandidates: new[] { storePython },
                 versions: new Dictionary<string, string> { [storePython] = "3.12.7" });
 
-            PythonExecutable executable;
-            string error;
-            Assert.That(locator.TryLocateGlobal(out executable, out error), Is.True);
+            Assert.That(locator.TryLocateGlobal(out PythonExecutable executable, out _), Is.True);
             Assert.That(executable.ExecutablePath, Is.EqualTo(storePython));
         }
 
@@ -370,7 +339,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             return new PythonExecutable(path, new Version(3, 13, 0), PythonExecutable.PathSource);
         }
 
-        private static string VersionFor(string path)
+        private static string VersionFor()
         {
             return "3.13.15";
         }
@@ -382,7 +351,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             string[] ruffCandidates = null,
             IDictionary<string, string> versions = null)
         {
-            Func<string, IReadOnlyList<string>> findInPath = fileName =>
+            IReadOnlyList<string> FindInPath(string fileName)
             {
                 if (string.Equals(fileName, "py.exe", StringComparison.OrdinalIgnoreCase))
                     return launcherCandidates ?? new string[0];
@@ -391,23 +360,22 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                     return ruffCandidates ?? new string[0];
 
                 return pathCandidates ?? new string[0];
-            };
+            }
 
-            Func<IReadOnlyList<string>> standard = () => standardCandidates ?? new string[0];
+            IReadOnlyList<string> Standard() => standardCandidates ?? new string[0];
 
             if (versions != null)
             {
                 _runner.Handler = invocation =>
                 {
-                    string version;
-                    if (!versions.TryGetValue(invocation.ExecutablePath, out version))
+                    if (!versions.TryGetValue(invocation.ExecutablePath, out string version))
                         version = "3.13.15";
 
-                    return new PythonProcessResult { ExitCode = 0, StdOut = "Python " + version };
+                    return new ToolProcessResult { ExitCode = 0, StdOut = "Python " + version };
                 };
             }
 
-            return new PythonExecutableLocator(_runner, findInPath, standard);
+            return new PythonExecutableLocator(_runner, FindInPath, Standard);
         }
     }
 }

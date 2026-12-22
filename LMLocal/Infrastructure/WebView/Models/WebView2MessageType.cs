@@ -127,7 +127,10 @@ namespace LMLocal.Infrastructure.WebView
         /// <summary>The solution changed: the page asks the host for the project instructions again; no data.</summary>
         ProjectInstructionsChanged,
 
-        /// <summary>A solution was opened or closed and the conversation of the previous one is over; carries whether a solution is now open.</summary>
-        SolutionChanged
+        /// <summary>A solution was opened or closed; carries whether a solution is now open.</summary>
+        SolutionChanged,
+
+        /// <summary>The chat on screen was started in another solution than the one that is open now, so the prompt was not sent.</summary>
+        ChatOfAnotherSolution
     }
 }

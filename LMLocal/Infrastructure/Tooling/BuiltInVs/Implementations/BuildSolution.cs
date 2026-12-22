@@ -27,7 +27,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private readonly IVsDependencies _vsDependencies;
         private readonly IPythonExecutableLocator _pythonLocator;
-        private readonly IPythonProcessRunner _pythonRunner;
+        private readonly IToolProcessRunner _pythonRunner;
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
 
         public string ToolName => "build_solution";
@@ -78,11 +78,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public BuildSolution(
             IVsDependencies vsDependencies,
             IPythonExecutableLocator pythonLocator = null,
-            IPythonProcessRunner pythonRunner = null)
+            IToolProcessRunner pythonRunner = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _pythonLocator = pythonLocator ?? PythonExecutableLocator.Shared;
-            _pythonRunner = pythonRunner ?? new PythonProcessRunner();
+            _pythonRunner = pythonRunner ?? new ToolProcessRunner();
         }
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)

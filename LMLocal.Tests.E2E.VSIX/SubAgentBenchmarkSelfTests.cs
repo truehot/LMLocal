@@ -222,9 +222,7 @@ namespace LMLocal.Tests.E2E.VSIX
             Assert.IsFalse(SamePath(@"Other\ChatLogSerializer.cs", @"LMLocal\Infrastructure\Persistence\ChatLogSerializer.cs"));
             Assert.IsFalse(SamePath(string.Empty, @"LMLocal\A.cs"));
 
-            string path;
-            int line;
-            SplitExpectedLocation(@"LMLocal\A.cs:42", out path, out line);
+            SplitExpectedLocation(@"LMLocal\A.cs:42", out string path, out int line);
             Assert.AreEqual(@"LMLocal\A.cs", path);
             Assert.AreEqual(42, line);
             SplitExpectedLocation(@"docs\plan.md", out path, out line);
@@ -259,10 +257,10 @@ namespace LMLocal.Tests.E2E.VSIX
             const string answer = "Used: plan.md\n2. **Other Candidate Docs Checked & Excluded**:\n"
                 + "- ignored.md\n\n3. **Prior Decisions & Constraints**:\n- conventions.md\n- wrong-source.md";
             var evidence = WithoutExcludedDocuments(answer);
-            Assert.IsFalse(evidence.Contains("ignored.md"));
-            Assert.IsTrue(evidence.Contains("plan.md"));
-            Assert.IsTrue(evidence.Contains("conventions.md"));
-            Assert.IsTrue(evidence.Contains("wrong-source.md"));
+            Assert.DoesNotContain("ignored.md", evidence);
+            Assert.Contains("plan.md", evidence);
+            Assert.Contains("conventions.md", evidence);
+            Assert.Contains("wrong-source.md", evidence);
         }
 
         [TestMethod]

@@ -22,16 +22,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git.Operati
 
         private async Task<GitReadResponse> RunAsync(GitOperationBase operation, Dictionary<string, object> parameters)
         {
-            string error;
-            object request = operation.Parse(parameters, out error);
+            object request = operation.Parse(parameters, out string error);
             Assert.That(error, Is.Null);
             return await operation.ExecuteAsync(_context, request, default);
         }
 
         private static string ParseError(GitOperationBase operation, Dictionary<string, object> parameters)
         {
-            string error;
-            object request = operation.Parse(parameters, out error);
+            object request = operation.Parse(parameters, out string error);
             Assert.That(request, Is.Null);
             return error;
         }

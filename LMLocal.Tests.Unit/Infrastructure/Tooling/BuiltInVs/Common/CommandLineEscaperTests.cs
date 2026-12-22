@@ -43,8 +43,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
         private static string[] Parse(string commandLine)
         {
-            int count;
-            IntPtr pointer = CommandLineToArgvW(commandLine, out count);
+            IntPtr pointer = CommandLineToArgvW(commandLine, out int count);
             if (pointer == IntPtr.Zero)
                 throw new InvalidOperationException("CommandLineToArgvW failed.");
 

@@ -119,12 +119,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var tool = Tool(cache);
 
             var many = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = 123 });
-            var single = GetSymbolInfo.ExtractAndValidateParameters(new Dictionary<string, object> { ["symbol_name"] = "Alpha", ["file_path"] = 123 });
+            string singleError = GetSymbolInfo.ExtractAndValidateParameters(new Dictionary<string, object> { ["symbol_name"] = "Alpha", ["file_path"] = 123 }).error;
 
             Assert.That(many.Success, Is.False);
             Assert.That(many.Symbols, Is.Empty);
             Assert.That(many.ErrorMessage, Does.Contain("file_path"));
-            Assert.That(many.ErrorMessage, Is.EqualTo(single.error));
+            Assert.That(many.ErrorMessage, Is.EqualTo(singleError));
         }
 
         [Test]

@@ -189,8 +189,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Prepare_UnknownWindow_ReturnsNull()
         {
-            var fixture = new Fixture(window: 0);
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture(window: 0)
+            {
+                Snapshot = UserMessages(70, 200)
+            };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
 
@@ -201,8 +203,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Prepare_GateDisabled_ReturnsNull()
         {
-            var fixture = new Fixture(enabled: false);
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture(enabled: false)
+            {
+                Snapshot = UserMessages(70, 200)
+            };
 
             Assert.That(await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None), Is.Null);
         }
@@ -316,8 +320,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Prepare_ExceptionInside_ReturnsNull()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
             fixture.History.Setup(h => h.GetHistoryCopy()).Throws(new InvalidOperationException("boom"));
 
             Assert.That(await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None), Is.Null);
@@ -326,8 +332,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_SendsSummaryWithInputAndOutputLimits()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             Assert.That(plan, Is.Not.Null);
 
@@ -342,8 +350,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_Success_WritesTheSummaryToDisk()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             Assert.That(plan, Is.Not.Null);
 
@@ -361,17 +371,19 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_Success_ReturnsTokensAndDurationOfAppliedSummary()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = async (ctx, model, ct) =>
+            var fixture = new Fixture
             {
-                await Task.Delay(30).ConfigureAwait(false);
-                return new ChatCompletionResult
-                {
-                    Text = "summary",
-                    FinishReason = "stop",
-                    Usage = new TokenUsageMetadata { PromptTokens = 800, CompletionTokens = 200, ReasoningTokens = 50, CachedTokens = 300 }
-                };
+                Snapshot = UserMessages(70, 200),
+                Responder = async (ctx, model, ct) =>
+                    {
+                        await Task.Delay(30).ConfigureAwait(false);
+                        return new ChatCompletionResult
+                        {
+                            Text = "summary",
+                            FinishReason = "stop",
+                            Usage = new TokenUsageMetadata { PromptTokens = 800, CompletionTokens = 200, ReasoningTokens = 50, CachedTokens = 300 }
+                        };
+                    }
             };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
@@ -390,8 +402,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_NothingToSend_DoesNotAskTheModel()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = new List<ChatMessage> { new ChatMessage("user", "  "), new ChatMessage("user", "question") };
+            var fixture = new Fixture
+            {
+                Snapshot = new List<ChatMessage> { new ChatMessage("user", "  "), new ChatMessage("user", "question") }
+            };
             var budget = ContextBudget.Create(null, null, 4096, ContextBudget.FallbackContextLength, null, 0);
             var plan = new AfterAnswerCompaction(
                 "m", fixture.SessionId, fixture.Snapshot.Take(1).ToList(), fixture.Snapshot.Skip(1).ToList(), budget, 2);
@@ -472,8 +486,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_AnotherSessionWithTheSameCount_IsNotReplacedAndNotBlocked()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             Assert.That(plan, Is.Not.Null);
 
@@ -490,8 +506,10 @@ namespace LMLocal.Tests.Unit
         [TestCase(32768, 120, 1200, "at most ~1500 words")]
         public async Task Compact_SummaryPrompt_WordLimitFollowsTheOutputBudget(int window, int count, int chars, string expected)
         {
-            var fixture = new Fixture(window: window);
-            fixture.Snapshot = UserMessages(count, chars);
+            var fixture = new Fixture(window: window)
+            {
+                Snapshot = UserMessages(count, chars)
+            };
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             Assert.That(plan, Is.Not.Null);
 
@@ -509,8 +527,10 @@ namespace LMLocal.Tests.Unit
         [TestCase("stop")]
         public async Task Compact_AnyFailure_KeepsHistoryAndBlocksTheNextSummary(string failure)
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
 
             if (failure == "empty")
                 fixture.Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult { Text = "   ", FinishReason = "stop" });
@@ -573,9 +593,11 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_Failure_AnotherModelOrSessionAllowsSummaryAgain()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult { Text = "", FinishReason = "stop" });
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200),
+                Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult { Text = "", FinishReason = "stop" })
+            };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             await fixture.Compactor.CompactAfterAnswerAsync(plan, CancellationToken.None);
@@ -592,13 +614,15 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_MaximumLengthSummaryWithLargestRemainder_LeavesNothingToSummarizeNext()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult
+            var fixture = new Fixture
             {
-                Text = new string('s', 2400),
-                FinishReason = "stop"
-            });
+                Snapshot = UserMessages(70, 200),
+                Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult
+                {
+                    Text = new string('s', 2400),
+                    FinishReason = "stop"
+                })
+            };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             Assert.That(plan, Is.Not.Null);
@@ -613,13 +637,15 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_SummaryThatDidNotShrinkHistory_IsNotApplied()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult
+            var fixture = new Fixture
             {
-                Text = new string('s', 15000),
-                FinishReason = "stop"
-            });
+                Snapshot = UserMessages(70, 200),
+                Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult
+                {
+                    Text = new string('s', 15000),
+                    FinishReason = "stop"
+                })
+            };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             await fixture.Compactor.CompactAfterAnswerAsync(plan, CancellationToken.None);
@@ -632,8 +658,10 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_Timeout_RecordsTimeoutAndCompletes()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200)
+            };
             fixture.Compactor.SummaryTimeout = TimeSpan.FromMilliseconds(80);
             fixture.Responder = async (ctx, model, ct) =>
             {
@@ -654,12 +682,14 @@ namespace LMLocal.Tests.Unit
         [Test]
         public async Task Compact_Stop_RecordsCancelled()
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = async (ctx, model, ct) =>
+            var fixture = new Fixture
             {
-                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
-                return null;
+                Snapshot = UserMessages(70, 200),
+                Responder = async (ctx, model, ct) =>
+                    {
+                        await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                        return null;
+                    }
             };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
@@ -678,9 +708,11 @@ namespace LMLocal.Tests.Unit
         [TestCase("content_filter")]
         public async Task Compact_UnfinishedSummary_RecordsIncomplete(string finishReason)
         {
-            var fixture = new Fixture();
-            fixture.Snapshot = UserMessages(70, 200);
-            fixture.Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult { Text = "partial", FinishReason = finishReason });
+            var fixture = new Fixture
+            {
+                Snapshot = UserMessages(70, 200),
+                Responder = (ctx, model, ct) => Task.FromResult(new ChatCompletionResult { Text = "partial", FinishReason = finishReason })
+            };
 
             var plan = await fixture.Compactor.PrepareAfterAnswerAsync("m", CancellationToken.None);
             await fixture.Compactor.CompactAfterAnswerAsync(plan, CancellationToken.None);

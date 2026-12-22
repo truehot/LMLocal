@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.NodeJs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 
 namespace LMLocal.Infrastructure.Syntax
@@ -20,13 +21,18 @@ namespace LMLocal.Infrastructure.Syntax
     {
         private readonly Dictionary<string, ISyntaxChecker> _map;
 
-        public SyntaxCheckerFactory(IPythonExecutableLocator pythonLocator = null, IPythonProcessRunner pythonRunner = null)
+        public SyntaxCheckerFactory(
+            IPythonExecutableLocator pythonLocator = null,
+            IToolProcessRunner processRunner = null,
+            ITypeScriptToolLocator typeScriptLocator = null)
         {
             var htmlChecker = new HtmlSyntaxChecker();
             var xmlChecker = new XmlSyntaxChecker();
             var yamlChecker = new YamlSyntaxChecker();
-            var pythonChecker = new PythonSyntaxChecker(pythonLocator, pythonRunner);
+            var pythonChecker = new PythonSyntaxChecker(pythonLocator, processRunner);
             var cppChecker = new CppSyntaxChecker();
+            var typeScriptChecker = new TypeScriptSyntaxChecker(false, typeScriptLocator, processRunner);
+            var tsxChecker = new TypeScriptSyntaxChecker(true, typeScriptLocator, processRunner);
 
             _map = new Dictionary<string, ISyntaxChecker>(StringComparer.OrdinalIgnoreCase)
             {
@@ -49,6 +55,10 @@ namespace LMLocal.Infrastructure.Syntax
                 [".js"] = new JsSyntaxChecker(JsParseMode.Auto),
                 [".mjs"] = new JsSyntaxChecker(JsParseMode.ModuleOnly),
                 [".cjs"] = new JsSyntaxChecker(JsParseMode.ScriptOnly),
+                [".ts"] = typeScriptChecker,
+                [".mts"] = typeScriptChecker,
+                [".cts"] = typeScriptChecker,
+                [".tsx"] = tsxChecker,
                 [".py"] = pythonChecker,
                 [".pyw"] = pythonChecker,
                 [".pyi"] = pythonChecker,

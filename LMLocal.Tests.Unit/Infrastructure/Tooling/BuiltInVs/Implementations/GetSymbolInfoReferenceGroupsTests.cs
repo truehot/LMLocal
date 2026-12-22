@@ -81,7 +81,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 ItemsScanned = 1
             });
 
-            var first = (GetSymbolInfo.SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "M", ["max_references"] = 2 });
+            var first = (GetSymbolInfo.SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "M", ["include_references"] = true, ["max_references"] = 2 });
             var second = (GetSymbolInfo.SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 2 });
 
             Assert.That(first.ReferenceGroups.Select(g => g.FilePath + ":" + string.Join(",", g.Lines)), Is.EqualTo(new[] { A + ":1,2" }));

@@ -11,12 +11,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
     /// <summary>One recorded call of the fake runner.</summary>
     internal sealed class PythonInvocation
     {
-        public PythonInvocation(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput)
+        public PythonInvocation(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null)
         {
             ExecutablePath = executablePath;
             Arguments = new List<string>(arguments);
             WorkingDirectory = workingDirectory;
             StandardInput = standardInput;
+            RemovedVariables = removedVariables == null ? new List<string>() : new List<string>(removedVariables);
         }
 
         public string ExecutablePath { get; }
@@ -27,55 +28,70 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
         public string StandardInput { get; }
 
+        /// <summary>Variables the run was asked to remove from its environment.</summary>
+        public List<string> RemovedVariables { get; }
+
         public string ArgumentLine => string.Join(" ", Arguments);
     }
 
     /// <summary>Records the exact argv/stdin and returns a canned result; no real process in unit tests.</summary>
-    internal sealed class FakePythonProcessRunner : IPythonProcessRunner
+    internal sealed class FakeToolProcessRunner : IToolProcessRunner
     {
         public readonly List<PythonInvocation> Invocations = new List<PythonInvocation>();
 
-        public Func<PythonInvocation, PythonProcessResult> Handler;
+        public Func<PythonInvocation, ToolProcessResult> Handler;
 
-        public PythonProcessResult DefaultResult = new PythonProcessResult { ExitCode = 0, StdOut = string.Empty, StdErr = string.Empty };
+        public ToolProcessResult DefaultResult = new ToolProcessResult { ExitCode = 0, StdOut = string.Empty, StdErr = string.Empty };
 
-        public Task<PythonProcessResult> RunAsync(
+        public Task<ToolProcessResult> RunAsync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
             string standardInput = null,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars)
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars)
         {
             return Task.FromResult(Record(python.ExecutablePath, arguments, workingDirectory, standardInput));
         }
 
-        public Task<PythonProcessResult> RunExecutableAsync(
+        public Task<ToolProcessResult> RunExecutableAsync(
             string executablePath,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars)
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars)
         {
             return Task.FromResult(Record(executablePath, arguments, workingDirectory, null));
         }
 
-        public PythonProcessResult RunSync(
+        public ToolProcessResult RunSync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             string standardInput = null,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars)
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars)
         {
             return Record(python.ExecutablePath, arguments, workingDirectory, standardInput);
         }
 
-        private PythonProcessResult Record(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput)
+        public ToolProcessResult RunExecutableSync(
+            string executablePath,
+            IReadOnlyList<string> arguments,
+            string workingDirectory,
+            TimeSpan timeout,
+            string standardInput = null,
+            IReadOnlyList<string> removedVariables = null,
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars)
         {
-            var invocation = new PythonInvocation(executablePath, arguments, workingDirectory, standardInput);
+            return Record(executablePath, arguments, workingDirectory, standardInput, removedVariables);
+        }
+
+        private ToolProcessResult Record(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null)
+        {
+            var invocation = new PythonInvocation(executablePath, arguments, workingDirectory, standardInput, removedVariables);
             Invocations.Add(invocation);
 
             if (Handler == null)

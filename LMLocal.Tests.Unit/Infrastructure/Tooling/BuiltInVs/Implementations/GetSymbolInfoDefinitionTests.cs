@@ -68,7 +68,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             var cache = new SearchResultCache();
             var tool = new GetSymbolInfo(Mock.Of<IPathResolver>(), cache, Mock.Of<IFileSystem>());
-            cache.Set(GetSymbolInfo.BuildCacheKey("M", null, true), "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            cache.Set(GetSymbolInfo.BuildCacheKey("M", null, false), "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
             {
                 AllResults = new List<GetSymbolInfo.SymbolInfo>
                 {

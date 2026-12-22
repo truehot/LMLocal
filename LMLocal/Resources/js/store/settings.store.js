@@ -15,6 +15,7 @@ class SettingsStoreClass extends BaseStoreClass {
             StreamInactivityTimeoutSeconds: 20,
             EnableChatLogging: true,
             AutoLoadLastHistory: true,
+            KeepChatOnSolutionChange: false,
             EnableAiTools: false,
             EnableAiWriteTools: false,
             EnableSubAgents: false,

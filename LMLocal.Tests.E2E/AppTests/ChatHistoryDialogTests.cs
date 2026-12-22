@@ -168,6 +168,41 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
     [Test]
     [Category("ChatHistory")]
+    public async Task ChatHistory_LoadThatFails_KeepsTheChatOnScreen()
+    {
+        await GotoWithMockAsync("webview-mock-chat-history.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        var dialog = Page.Locator("#chat-history-dialog");
+        var cards = Page.Locator("#chat-history-container .chat-history-card");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+        await cards.First.Locator(".chat-history-load").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 5000 });
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("Second answer", new() { Timeout = 5000 });
+
+        await Page.EvaluateAsync("window.__unreadableSession = 'session-ccc-333'; window.__currentHistoryDelay = 1000");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
+        await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
+        await cards.Nth(2).Locator(".chat-history-load").ClickAsync();
+
+        // The input stays closed until the chat is drawn again, so a prompt cannot get above it.
+        await Expect(Page.Locator("#userInput")).ToBeDisabledAsync(new() { Timeout = 500 });
+        await Expect(Page.Locator("#chat-container > *")).ToHaveCountAsync(0, new() { Timeout = 500 });
+
+        await Expect(dialog.Locator(".error-placeholder")).ToBeVisibleAsync(new() { Timeout = 5000 });
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("Second answer", new() { Timeout = 5000 });
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
+        await Expect(Page.Locator("#chat-container")).Not.ToContainTextAsync("Here are the tests");
+    }
+
+    [Test]
+    [Category("ChatHistory")]
     public async Task ChatHistory_Refresh_ReloadsSessions()
     {
         await GotoWithMockAsync("webview-mock-chat-history.js");
@@ -594,8 +629,11 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
         var calls = await Page.EvaluateAsync<int[]>("() => [window.__mockChatHistoryCalls.sessions, window.__mockChatHistoryCalls.session]");
 
-        Assert.That(calls[0], Is.EqualTo(2), "one list request for the open dialog and one for the change of the solution");
-        Assert.That(calls[1], Is.EqualTo(1), "the card is loaded once");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(calls[0], Is.EqualTo(2), "one list request for the open dialog and one for the change of the solution");
+            Assert.That(calls[1], Is.EqualTo(1), "the card is loaded once");
+        }
     }
 
     [Test]
@@ -647,10 +685,13 @@ public partial class ChatHistoryDialogTests : AppTestBase
         var cards = Page.Locator("#chat-history-container .chat-history-card");
         await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
 
-        Assert.That(await options.AllTextContentsAsync(), Is.EqualTo(shownOptions),
-            "the selection keeps the options it already shows");
-        Assert.That(await Page.EvaluateAsync<int>("() => window.__mockChatHistoryCalls.sessions"), Is.EqualTo(1),
-            "a change of the solution reads the cards only");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await options.AllTextContentsAsync(), Is.EqualTo(shownOptions),
+                "the selection keeps the options it already shows");
+            Assert.That(await Page.EvaluateAsync<int>("() => window.__mockChatHistoryCalls.sessions"), Is.EqualTo(1),
+                "a change of the solution reads the cards only");
+        }
 
         var refreshBtn = Page.Locator("#chat-history-refresh-btn");
         await refreshBtn.ClickAsync();

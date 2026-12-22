@@ -93,9 +93,9 @@ For every part of the task those results do not answer, say that it was not chec
         /// User-turn instruction injected after a repeated tool call.
         /// </summary>
         internal const string LoopRecoveryNudge = @"[AUTOMATED GUARD: DUPLICATE TOOL CALL BLOCKED]
-Your last call repeated an earlier one; its result is above.
-Answer the task now, or make one call with different arguments.
-Answer directly.";
+Your last tool call was skipped because it repeated an earlier call. The earlier result is still available above.
+Continue the original task. Keep the facts already established. If any requested item still needs evidence, make a different tool call to retrieve it before answering.
+If the evidence already covers every requested item, give the complete answer now. Do not repeat the blocked call.";
 
         /// <summary>
         /// User-turn instruction injected after a tool call was aborted while streaming because its arguments were malformed.
@@ -109,10 +109,11 @@ Output only the corrected tool call. If unable, stop.";
         /// User-turn instruction injected after a final answer with ref markers the runner could not expand.
         /// </summary>
         internal const string UnresolvedRefsNudge = @"[AUTOMATED GUARD: UNRESOLVED REF MARKERS]
-These markers in your answer point to lines that no tool returned in this run, so they cannot be expanded:
+Return the complete answer to the original task, covering every requested item. Keep the requested facts already given in the previous answer. Apply the smallest edit that resolves the marker problem.
+Remove unresolved reference markers. If the task requests the location itself, report it as ""Unverified location: <path>:<line>"". This describes the verification status and needs no claim about the file contents.
+Unresolved markers to correct (diagnostic list):
 {0}
-For each marker, call a tool that returns those lines (read_file_lines for a source range), or remove the @ and write the location as plain text.
-Revise your previous answer. Return the complete answer to the original task, covering every requested item.
+Do not copy the unresolved markers into the revised answer. Output the revised answer itself, with all requested facts still included.
 Keep the findings and references that are still valid. Update any finding that changes based on the new tool results.";
 
         /// <summary>

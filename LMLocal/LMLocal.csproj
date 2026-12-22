@@ -153,6 +153,7 @@
     <Compile Include="Application\SubAgents\ReadRefs\SearchResultRecorder.cs" />
     <Compile Include="Application\SubAgents\ReadRefs\SubAgentRunEvidence.cs" />
     <Compile Include="Application\SubAgents\ReadRefs\SymbolReferenceRecorder.cs" />
+    <Compile Include="Application\SubAgents\RepeatedAnswerDetector.cs" />
     <Compile Include="Application\SubAgents\SubAgentFailureKind.cs" />
     <Compile Include="Application\SubAgents\SubAgentPipelineProgress.cs" />
     <Compile Include="Application\SubAgents\SubAgentPipelinePrompt.cs" />
@@ -295,6 +296,7 @@
     <Compile Include="Infrastructure\SubAgents\SubAgentToolAccess.cs" />
     <Compile Include="Infrastructure\Syntax\CppSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Syntax\PythonSyntaxChecker.cs" />
+    <Compile Include="Infrastructure\Syntax\TypeScriptSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Tooling\Abstractions\ToolExecutionLimits.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Abstractions\IBuiltInToolTimeoutLimits.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CanonicalWindowCache.cs" />
@@ -328,6 +330,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\HeadTailBuffer.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\IToolFilesOpenResult.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\MissingFileHint.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\NodeJs\TypeScriptToolLocator.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\FilePathList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\LiteralListParameter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ParameterStatus.cs" />
@@ -340,7 +343,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonBuildTarget.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonExecutable.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonExecutableLocator.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\PythonProcessRunner.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Python\ToolProcessRunner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\SandboxPipes.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowList.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Scripting\ScriptAllowListChecker.cs" />

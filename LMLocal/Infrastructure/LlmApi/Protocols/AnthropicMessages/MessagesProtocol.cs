@@ -89,16 +89,14 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.AnthropicMessages
         /// <summary>Text of the text blocks of the answer; separate blocks are joined by a blank line.</summary>
         private static string ReadText(JObject response)
         {
-            var content = response?["content"] as JArray;
-            if (content == null)
+            if (!(response?["content"] is JArray content))
                 return null;
 
             var texts = new List<string>();
 
             foreach (var token in content)
             {
-                var block = token as JObject;
-                if (block == null || !string.Equals(block["type"]?.ToString(), "text", StringComparison.Ordinal))
+                if (!(token is JObject block) || !string.Equals(block["type"]?.ToString(), "text", StringComparison.Ordinal))
                     continue;
 
                 string text = block["text"]?.ToString();

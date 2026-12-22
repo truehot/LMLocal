@@ -1,7 +1,7 @@
 namespace LMLocal.Infrastructure.WebView
 {
     /// <summary>
-    /// Message sent to the frontend when a solution was opened or closed, so the page starts a new conversation for it.
+    /// Message sent to the frontend when a solution was opened or closed: closing keeps the chat, opening keeps or replaces it.
     /// </summary>
     internal class WebView2SolutionChangedMessage : WebView2ScriptMessage
     {

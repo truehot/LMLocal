@@ -44,14 +44,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         // Runs without -I so user site-packages (pip install --user) are visible, just like the real pytest run.
         private static readonly IReadOnlyList<string> ImportPytestArguments = new[] { "-B", "-X", "utf8", "-c", "import pytest" };
 
-        private readonly IPythonProcessRunner _runner;
+        private readonly IToolProcessRunner _runner;
         private readonly Dictionary<string, PythonTestRunnerKind> _cache =
             new Dictionary<string, PythonTestRunnerKind>(StringComparer.OrdinalIgnoreCase);
         private readonly object _cacheLock = new object();
 
-        internal PythonTestRunnerDetector(IPythonProcessRunner runner = null)
+        internal PythonTestRunnerDetector(IToolProcessRunner runner = null)
         {
-            _runner = runner ?? new PythonProcessRunner();
+            _runner = runner ?? new ToolProcessRunner();
         }
 
         public async Task<PythonTestRunnerKind> DetectAsync(
@@ -70,7 +70,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                     return cached;
             }
 
-            PythonProcessResult probe = await _runner
+            ToolProcessResult probe = await _runner
                 .RunAsync(python, ImportPytestArguments, Path.GetTempPath(), ProbeTimeout, cancellationToken)
                 .ConfigureAwait(false);
 

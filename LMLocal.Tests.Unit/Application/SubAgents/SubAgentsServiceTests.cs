@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -1208,6 +1209,197 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
                 Assert.That(response.FailureKind, Is.EqualTo(SubAgentFailureKind.Cancelled));
                 AssertReadsAsUserStop(response);
             }
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_RepeatedAnswer_CancelsTheRoundAndFailsAsAgent()
+        {
+            var progress = new RecordingProgress();
+            var request = BuildRequest(maxRounds: 14);
+            request.Progress = progress;
+
+            string answer = RepeatingReferences();
+            int rounds = 0;
+            bool cancelledWithTheRound = false;
+
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((StreamRoundRequest roundRequest, CancellationToken token) =>
+                {
+                    rounds++;
+
+                    roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Content), new TokenGenerationStats(40, 20.0))
+                        .GetAwaiter().GetResult();
+
+                    cancelledWithTheRound = token.IsCancellationRequested;
+
+                    return Task.FromResult(CancelledRound(answer));
+                });
+
+            var response = await CreateService().ExecutePromptAsync(request, CancellationToken.None);
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.FailureKind, Is.EqualTo(SubAgentFailureKind.Agent),
+                "A looping answer is a logical failure: a retried run would loop again.");
+            Assert.That(response.Error, Does.StartWith("SubAgent stopped: its answer kept repeating the same 53 lines"),
+                "The reason and the numbers must survive the 120-char UI truncation.");
+            Assert.That(response.Error, Does.Contain("(round 1/14)"));
+            Assert.That(response.Error, Does.EndWith("Ask for fewer results or a narrower search and retry."));
+            Assert.That(rounds, Is.EqualTo(1), "The run stops at once: there is no second attempt.");
+            Assert.That(cancelledWithTheRound, Is.True, "The round token is cancelled the same way a Stop cancels it.");
+            Assert.That(progress.Events, Is.Not.Empty, "The token count must still reach the status bar.");
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_RepeatedAnswerWithoutProgress_IsStillCaught()
+        {
+            string answer = RepeatingReferences();
+            bool onChunkAlwaysSet = false;
+
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((StreamRoundRequest roundRequest, CancellationToken token) =>
+                {
+                    onChunkAlwaysSet = roundRequest.OnChunk != null;
+
+                    roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Content), new TokenGenerationStats(1, 0))
+                        .GetAwaiter().GetResult();
+
+                    return Task.FromResult(CancelledRound(answer));
+                });
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(onChunkAlwaysSet, Is.True, "The detector needs every chunk, not only a progress sink.");
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.Error, Does.Contain("kept repeating the same"));
+            Assert.That(response.FailureKind, Is.EqualTo(SubAgentFailureKind.Agent));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_RepeatOnlyInReasoning_RoundIsNotCancelled()
+        {
+            string answer = RepeatingReferences();
+            bool cancelledWithTheRound = false;
+
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((StreamRoundRequest roundRequest, CancellationToken token) =>
+                {
+                    roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Reasoning), new TokenGenerationStats(10, 5))
+                        .GetAwaiter().GetResult();
+
+                    cancelledWithTheRound = token.IsCancellationRequested;
+
+                    return Task.FromResult(CompletedRound("The answer."));
+                });
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(cancelledWithTheRound, Is.False, "Only the text of the answer is checked.");
+            Assert.That(response.Success, Is.True, response.Error);
+            Assert.That(response.Content, Is.EqualTo("The answer."));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_UserStopTogetherWithRepeat_IsCancelled()
+        {
+            string answer = RepeatingReferences();
+
+            using (var cts = new CancellationTokenSource())
+            {
+                _roundServiceMock
+                    .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                    .Returns((StreamRoundRequest roundRequest, CancellationToken token) =>
+                    {
+                        roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Content), new TokenGenerationStats(10, 5))
+                            .GetAwaiter().GetResult();
+
+                        cts.Cancel();
+
+                        return Task.FromResult(CancelledRound(answer));
+                    });
+
+                var response = await CreateService()
+                    .ExecutePromptAsync(BuildRequest(timeoutSeconds: 360), cts.Token);
+
+                Assert.That(response.FailureKind, Is.EqualTo(SubAgentFailureKind.Cancelled),
+                    "A stop pressed at the same moment stays a stop.");
+                AssertReadsAsUserStop(response);
+            }
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_TimeoutTogetherWithRepeat_StaysTimeout()
+        {
+            string answer = RepeatingReferences();
+
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(async (StreamRoundRequest roundRequest, CancellationToken token) =>
+                {
+                    await roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Content), new TokenGenerationStats(10, 5))
+                        .ConfigureAwait(false);
+
+                    await Task.Delay(1200).ConfigureAwait(false);
+
+                    return CancelledRound(answer);
+                });
+
+            var response = await CreateService()
+                .ExecutePromptAsync(BuildRequest(timeoutSeconds: 1), CancellationToken.None);
+
+            Assert.That(response.FailureKind, Is.EqualTo(SubAgentFailureKind.Timeout),
+                "The watchdog keeps its own answer when it fires together with the repeat.");
+            Assert.That(response.Error, Does.StartWith("SubAgent timed out after 1s"));
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_AnswerCompletedWithRepeatAtTheEnd_IsReturnedAsUsual()
+        {
+            string answer = RepeatingReferences();
+
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((StreamRoundRequest roundRequest, CancellationToken token) =>
+                {
+                    roundRequest.OnChunk(new TextStreamChunk(answer, ChunkKind.Content), new TokenGenerationStats(10, 5))
+                        .GetAwaiter().GetResult();
+
+                    return Task.FromResult(CompletedRound(answer));
+                });
+
+            var response = await CreateService().ExecutePromptAsync(BuildRequest(), CancellationToken.None);
+
+            Assert.That(response.Success, Is.True, response.Error);
+            Assert.That(response.Content, Is.EqualTo(answer), "An answer the model finished itself is not an error.");
+        }
+
+        private static StreamRoundResult CancelledRound(string content)
+        {
+            return new StreamRoundResult
+            {
+                Outcome = StreamRoundOutcome.Cancelled,
+                Stream = new StreamCompletionResult
+                {
+                    ContentResponse = content,
+                    StopReason = StreamStopReason.Cancelled
+                }
+            };
+        }
+
+        /// <summary>An answer that loops: the model prints the same 53 references three times in a row.</summary>
+        private static string RepeatingReferences()
+        {
+            var block = new StringBuilder();
+            for (int line = 1; line <= 53; line++)
+                block.Append($@"LMLocal\Application\ChatStream\StreamProcessor.cs:{line}").Append('\n');
+
+            var answer = new StringBuilder();
+            for (int copy = 0; copy < 3; copy++)
+                answer.Append(block);
+
+            return answer.ToString();
         }
 
         private static void AssertReadsAsUserStop(SubAgentsRunResponse response)

@@ -213,7 +213,7 @@ namespace LMLocal.Tests.Unit
             mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
             var persistence = new Mock<IChatPersistenceService>();
             persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             var manager = new ChatHistoryManager(mockSettings.Object, persistence.Object, new ProviderPolicy());
             manager.AddUserMessage("hello");
@@ -229,7 +229,7 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(result.Success, Is.True);
             persistence.Verify(
-                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()),
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Once,
                 "the summary is written as exactly one new session");
             var history = manager.GetHistoryCopy();
@@ -244,7 +244,7 @@ namespace LMLocal.Tests.Unit
             mockSettings.Setup(s => s.SystemPrompt).Returns("sys");
             var persistence = new Mock<IChatPersistenceService>();
             persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(false);
             var manager = new ChatHistoryManager(mockSettings.Object, persistence.Object, new ProviderPolicy());
             manager.AddUserMessage("hello");

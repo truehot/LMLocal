@@ -31,7 +31,7 @@ namespace LMLocal.Tests.Unit
         {
             _persistence = new Mock<IChatPersistenceService>();
             _persistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             _clock = new FakeTimeProvider(

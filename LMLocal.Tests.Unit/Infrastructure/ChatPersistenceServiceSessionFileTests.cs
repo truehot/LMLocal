@@ -6,8 +6,10 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Application.Chat;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.LlmApi.Provider;
 using LMLocal.Infrastructure.Persistence;
 using Moq;
 using Newtonsoft.Json.Linq;
@@ -796,6 +798,811 @@ namespace LMLocal.Tests.Unit.Infrastructure
             }
         }
 
+        /// <summary>
+        /// The solution the service sees: switched while the service runs, the way Visual Studio closes a solution or opens another one.
+        /// </summary>
+        private sealed class SolutionSwitch
+        {
+            public SolutionSwitch(string directory = SolutionDir, string path = SolutionPath)
+            {
+                Directory = directory;
+                Path = path;
+            }
+
+            public string Directory { get; set; }
+
+            public string Path { get; set; }
+        }
+
+        private ChatPersistenceService CreateServiceFor(SolutionSwitch solution, bool loggingEnabled = true, Func<string> vsKey = null, bool keepChat = false)
+        {
+            _settings.Setup(s => s.Current).Returns(new AppSettings
+            {
+                EnableChatLogging = loggingEnabled,
+                KeepChatOnSolutionChange = keepChat
+            });
+
+            return new ChatPersistenceService(
+                _settings.Object,
+                new DefaultFileSystem(),
+                _root,
+                FileLockManager.Shared,
+                () => solution.Directory,
+                () => solution.Path,
+                vsKey);
+        }
+
+        /// <summary>
+        /// Path of the session file the service is writing now.
+        /// </summary>
+        private string CurrentSessionFile(ChatPersistenceService service)
+        {
+            return SessionFiles().Single(file => Path.GetFileNameWithoutExtension(file) == service.CurrentSessionId.ToString());
+        }
+
+        private async Task WaitForSessionLinesAsync(int expectedLines)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+
+            while (true)
+            {
+                string[] files = SessionFiles();
+
+                if (files.Length == 1 && ReadSessionLines(files[0]).Length == expectedLines)
+                    return;
+
+                if (DateTime.UtcNow > deadline)
+                    Assert.Fail($"Expected one session file with {expectedLines} lines, found {files.Length} files");
+
+                await Task.Delay(20);
+            }
+        }
+
+        [Test]
+        public async Task CurrentSessionSolutionKey_IsNullBeforeTheFirstMessage_AndKeepsTheSolutionOfTheStart()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                Assert.That(service.CurrentSessionSolutionKey, Is.Null, "a session without messages has no solution yet");
+
+                await service.SaveLastMessageAsync(new ChatMessage("user", "hello"));
+
+                string key = SolutionHash.ComputeFolderName(SolutionDir);
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(key));
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                await service.SaveLastMessageAsync(new ChatMessage("assistant", "hi"));
+
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(key), "the session keeps the solution it started in");
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(SessionFiles().Single()))), Is.EqualTo(key));
+            }
+        }
+
+        [Test]
+        public async Task CurrentSessionSolutionKey_OfAContinuedSession_ComesFromItsFile()
+        {
+            string sessionId;
+
+            using (var first = CreateService())
+            {
+                await first.SaveLastMessageAsync(new ChatMessage("user", "hello"));
+                sessionId = first.CurrentSessionId.ToString();
+            }
+
+            using (var second = CreateService(OtherSolutionDir, OtherSolutionPath))
+            {
+                Assert.That(second.CurrentSessionSolutionKey, Is.Null);
+
+                await second.LoadSessionByIdAsync(sessionId, continueSession: true);
+
+                Assert.That(second.CurrentSessionSolutionKey, Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)),
+                    "a continued session belongs to the solution of its file");
+            }
+        }
+
+        [Test]
+        public async Task CurrentSessionSolutionKey_IsSetWithLoggingOff()
+        {
+            using (var service = CreateService(loggingEnabled: false))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "hello"));
+
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)));
+                Assert.That(SessionFiles(), Is.Empty, "nothing is written while the chat log is off");
+            }
+        }
+
+        [Test]
+        public async Task SameChat_WithTheSolutionClosed_WritesTheNextSessionIntoTheFolderOfTheChat()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                bool started = await service.StartSessionWithMessagesAsync(new List<ChatMessage> { new ChatMessage("user", "first") }, sameChat: true);
+
+                Assert.That(started, Is.True);
+
+                string newFile = CurrentSessionFile(service);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(newFile))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)), "the chat stays in the folder of its solution");
+                Assert.That(JObject.Parse(ReadSessionLines(newFile)[0]).Value<string>("solution"), Is.EqualTo(SolutionPath),
+                    "the new session records the solution it continues");
+            }
+        }
+
+        [Test]
+        public async Task SameChat_WithAnotherSolutionOpen_WritesTheNextSessionIntoTheFolderOfTheChat()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                await service.StartSessionWithMessagesAsync(new List<ChatMessage> { new ChatMessage("user", "first") }, sameChat: true);
+
+                string newFile = CurrentSessionFile(service);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(newFile))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)), "the chat does not move into the solution that is open now");
+                Assert.That(JObject.Parse(ReadSessionLines(newFile)[0]).Value<string>("solution"), Is.EqualTo(SolutionPath));
+            }
+        }
+
+        [Test]
+        public async Task SameChat_OfAChatStartedWithoutASolution_StaysWithoutASolution()
+        {
+            var solution = new SolutionSwitch(null, null);
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(ChatLogConstants.NoSolutionKey));
+
+                solution.Directory = SolutionDir;
+                solution.Path = SolutionPath;
+
+                await service.StartSessionWithMessagesAsync(new List<ChatMessage> { new ChatMessage("user", "first") }, sameChat: true);
+
+                string newFile = CurrentSessionFile(service);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(newFile))),
+                    Is.EqualTo(ChatLogConstants.NoSolutionKey), "a chat without a solution stays in its folder");
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(ChatLogConstants.NoSolutionKey));
+            }
+        }
+
+        [Test]
+        public async Task SameChat_WithNoMessagesLeft_KeepsTheSolutionForTheNextMessage()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                await service.StartSessionWithMessagesAsync(new List<ChatMessage>(), sameChat: true);
+                await service.SaveLastMessageAsync(new ChatMessage("user", "edited"));
+
+                string newFile = CurrentSessionFile(service);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(newFile))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)), "the edited prompt stays in the folder of its solution");
+                Assert.That(JObject.Parse(ReadSessionLines(newFile)[0]).Value<string>("solution"), Is.EqualTo(SolutionPath));
+            }
+        }
+
+        [Test]
+        public async Task AnotherChat_WithNoMessages_ForgetsTheSolution()
+        {
+            using (var service = CreateService())
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+                await service.StartSessionWithMessagesAsync(new List<ChatMessage>(), sameChat: false);
+
+                Assert.That(service.CurrentSessionSolutionKey, Is.Null, "a new empty chat belongs to no solution yet");
+            }
+        }
+
+        [Test]
+        public async Task AnotherChat_GoesIntoTheFolderOfTheOpenSolution()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                await service.StartSessionWithMessagesAsync(new List<ChatMessage> { new ChatMessage("user", "loaded") }, sameChat: false);
+
+                string newFile = CurrentSessionFile(service);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(newFile))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(OtherSolutionDir)), "a loaded chat belongs to the open solution");
+                Assert.That(JObject.Parse(ReadSessionLines(newFile)[0]).Value<string>("solution"), Is.EqualTo(OtherSolutionPath));
+            }
+        }
+
+        [Test]
+        public async Task ChatOfA_CompactedAfterAClosed_IsReplacedWhenBOpens()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+                history.AddUserMessage("first");
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                Assert.That(await history.ReplaceHistoryAndPersistAsync("summary", null, expectedSize: 1, summaryModelId: "m"), Is.True);
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.False, "the summary of A does not move into B");
+                Assert.That(history.BelongsToAnotherSolution(), Is.True);
+            }
+        }
+
+        [Test]
+        public async Task ChatOfA_WithItsOnlyPromptEditedAfterAClosed_IsReplacedWhenBOpens()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+                history.AddUserMessage("first");
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                Assert.That(await history.TruncateLastExchangeAsync(false), Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+                history.AddUserMessage("edited");
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.False, "the edited chat of A does not move into B");
+                Assert.That(history.BelongsToAnotherSolution(), Is.True);
+            }
+        }
+
+        [Test]
+        public async Task MessagesWhileChatLoggingIsOff_AreWrittenAsAWholeChat_WhenItIsTurnedOn()
+        {
+            using (var service = CreateService(loggingEnabled: false))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                Assert.That(service.IsSessionUnsaved, Is.False, "nothing is unsaved while chat logging is off");
+                Assert.That(SessionFiles(), Is.Empty);
+
+                _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+
+                Assert.That(service.IsSessionUnsaved, Is.True, "the message on screen is not on disk");
+
+                await service.SaveLastMessageAsync(new ChatMessage("assistant", "answer"));
+
+                Assert.That(SessionFiles(), Is.Empty, "a single message is not written without the beginning of the chat");
+
+                var messages = new List<ChatMessage>
+                {
+                    new ChatMessage("user", "first"),
+                    new ChatMessage("assistant", "answer")
+                };
+
+                Assert.That(await service.StartSessionWithMessagesAsync(messages, sameChat: true), Is.True);
+                Assert.That(service.IsSessionUnsaved, Is.False);
+                Assert.That(ReadSessionLines(CurrentSessionFile(service)), Has.Length.EqualTo(3), "the whole chat is written");
+            }
+        }
+
+        [Test]
+        public async Task ChatLoggingTurnedOffAndOnAgain_MidChat_LeavesTheSessionUnsavedUntilTheWholeChatIsWritten()
+        {
+            using (var service = CreateService())
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = false });
+                await service.SaveLastMessageAsync(new ChatMessage("assistant", "answer"));
+
+                _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+
+                Assert.That(service.IsSessionUnsaved, Is.True);
+
+                await service.SaveLastMessageAsync(new ChatMessage("user", "second"));
+
+                Assert.That(ReadSessionLines(SessionFiles().Single()), Has.Length.EqualTo(2),
+                    "the message written while logging was off is not skipped");
+
+                var messages = new List<ChatMessage>
+                {
+                    new ChatMessage("user", "first"),
+                    new ChatMessage("assistant", "answer"),
+                    new ChatMessage("user", "second")
+                };
+
+                Assert.That(await service.StartSessionWithMessagesAsync(messages, sameChat: true), Is.True);
+                Assert.That(service.IsSessionUnsaved, Is.False);
+                Assert.That(ReadSessionLines(CurrentSessionFile(service)), Has.Length.EqualTo(4), "the whole chat is written");
+            }
+        }
+
+        [Test]
+        public async Task KeptChatOfA_StaysInTheFolderOfA_AcrossAAndB()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution, keepChat: true))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+                string keyA = SolutionHash.ComputeFolderName(SolutionDir);
+
+                history.AddUserMessage("in A");
+                await WaitForSessionLinesAsync(2);
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.True, "the kept chat continues in B");
+                Assert.That(history.BelongsToAnotherSolution(), Is.False);
+
+                history.AddUserMessage("in B");
+                await WaitForSessionLinesAsync(3);
+
+                solution.Directory = SolutionDir;
+                solution.Path = SolutionPath;
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.True, "the chat comes back to A as it is");
+
+                history.AddUserMessage("back in A");
+                await WaitForSessionLinesAsync(4);
+
+                string file = SessionFiles().Single();
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), Is.EqualTo(keyA),
+                    "the one session stays in the folder of the solution it was started in");
+                Assert.That(JObject.Parse(ReadSessionLines(file)[0]).Value<string>("solution"), Is.EqualTo(SolutionPath));
+                Assert.That(Directory.Exists(Path.Combine(_root, SolutionHash.ComputeFolderName(OtherSolutionDir))), Is.False,
+                    "nothing is written into the folder of B");
+            }
+        }
+
+        [Test]
+        public async Task ChatWithLoggingOff_StaysWhenBOpens_AndIsWrittenWithItsWholeChat_WhenLoggingIsTurnedOn()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution, loggingEnabled: false))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+
+                history.AddUserMessage("in A");
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                history.AddUserMessage("in B");
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.True, "without saved history the chat stays when B opens");
+                Assert.That(history.BelongsToAnotherSolution(), Is.False);
+
+                _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.True, "a chat that is not on disk is not refused after logging is turned on");
+                Assert.That(history.BelongsToAnotherSolution(), Is.False);
+
+                await history.EnsureSessionSavedAsync();
+
+                string file = SessionFiles().Single();
+                string keyB = SolutionHash.ComputeFolderName(OtherSolutionDir);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), Is.EqualTo(keyB),
+                    "the whole chat is written into the folder of the solution open now");
+                Assert.That(JObject.Parse(ReadSessionLines(file)[0]).Value<string>("solution"), Is.EqualTo(OtherSolutionPath));
+                Assert.That(ReadSessionLines(file), Has.Length.EqualTo(3), "the whole chat is written");
+                Assert.That(history.BelongsToAnotherSolution(), Is.False, "the next request is not refused");
+                Assert.That(Directory.Exists(Path.Combine(_root, SolutionHash.ComputeFolderName(SolutionDir))), Is.False,
+                    "nothing is written into the folder of A");
+            }
+        }
+
+        [Test]
+        public async Task ChatWithLoggingOff_AskedAgainInB_AfterLoggingIsTurnedOn_BelongsToB()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution, loggingEnabled: false))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+
+                history.AddUserMessage("in A");
+                history.AddAssistantMessage("answer");
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+                _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+
+                Assert.That(await history.TruncateLastExchangeAsync(keepUserMessage: true, expectedPrompt: "in A"),
+                    Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+                await history.EnsureSessionSavedAsync();
+
+                string file = SessionFiles().Single();
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(OtherSolutionDir)), "a chat that was never on disk goes into the open solution");
+                Assert.That(JObject.Parse(ReadSessionLines(file)[0]).Value<string>("solution"), Is.EqualTo(OtherSolutionPath));
+                Assert.That(history.BelongsToAnotherSolution(), Is.False, "the next request is not refused");
+            }
+        }
+
+        [Test]
+        public async Task FirstMessageAfterAClear_KeepsItsSolution_WhenTheClearWaitsForAWrite()
+        {
+            using (var entered = new ManualResetEventSlim())
+            using (var gate = new ManualResetEventSlim())
+            {
+                string HeldVsKey()
+                {
+                    entered.Set();
+                    gate.Wait(TimeSpan.FromSeconds(10));
+                    return VsKey;
+                }
+
+                using (var service = CreateServiceFor(new SolutionSwitch(), vsKey: HeldVsKey))
+                {
+                    Task first = Task.Run(() => service.SaveLastMessageAsync(new ChatMessage("user", "first")));
+                    Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True, "the first write is running");
+
+                    Task clear = service.MarkNewSessionAsync();
+                    Task second = service.SaveLastMessageAsync(new ChatMessage("user", "second"));
+
+                    gate.Set();
+                    await Task.WhenAll(first, clear, second);
+
+                    Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(SolutionHash.ComputeFolderName(SolutionDir)),
+                        "the clear must not forget the solution of the message that follows it");
+                    Assert.That(SessionFiles(), Has.Length.EqualTo(2));
+                }
+            }
+        }
+
+        [Test]
+        public async Task Copy_IsNotWritten_WhenAnotherSolutionOpensWhileItWaitsForAWrite()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var entered = new ManualResetEventSlim())
+            using (var gate = new ManualResetEventSlim())
+            {
+                string HeldVsKey()
+                {
+                    entered.Set();
+                    gate.Wait(TimeSpan.FromSeconds(10));
+                    return VsKey;
+                }
+
+                using (var service = CreateServiceFor(solution, vsKey: HeldVsKey))
+                {
+                    Task write = Task.Run(() => service.SaveLastMessageAsync(new ChatMessage("user", "first")));
+                    Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True, "the first write is running");
+
+                    Guid? sessionId = service.CurrentSessionId;
+                    Task<bool> copy = service.TryStartCopyAsync(
+                        new List<ChatMessage> { new ChatMessage("user", "copied") }, SolutionHash.ComputeFolderName(SolutionDir));
+
+                    solution.Directory = OtherSolutionDir;
+                    solution.Path = OtherSolutionPath;
+                    gate.Set();
+                    await write;
+
+                    Assert.That(await copy, Is.False);
+                    Assert.That(service.CurrentSessionId, Is.EqualTo(sessionId), "the current session stays as it is");
+                    Assert.That(SessionFiles(), Has.Length.EqualTo(1), "nothing is written into the folder of the other solution");
+                }
+            }
+        }
+
+        [Test]
+        public async Task Copy_IsWrittenIntoTheFolderOfItsSolution()
+        {
+            using (var service = CreateService())
+            {
+                string key = SolutionHash.ComputeFolderName(SolutionDir);
+
+                Assert.That(await service.TryStartCopyAsync(new List<ChatMessage> { new ChatMessage("user", "copied") }, key), Is.True);
+
+                string file = SessionFiles().Single();
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), Is.EqualTo(key));
+                Assert.That(JObject.Parse(ReadSessionLines(file)[0]).Value<string>("solution"), Is.EqualTo(SolutionPath));
+                Assert.That(ReadSessionLines(file), Has.Length.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public async Task Copy_WithLoggingOff_StillBelongsToItsSolution()
+        {
+            using (var service = CreateService(loggingEnabled: false))
+            {
+                string key = SolutionHash.ComputeFolderName(SolutionDir);
+
+                Assert.That(await service.TryStartCopyAsync(new List<ChatMessage> { new ChatMessage("user", "copied") }, key), Is.True,
+                    "false means only that the solution changed");
+                Assert.That(service.CurrentSessionSolutionKey, Is.EqualTo(key));
+            }
+        }
+
+        [Test]
+        public async Task StartSession_WhenTheFirstWriteFails_StaysUnsaved_UntilTheWholeChatIsWritten()
+        {
+            FileStream locked = null;
+
+            // Called between opening the file and the first write: a locked range fails that write the way a disk error does.
+            string LockTheFile()
+            {
+                if (locked == null)
+                {
+                    locked = new FileStream(SessionFiles().Single(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    locked.Lock(0, 1024 * 1024);
+                }
+
+                return VsKey;
+            }
+
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "first"),
+                new ChatMessage("assistant", "answer")
+            };
+
+            try
+            {
+                using (var service = CreateServiceFor(new SolutionSwitch(), vsKey: LockTheFile))
+                {
+                    Assert.That(await service.StartSessionWithMessagesAsync(messages), Is.False);
+                    Assert.That(service.IsSessionUnsaved, Is.True);
+
+                    string failedFile = SessionFiles().Single();
+
+                    locked.Unlock(0, 1024 * 1024);
+                    await service.SaveLastMessageAsync(new ChatMessage("user", "second"));
+
+                    Assert.That(ReadSessionLines(failedFile), Is.Empty, "no message is written without the beginning of the chat");
+
+                    Assert.That(await service.StartSessionWithMessagesAsync(messages, sameChat: true), Is.True);
+                    Assert.That(service.IsSessionUnsaved, Is.False);
+                    Assert.That(ReadSessionLines(CurrentSessionFile(service)), Has.Length.EqualTo(3), "the whole chat is written");
+                }
+            }
+            finally
+            {
+                locked?.Dispose();
+            }
+        }
+
+        [Test]
+        public async Task ChatThatCannotBeWritten_StaysWhenBOpens_AndIsWrittenAsAWhole_BeforeTheNextRequest()
+        {
+            var solution = new SolutionSwitch();
+            string blockedFolder = Path.Combine(_root, SolutionHash.ComputeFolderName(SolutionDir));
+
+            File.WriteAllText(blockedFolder, "a file where the folder of A should be");
+
+            using (var service = CreateServiceFor(solution))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+
+                history.AddUserMessage("in A");
+                history.AddAssistantMessage("answer");
+
+                Assert.That(service.IsSessionUnsaved, Is.True);
+                Assert.That(SessionFiles(), Is.Empty);
+
+                solution.Directory = OtherSolutionDir;
+                solution.Path = OtherSolutionPath;
+
+                Assert.That(history.KeepsChatInOpenSolution(), Is.True, "a chat that is not on disk is not replaced");
+                Assert.That(history.BelongsToAnotherSolution(), Is.False);
+
+                await history.EnsureSessionSavedAsync();
+
+                string file = SessionFiles().Single();
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))),
+                    Is.EqualTo(SolutionHash.ComputeFolderName(OtherSolutionDir)));
+                Assert.That(ReadSessionLines(file), Has.Length.EqualTo(3), "the whole chat is written");
+                Assert.That(service.IsSessionUnsaved, Is.False);
+            }
+        }
+
+        [Test]
+        public async Task SaveLastMessage_WhenAWriteFailsMidChat_LeavesTheSessionUnsavedUntilTheWholeChatIsWritten()
+        {
+            using (var service = CreateService())
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                string firstFile = SessionFiles().Single();
+
+                using (var locked = new FileStream(firstFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    locked.Lock(0, 1024 * 1024);
+                    await service.SaveLastMessageAsync(new ChatMessage("assistant", "answer"));
+                    locked.Unlock(0, 1024 * 1024);
+                }
+
+                Assert.That(service.IsSessionUnsaved, Is.True);
+
+                await service.SaveLastMessageAsync(new ChatMessage("user", "second"));
+
+                Assert.That(ReadSessionLines(firstFile), Has.Length.EqualTo(2), "nothing is written after the missing message");
+
+                var messages = new List<ChatMessage>
+                {
+                    new ChatMessage("user", "first"),
+                    new ChatMessage("assistant", "answer"),
+                    new ChatMessage("user", "second")
+                };
+
+                Assert.That(await service.StartSessionWithMessagesAsync(messages), Is.True);
+                Assert.That(service.IsSessionUnsaved, Is.False);
+                Assert.That(ReadSessionLines(CurrentSessionFile(service)), Has.Length.EqualTo(4), "the whole chat is written");
+            }
+        }
+
+        [TestCase(SolutionDir, SolutionPath)]
+        [TestCase(null, null)]
+        public async Task ContinuedSession_KeepsTheSolutionOfItsHeader_WhenAnotherSolutionIsOpen(string directory, string path)
+        {
+            var messages = new List<ChatMessage>
+            {
+                new ChatMessage("user", "hello"),
+                new ChatMessage("assistant", "hi")
+            };
+
+            string sessionId;
+            string key;
+
+            using (var first = CreateService(directory, path))
+            {
+                await first.StartSessionWithMessagesAsync(messages);
+                sessionId = first.CurrentSessionId.ToString();
+                key = first.CurrentSolutionKey;
+            }
+
+            using (var second = CreateService(OtherSolutionDir, OtherSolutionPath))
+            {
+                Assert.That(await second.LoadSessionByIdAsync(sessionId, continueSession: true), Has.Count.EqualTo(2));
+                Assert.That(await second.StartSessionWithMessagesAsync(messages, sameChat: true), Is.True);
+
+                string file = CurrentSessionFile(second);
+
+                Assert.That(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), Is.EqualTo(key));
+                Assert.That(JObject.Parse(ReadSessionLines(file)[0]).Value<string>("solution"), Is.EqualTo(path),
+                    "the folder of the chat is not named after the solution open now");
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SessionThatCannotBeReadToItsEnd_GivesNoMessages(bool continueSession)
+        {
+            string sessionId;
+
+            using (var first = CreateService())
+            {
+                await first.StartSessionWithMessagesAsync(new List<ChatMessage>
+                {
+                    new ChatMessage("user", "hello"),
+                    new ChatMessage("assistant", "hi")
+                });
+                sessionId = first.CurrentSessionId.ToString();
+            }
+
+            var fileSystem = new CountingFileSystem { FailReadAfterLine = 2 };
+
+            using (var second = CreateService(fileSystem: fileSystem))
+            {
+                Assert.That(await second.LoadSessionByIdAsync(sessionId, continueSession), Is.Empty, "a part of a chat is not taken for the whole");
+                Assert.That(second.CurrentSessionId.ToString(), Is.Not.EqualTo(sessionId));
+                Assert.That(second.CurrentSessionSolutionKey, Is.Null);
+
+                fileSystem.FailReadAfterLine = null;
+
+                Assert.That(await second.LoadSessionByIdAsync(sessionId, continueSession), Has.Count.EqualTo(2), "the file itself is not changed");
+            }
+        }
+
+        [Test]
+        public async Task SessionOfAClosedSolution_IsStillTaken_WhileTheChatIsOnScreen()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "hello"));
+                string sessionId = service.CurrentSessionId.ToString();
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                using (var other = CreateService())
+                    Assert.That(other.IsSessionTaken(sessionId), Is.True, "the chat on screen still holds the file of its session");
+            }
+        }
+
+        [Test]
+        public async Task StartSession_WhenTheFileCannotBeOpened_KeepsTheOldFileAndWritesNothing()
+        {
+            var solution = new SolutionSwitch();
+
+            using (var service = CreateServiceFor(solution))
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "first"));
+
+                string oldSessionId = service.CurrentSessionId.ToString();
+                string oldFile = SessionFiles().Single();
+
+                solution.Directory = null;
+                solution.Path = null;
+
+                string blockedFolder = Path.Combine(_root, ChatLogConstants.NoSolutionKey);
+                File.WriteAllText(blockedFolder, "a file where the folder of the chats without a solution should be");
+
+                var messages = new List<ChatMessage>
+                {
+                    new ChatMessage("user", "second"),
+                    new ChatMessage("assistant", "answer")
+                };
+
+                bool started = await service.StartSessionWithMessagesAsync(messages);
+
+                Assert.That(started, Is.False);
+                Assert.That(service.IsSessionUnsaved, Is.True);
+                Assert.That(service.CurrentSessionId.ToString(), Is.Not.EqualTo(oldSessionId), "the session gets a new id");
+                Assert.That(ReadSessionLines(oldFile), Has.Length.EqualTo(2), "the old file is not touched");
+
+                await service.SaveLastMessageAsync(new ChatMessage("user", "third"));
+
+                Assert.That(ReadSessionLines(oldFile), Has.Length.EqualTo(2), "no message goes into the old file");
+
+                File.Delete(blockedFolder);
+
+                bool restarted = await service.StartSessionWithMessagesAsync(messages);
+
+                Assert.That(restarted, Is.True);
+                Assert.That(service.IsSessionUnsaved, Is.False);
+                Assert.That(ReadSessionLines(oldFile), Has.Length.EqualTo(2), "the old conversation is still its own");
+                Assert.That(ReadSessionLines(CurrentSessionFile(service)), Has.Length.EqualTo(3), "the whole chat is written into the new file");
+            }
+        }
+
         [Test]
         public async Task HourlyLogsOfAnEarlierVersion_AreNotReadAndNotTouched()
         {
@@ -1044,6 +1851,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             public int FileExistsCalls { get; private set; }
 
+            /// <summary>
+            /// ReadLinesAsync hands over this many lines and then fails the way a disk error does; null reads the whole file.
+            /// </summary>
+            public int? FailReadAfterLine { get; set; }
+
             public void CreateDirectory(string path) => _inner.CreateDirectory(path);
 
             public bool FileExists(string path)
@@ -1068,7 +1880,19 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public Task WriteAllBytesWithEncodingAsync(string path, string content, Encoding encoding, bool hasBom, CancellationToken cancellationToken = default) => _inner.WriteAllBytesWithEncodingAsync(path, content, encoding, hasBom, cancellationToken);
             public Task<List<string>> ReadLinesRangeAsync(string path, int startLine, int endLine, CancellationToken cancellationToken = default) => _inner.ReadLinesRangeAsync(path, startLine, endLine, cancellationToken);
             public Task<(List<string> Lines, int? TotalLines)> ReadLinesRangeWithTotalAsync(string path, int startLine, int endLine, CancellationToken cancellationToken = default, int countTotalUpTo = 0) => _inner.ReadLinesRangeWithTotalAsync(path, startLine, endLine, cancellationToken, countTotalUpTo);
-            public Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default) => _inner.ReadLinesAsync(path, lineHandler, cancellationToken);
+
+            public Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default)
+            {
+                int read = 0;
+
+                return _inner.ReadLinesAsync(path, (lineNumber, line) =>
+                {
+                    if (read++ == FailReadAfterLine)
+                        throw new IOException("The file cannot be read any further.");
+
+                    lineHandler(lineNumber, line);
+                }, cancellationToken);
+            }
 
             public Task<string> ReadFirstLineAsync(string path, CancellationToken cancellationToken = default)
             {

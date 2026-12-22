@@ -58,8 +58,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             var fs = await CreateFileSystemAsync(protect: true);
             var manager = new SettingsManager(SettingsPath, fs, CreateFileLock());
-            var settings = new AppSettings { ApiKey = "sk-secret" };
-            settings.ProtectApiKeysOnDisk = false;
+            var settings = new AppSettings { ApiKey = "sk-secret", ProtectApiKeysOnDisk = false };
 
             await manager.SaveAsync(settings);
 

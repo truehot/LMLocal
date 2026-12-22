@@ -233,8 +233,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.AnthropicMessages
                 return blocks;
             }
 
-            var parts = content as IEnumerable<ContentPart>;
-            if (parts == null)
+            if (!(content is IEnumerable<ContentPart> parts))
                 return blocks;
 
             foreach (var part in parts)

@@ -72,7 +72,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             Assert.That(folders, Is.Empty);
             Assert.That(namePart, Is.EqualTo("Config.cs"));
 
-            Assert.That(VsSolutionFilesScanner.TrySplitFolderPattern(null, out folders, out namePart), Is.False);
+            Assert.That(VsSolutionFilesScanner.TrySplitFolderPattern(null, out _, out namePart), Is.False);
             Assert.That(namePart, Is.Null);
         }
 

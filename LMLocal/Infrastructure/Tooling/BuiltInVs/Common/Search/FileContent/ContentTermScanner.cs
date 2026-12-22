@@ -124,7 +124,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent
                 var m = ContentSearchMatcher.Match(line, _term, extension, _needRanking && _isIdentifier, _needRanking);
                 if (m.IsMatch)
                     (_literal ?? (_literal = new FileMatchAccumulator(_needRanking, _contextLines))).Add(lineNumber, line, m, null);
-                else if (_literal != null)
+                else if (_literal is object)
                     _literal.ObserveLine(lineNumber, line);
 
                 if (!_hasFallback || _literalResults.Count > 0 || (_literal != null && _literal.Count > 0))

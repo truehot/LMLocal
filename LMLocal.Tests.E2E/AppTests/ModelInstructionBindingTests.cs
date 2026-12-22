@@ -123,8 +123,11 @@ public partial class ModelInstructionBindingTests : AppTestBase
         await Expect(dialog).Not.ToBeVisibleAsync();
 
         var saved = await Page.EvaluateAsync<string>("window.__lastSavedModelsConfig || 'null'");
-        Assert.That(saved, Does.Contain("manual-with-binding"));
-        Assert.That(saved, Does.Contain("\"instructionTabId\":4"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Does.Contain("manual-with-binding"));
+            Assert.That(saved, Does.Contain("\"instructionTabId\":4"));
+        }
     }
 
     [Test]

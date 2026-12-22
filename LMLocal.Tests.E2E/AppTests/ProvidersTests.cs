@@ -915,10 +915,10 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(new object[]
-        {
+        await OverrideProvidersForAdjustAsync(
+        [
             new { id = 10, name = "My Work Ollama", providerType = "ollama", customBaseUrl = "http://work.local", customApiKey = "work-key" }
-        });
+        ]);
         await SeedActiveProviderSettingsAsync("ollama", 10, "http://work.local", "work-key");
 
         await OpenProvidersDialogAsync();
@@ -942,7 +942,7 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await OverrideProvidersForAdjustAsync([]);
         await SeedActiveProviderSettingsAsync("lmstudio", 0, "http://localhost:1234", "local-key");
 
         await OpenProvidersDialogAsync();
@@ -975,7 +975,7 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await OverrideProvidersForAdjustAsync([]);
         await SeedActiveProviderSettingsAsync("openai", 3, "https://api.openai.com/v1", "sk-cloud");
 
         await OpenProvidersDialogAsync();
@@ -996,7 +996,7 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await OverrideProvidersForAdjustAsync([]);
         await OpenProvidersDialogAsync();
 
         var dialog = Page.Locator("#providers-dialog");
@@ -1020,7 +1020,7 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(Array.Empty<object>());
+        await OverrideProvidersForAdjustAsync([]);
         await SeedActiveProviderSettingsAsync("openai", 3, baseUrl, "sk-cloud");
 
         await OpenProvidersDialogAsync();
@@ -1040,10 +1040,10 @@ public class ProvidersTests : AppTestBase
         await Expect(Page.Locator("#conn-status"))
             .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
 
-        await OverrideProvidersForAdjustAsync(new object[]
-        {
+        await OverrideProvidersForAdjustAsync(
+        [
             new { id = 10, name = "My Work Ollama", providerType = "ollama", customBaseUrl = "http://work.local", customApiKey = "work-key" }
-        });
+        ]);
         // Old settings carry no ProviderId, so the profile is found by type, base URL and API key.
         await SeedActiveProviderSettingsAsync("ollama", null, "http://work.local", "work-key");
 

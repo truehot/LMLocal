@@ -253,5 +253,112 @@ namespace LMLocal.Tests.Unit.Internal
 
             _historyMock.Verify(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()), Times.Never);
         }
+
+        [TestCase(null)]
+        [TestCase(ReplaceLastModes.Answer)]
+        [TestCase(ReplaceLastModes.Exchange)]
+        public async Task ChatOfAnotherSolution_RefusesTheRequest_AndRunsNoRound(string replaceLast)
+        {
+            _historyMock.Setup(h => h.BelongsToAnotherSolution()).Returns(true);
+
+            var messages = new List<SessionMessage>();
+            var orchestrator = CreateOrchestrator();
+            var context = new GenerateStreamContext
+            {
+                Prompt = "corrected prompt",
+                ModelId = "m",
+                ReplaceLast = replaceLast,
+                ReplaceLastPrompt = "the prompt on screen"
+            };
+
+            await orchestrator.RunSessionAsync(
+                context,
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            var refusal = messages.Find(m => m.Type == SessionMessageType.ChatOfAnotherSolution);
+            Assert.That(refusal, Is.Not.Null, "A chat of another solution refuses the prompt");
+            Assert.That(refusal.Payload, Is.EqualTo("This chat was not started in the open solution. Your prompt was not sent."));
+            Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionStart), Is.False,
+                "The round must not start");
+            Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionError), Is.False,
+                "The page replaces the chat instead of resynchronizing the exchange");
+
+            _historyMock.Verify(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()), Times.Never,
+                "The history of another solution is left alone");
+            _historyMock.Verify(h => h.EnsureSessionSavedAsync(), Times.Never);
+            _chatServiceMock.Verify(s => s.GenerateStreamAsync(
+                It.IsAny<GenerateStreamContext>(),
+                It.IsAny<List<ToolResultMessage>>(),
+                It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(),
+                It.IsAny<Func<StreamCompletionResult, Task>>(),
+                It.IsAny<Func<RateLimitWaitInfo, Task>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task ReplaceLast_EnsuresTheSessionSaved_AfterTheReplacement()
+        {
+            var calls = new List<string>();
+
+            _historyMock
+                .Setup(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()))
+                .Callback(() => calls.Add("replace"))
+                .ReturnsAsync(TruncateLastExchangeOutcome.Replaced);
+            _historyMock
+                .Setup(h => h.EnsureSessionSavedAsync())
+                .Callback(() => calls.Add("session"))
+                .Returns(Task.CompletedTask);
+
+            var orchestrator = CreateOrchestrator();
+            var context = new GenerateStreamContext
+            {
+                Prompt = "corrected prompt",
+                ModelId = "m",
+                ReplaceLast = ReplaceLastModes.Exchange,
+                ReplaceLastPrompt = "old prompt"
+            };
+
+            await orchestrator.RunSessionAsync(
+                context,
+                _ => Task.CompletedTask,
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(calls, Is.EqualTo(new[] { "replace", "session" }),
+                "The replacement already started the session of the open solution, before the first round");
+        }
+
+        [Test]
+        public async Task NormalPrompt_EnsuresTheSessionSaved_BeforeTheFirstRound()
+        {
+            var calls = new List<string>();
+
+            _historyMock
+                .Setup(h => h.EnsureSessionSavedAsync())
+                .Callback(() => calls.Add("session"))
+                .Returns(Task.CompletedTask);
+            _chatServiceMock
+                .Setup(s => s.GenerateStreamAsync(
+                    It.IsAny<GenerateStreamContext>(),
+                    It.IsAny<List<ToolResultMessage>>(),
+                    It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(),
+                    It.IsAny<Func<StreamCompletionResult, Task>>(),
+                    It.IsAny<Func<RateLimitWaitInfo, Task>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("round"))
+                .Returns(Task.CompletedTask);
+
+            var orchestrator = CreateOrchestrator();
+            var context = new GenerateStreamContext { Prompt = "hello", ModelId = "m" };
+
+            await orchestrator.RunSessionAsync(
+                context,
+                _ => Task.CompletedTask,
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(calls, Is.EqualTo(new[] { "session", "round" }),
+                "The session of the open solution is started before the prompt is sent");
+            _historyMock.Verify(h => h.EnsureSessionSavedAsync(), Times.Once);
+        }
     }
 }

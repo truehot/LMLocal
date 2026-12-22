@@ -251,51 +251,51 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
         #region Describe (the 'showing' text)
 
-        [TestCase(0, 50, 120, true, "page 1 of 3")]
-        [TestCase(50, 50, 120, true, "page 2 of 3")]
-        [TestCase(100, 20, 120, false, "page 3 of 3")]
-        [TestCase(0, 20, 20, false, "page 1 of 1")]
-        [TestCase(0, 1, 1, false, "page 1 of 1")]
-        [TestCase(120, 0, 120, false, "past the end (120 total)")]
-        [TestCase(500, 0, 120, false, "past the end (120 total)")]
-        public void Describe_GivesThePageOnly(int offset, int shown, int total, bool hasNext, string expected)
+        [TestCase(0, 50, 120, "page 1 of 3")]
+        [TestCase(50, 50, 120, "page 2 of 3")]
+        [TestCase(100, 20, 120, "page 3 of 3")]
+        [TestCase(0, 20, 20, "page 1 of 1")]
+        [TestCase(0, 1, 1, "page 1 of 1")]
+        [TestCase(120, 0, 120, "past the end (120 total)")]
+        [TestCase(500, 0, 120, "past the end (120 total)")]
+        public void Describe_GivesThePageOnly(int offset, int shown, int total, string expected)
         {
-            Assert.That(ToolPagination.Describe(offset, shown, total, hasNext, 50), Is.EqualTo(expected));
+            Assert.That(ToolPagination.Describe(offset, shown, total, 50), Is.EqualTo(expected));
         }
 
         // A1.8: 582 matches, 500 per page.
-        [TestCase(0, 500, 582, true, 500, "page 1 of 2")]
-        [TestCase(500, 82, 582, false, 500, "page 2 of 2")]
+        [TestCase(0, 500, 582, 500, "page 1 of 2")]
+        [TestCase(500, 82, 582, 500, "page 2 of 2")]
         // 'last' with 50 per page: offset 70 is not a multiple of 50; the page is still the last of three, as the first page said.
-        [TestCase(70, 50, 120, false, 50, "page 3 of 3")]
+        [TestCase(70, 50, 120, 50, "page 3 of 3")]
         // The page size changed from 50 to 20 after page 1: ceil(50/20) = 3 pages before, this one, ceil(50/20) = 3 after.
-        [TestCase(50, 20, 120, true, 20, "page 4 of 7")]
+        [TestCase(50, 20, 120, 20, "page 4 of 7")]
         // A short page in the middle (search_file_content file mode may end a page early): the pages left are counted from what is left.
-        [TestCase(0, 40, 120, true, 50, "page 1 of 3")]
+        [TestCase(0, 40, 120, 50, "page 1 of 3")]
         // No page size: the size of this page is used.
-        [TestCase(50, 50, 120, true, 0, "page 2 of 3")]
-        public void Describe_PageNumbers(int offset, int shown, int total, bool hasNext, int pageSize, string expected)
+        [TestCase(50, 50, 120, 0, "page 2 of 3")]
+        public void Describe_PageNumbers(int offset, int shown, int total, int pageSize, string expected)
         {
-            Assert.That(ToolPagination.Describe(offset, shown, total, hasNext, pageSize), Is.EqualTo(expected));
+            Assert.That(ToolPagination.Describe(offset, shown, total, pageSize), Is.EqualTo(expected));
         }
 
         // The item range ("501-582 of 582") next to the line numbers of the results misled the model (Script\showing-replay.csx).
         [Test]
         public void Describe_HasNoItemRange()
         {
-            Assert.That(ToolPagination.Describe(500, 82, 582, false, 500), Does.Not.Contain("501").And.Not.Contain("582"));
+            Assert.That(ToolPagination.Describe(500, 82, 582, 500), Does.Not.Contain("501").And.Not.Contain("582"));
         }
 
         [Test]
         public void Describe_EmptyResult_IsNull()
         {
-            Assert.That(ToolPagination.Describe(0, 0, 0, false, 50), Is.Null);
+            Assert.That(ToolPagination.Describe(0, 0, 0, 50), Is.Null);
         }
 
         [Test]
         public void Describe_NeverMentionsTheTokenParameter()
         {
-            Assert.That(ToolPagination.Describe(0, 50, 120, true, 50), Does.Not.Contain("token"));
+            Assert.That(ToolPagination.Describe(0, 50, 120, 50), Does.Not.Contain("token"));
         }
 
         #endregion

@@ -47,9 +47,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_TokenCancelledBeforeStart_ThrowsWithTheTokenAndStartsNoProcess()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             host.OnStart = (arguments, memory, token) => CreateCompletingProcess("unused");
 
             using (var source = new CancellationTokenSource())
@@ -68,9 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_WaitingForASlot_TimesOutWithoutStartingAProcess()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             host.OnStart = (arguments, memory, token) =>
             {
                 var process = new FakeSandboxProcess();
@@ -106,9 +102,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_CancelledWhileRunning_ThrowsWithTheIncomingTokenAndFreesTheSlot()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -142,9 +136,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_Timeout_ReturnsTimedOutAndKillsTheProcess()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -166,9 +158,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_StopWhileHandlerRuns_DoesNotWriteAReplyAndKeepsTheFileFree()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             string solution = Path.Combine(_root, "solution");
             Directory.CreateDirectory(solution);
             string file = Path.Combine(solution, "data.txt");
@@ -216,14 +206,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_HostExitedWithAWriterLeftOpen_EndsWithinTheGraceWindow()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
-                process = new FakeSandboxProcess { KeepOutputOpenOnExit = true, ExitCodeValue = 1 };
-                process.Exited = true;
+                process = new FakeSandboxProcess
+                {
+                    KeepOutputOpenOnExit = true,
+                    ExitCodeValue = 1,
+                    Exited = true
+                };
                 return process;
             };
 
@@ -245,9 +237,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_NormalExit_KeepsTheLastCompletionMessage()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -274,9 +264,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_ProcessThatDoesNotConfirmExit_ReportsCleanupError()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -296,9 +284,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_TimeoutWhileTheProcessStarts_ReturnsTimedOutWithoutAProcess()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             var entered = new ManualResetEventSlim(false);
             host.OnStart = (arguments, memory, token) =>
             {
@@ -320,9 +306,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_CancelledWhileTheProcessStarts_ThrowsWithTheIncomingToken()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             var entered = new ManualResetEventSlim(false);
             host.OnStart = (arguments, memory, token) =>
             {
@@ -347,9 +331,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_CancelledWhileTheWatcherWaits_DisposesOnlyAfterTheWaitEnds()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -391,9 +373,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_CancelledRightBeforeAWriteToStdin_RefusesTheWriteAndFreesTheSlot()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
 
             using (var source = new CancellationTokenSource())
@@ -419,9 +399,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_WatcherThatOutlivesTheCleanup_ReleasesItsSignalWhenItEnds()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             FakeSandboxProcess process = null;
             host.OnStart = (arguments, memory, token) =>
             {
@@ -453,9 +431,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task Run_CompletionWithCaughtOutOfMemory_IsNotATimeout()
         {
-            var ready = await CreateReadyAsync();
-            ScriptSandbox sandbox = ready.Sandbox;
-            FakeSandboxHost host = ready.Host;
+            var (sandbox, host) = await CreateReadyAsync();
             host.OnStart = (arguments, memory, token) =>
             {
                 var process = new FakeSandboxProcess { ExitCodeValue = 0 };
@@ -706,9 +682,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                     LastInterrupt = interrupt;
                 try
                 {
-                    ManualResetEventSlim gate = WaitGate;
-                    if (gate != null)
-                        gate.Wait(LimitMs * 2);
+                    WaitGate?.Wait(LimitMs * 2);
 
                     if (interrupt != null)
                     {
@@ -894,8 +868,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                     }
                 }
 
-                if (beforeRead != null)
-                    beforeRead();
+                beforeRead?.Invoke();
 
                 while (true)
                 {

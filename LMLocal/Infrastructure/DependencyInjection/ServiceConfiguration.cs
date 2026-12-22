@@ -34,6 +34,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.NodeJs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
@@ -205,19 +206,21 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddTransient<IGetActiveDocument, GetActiveDocument>();
 
             services.AddSingleton<IFileSystem, DefaultFileSystem>();
-            services.AddSingleton<IPythonProcessRunner, PythonProcessRunner>();
+            services.AddSingleton<IToolProcessRunner, ToolProcessRunner>();
             services.AddSingleton<IPythonExecutableLocator>(sp => new PythonExecutableLocator(
-                sp.GetRequiredService<IPythonProcessRunner>()));
+                sp.GetRequiredService<IToolProcessRunner>()));
             services.AddSingleton<IPythonTestRunnerDetector>(sp => new PythonTestRunnerDetector(
-                sp.GetRequiredService<IPythonProcessRunner>()));
+                sp.GetRequiredService<IToolProcessRunner>()));
             services.AddSingleton<ICppProcessRunner, CppProcessRunner>();
             services.AddSingleton<ICppToolchainLocator>(sp => new CppToolchainLocator(
                 sp.GetRequiredService<ICppProcessRunner>()));
             services.AddSingleton<ICppTestFrameworkDetector>(sp => new CppTestFrameworkDetector(
                 sp.GetRequiredService<ICppProcessRunner>()));
+            services.AddSingleton<ITypeScriptToolLocator>(sp => new TypeScriptToolLocator());
             services.AddSingleton<ISyntaxCheckerFactory>(sp => new SyntaxCheckerFactory(
                 sp.GetRequiredService<IPythonExecutableLocator>(),
-                sp.GetRequiredService<IPythonProcessRunner>()));
+                sp.GetRequiredService<IToolProcessRunner>(),
+                sp.GetRequiredService<ITypeScriptToolLocator>()));
             services.AddSingleton<IX509CertificateLoader, X509CertificateLoader>();
             services.AddSingleton<IServerCertificateValidator, ServerCertificateValidator>();
             services.AddSingleton<ICertificatePathValidator, CertificatePathValidator>();

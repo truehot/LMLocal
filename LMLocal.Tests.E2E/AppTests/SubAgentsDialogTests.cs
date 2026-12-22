@@ -243,48 +243,60 @@ public partial class SubAgentsDialogTests : AppTestBase
         var root = document.RootElement;
 
         // The root of the default stays in the root.
-        Assert.That(root.GetProperty("temperature").GetDouble(), Is.EqualTo(0.1));
-        Assert.That(root.GetProperty("reasoningEffort").GetString(), Is.EqualTo("medium"));
-        Assert.That(root.GetProperty("maxParallel").GetInt32(), Is.EqualTo(3));
-        Assert.That(root.GetProperty("sharedTools").EnumerateArray().Select(e => e.GetString()),
-            Is.EqualTo(DefaultSharedTools), "losing sharedTools takes read_file_lines away from the main model");
-        Assert.That(root.GetProperty("model").GetString(), Is.EqualTo("test-model-instance"),
-            "Use Active Model replaces the root model");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.GetProperty("temperature").GetDouble(), Is.EqualTo(0.1));
+            Assert.That(root.GetProperty("reasoningEffort").GetString(), Is.EqualTo("medium"));
+            Assert.That(root.GetProperty("maxParallel").GetInt32(), Is.EqualTo(3));
+            Assert.That(root.GetProperty("sharedTools").EnumerateArray().Select(e => e.GetString()),
+                Is.EqualTo(DefaultSharedTools), "losing sharedTools takes read_file_lines away from the main model");
+            Assert.That(root.GetProperty("model").GetString(), Is.EqualTo("test-model-instance"),
+                "Use Active Model replaces the root model");
+        }
 
         // The agents are copied as they are: personal values stay, nothing from the root is expanded into them.
         var agents = root.GetProperty("agents").EnumerateArray().ToList();
         Assert.That(agents, Has.Count.EqualTo(2));
 
         var explorer = agents[0];
-        Assert.That(explorer.GetProperty("id").GetString(), Is.EqualTo("explorer"));
-        Assert.That(explorer.GetProperty("system").GetString(), Is.EqualTo("You explore."));
-        Assert.That(explorer.GetProperty("parallel").GetBoolean(), Is.True);
-        Assert.That(explorer.GetProperty("maxParallel").GetInt32(), Is.EqualTo(2));
-        Assert.That(explorer.GetProperty("timeoutSeconds").GetInt32(), Is.EqualTo(240));
-        Assert.That(explorer.GetProperty("temperature").GetDouble(), Is.EqualTo(0.0));
-        Assert.That(explorer.TryGetProperty("model", out _), Is.False, "Use Active Model must not write a model into an agent without its own");
-        Assert.That(explorer.TryGetProperty("providerType", out _), Is.False);
-        Assert.That(explorer.TryGetProperty("customBaseUrl", out _), Is.False);
-        Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(explorer.GetProperty("id").GetString(), Is.EqualTo("explorer"));
+            Assert.That(explorer.GetProperty("system").GetString(), Is.EqualTo("You explore."));
+            Assert.That(explorer.GetProperty("parallel").GetBoolean(), Is.True);
+            Assert.That(explorer.GetProperty("maxParallel").GetInt32(), Is.EqualTo(2));
+            Assert.That(explorer.GetProperty("timeoutSeconds").GetInt32(), Is.EqualTo(240));
+            Assert.That(explorer.GetProperty("temperature").GetDouble(), Is.Zero);
+            Assert.That(explorer.TryGetProperty("model", out _), Is.False, "Use Active Model must not write a model into an agent without its own");
+            Assert.That(explorer.TryGetProperty("providerType", out _), Is.False);
+            Assert.That(explorer.TryGetProperty("customBaseUrl", out _), Is.False);
+            Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
+        }
 
         var reviewer = agents[1];
-        Assert.That(reviewer.GetProperty("id").GetString(), Is.EqualTo("reviewer"));
-        Assert.That(reviewer.TryGetProperty("parallel", out _), Is.False,
-            "an agent without its own parallel inherits the root value; the key must not appear");
-        Assert.That(reviewer.TryGetProperty("maxParallel", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("temperature", out _), Is.False,
-            "the root temperature must not be expanded into the agent");
-        Assert.That(reviewer.TryGetProperty("reasoningEffort", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("customApiKey", out _), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reviewer.GetProperty("id").GetString(), Is.EqualTo("reviewer"));
+            Assert.That(reviewer.TryGetProperty("parallel", out _), Is.False,
+                "an agent without its own parallel inherits the root value; the key must not appear");
+            Assert.That(reviewer.TryGetProperty("maxParallel", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("temperature", out _), Is.False,
+                "the root temperature must not be expanded into the agent");
+            Assert.That(reviewer.TryGetProperty("reasoningEffort", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("customApiKey", out _), Is.False);
+        }
 
         // The pipelines of the default are kept.
         var pipelines = root.GetProperty("pipelines").EnumerateArray().ToList();
-        Assert.That(pipelines, Has.Count.EqualTo(1));
-        Assert.That(pipelines[0].GetProperty("id").GetString(), Is.EqualTo("review_flow"));
-        Assert.That(pipelines[0].GetProperty("steps").GetArrayLength(), Is.EqualTo(2));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pipelines, Has.Count.EqualTo(1));
+            Assert.That(pipelines[0].GetProperty("id").GetString(), Is.EqualTo("review_flow"));
+            Assert.That(pipelines[0].GetProperty("steps").GetArrayLength(), Is.EqualTo(2));
+        }
     }
 
     [Test]
@@ -428,19 +440,25 @@ public partial class SubAgentsDialogTests : AppTestBase
         var agents = document.RootElement.GetProperty("agents").EnumerateArray().ToList();
 
         var explorer = agents[0];
-        Assert.That(explorer.GetProperty("id").GetString(), Is.EqualTo("explorer"));
-        Assert.That(explorer.GetProperty("providerType").GetString(), Is.EqualTo("lmstudio"));
-        Assert.That(explorer.GetProperty("model").GetString(), Is.EqualTo("test-model-instance"));
-        Assert.That(explorer.GetProperty("customBaseUrl").GetString(), Is.EqualTo("http://localhost:1234"));
-        Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
-        Assert.That(explorer.TryGetProperty("ownProvider", out _), Is.False);
-        Assert.That(explorer.TryGetProperty("providerOverride", out _), Is.False);
-        Assert.That(explorer.TryGetProperty("resetProvider", out _), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(explorer.GetProperty("id").GetString(), Is.EqualTo("explorer"));
+            Assert.That(explorer.GetProperty("providerType").GetString(), Is.EqualTo("lmstudio"));
+            Assert.That(explorer.GetProperty("model").GetString(), Is.EqualTo("test-model-instance"));
+            Assert.That(explorer.GetProperty("customBaseUrl").GetString(), Is.EqualTo("http://localhost:1234"));
+            Assert.That(explorer.TryGetProperty("customApiKey", out _), Is.False);
+            Assert.That(explorer.TryGetProperty("ownProvider", out _), Is.False);
+            Assert.That(explorer.TryGetProperty("providerOverride", out _), Is.False);
+            Assert.That(explorer.TryGetProperty("resetProvider", out _), Is.False);
+        }
 
         var reviewer = agents[1];
-        Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
-        Assert.That(reviewer.TryGetProperty("ownProvider", out _), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reviewer.TryGetProperty("providerType", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("model", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("customBaseUrl", out _), Is.False);
+            Assert.That(reviewer.TryGetProperty("ownProvider", out _), Is.False);
+        }
     }
 }

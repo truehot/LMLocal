@@ -54,12 +54,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [TestCaseSource(nameof(UnreadableFlags))]
-        public void GetSymbolInfo_IncludeReferences_UnreadableKeepsTrue(object value)
+        public void GetSymbolInfo_IncludeReferences_UnreadableKeepsFalse(object value)
         {
             var (_, _, includeReferences, _, _, error) = GetSymbolInfo.ExtractAndValidateParameters(Params("include_references", value, "symbol_name", "Foo"));
 
             Assert.That(error, Is.Null);
-            Assert.That(includeReferences, Is.True);
+            Assert.That(includeReferences, Is.False);
         }
 
         [TestCase(true)]

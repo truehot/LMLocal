@@ -40,8 +40,11 @@ public class ToolingTests : AppTestBase
 
         // Check that both initial and completion messages are displayed
         var completedToolText = await Page.Locator(".tool-status-completed").TextContentAsync();
-        Assert.That(completedToolText, Does.Contain("Searching for"), "Should contain initial search message");
-        Assert.That(completedToolText, Does.Contain("Found 3 matches"), "Should contain completion message");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(completedToolText, Does.Contain("Searching for"), "Should contain initial search message");
+            Assert.That(completedToolText, Does.Contain("Found 3 matches"), "Should contain completion message");
+        }
     }
 
     [Test]
@@ -61,8 +64,11 @@ public class ToolingTests : AppTestBase
 
         // Check that both initial and error messages are displayed
         var errorToolText = await Page.Locator(".tool-status-error").TextContentAsync();
-        Assert.That(errorToolText, Does.Contain("Finding symbol references"), "Should contain initial message");
-        Assert.That(errorToolText, Does.Contain("not found"), "Should contain error text");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(errorToolText, Does.Contain("Finding symbol references"), "Should contain initial message");
+            Assert.That(errorToolText, Does.Contain("not found"), "Should contain error text");
+        }
     }
 
     [Test]
@@ -120,8 +126,11 @@ public class ToolingTests : AppTestBase
 
         // Verify response contains both tool outputs and final content
         var messageText = await Page.Locator(".ai-message").TextContentAsync();
-        Assert.That(messageText, Does.Contain("Based on the search results"), "Response should contain content before tool");
-        Assert.That(messageText, Does.Contain("here is the summary"), "Response should contain content after tool");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(messageText, Does.Contain("Based on the search results"), "Response should contain content before tool");
+            Assert.That(messageText, Does.Contain("here is the summary"), "Response should contain content after tool");
+        }
     }
 
     [Test]
@@ -178,8 +187,11 @@ public class ToolingTests : AppTestBase
         await Expect(tool.Locator(".tool-status-message")).ToContainTextAsync("Searching for \"test\"...");
 
         var stepTexts = await Page.EvaluateAsync<string[]>("() => window.__stepTexts");
-        Assert.That(stepTexts, Has.Some.Contains("Step 1: searching files..."));
-        Assert.That(stepTexts, Has.Some.Contains("Step 3: thinking"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stepTexts, Has.Some.Contains("Step 1: searching files..."));
+            Assert.That(stepTexts, Has.Some.Contains("Step 3: thinking"));
+        }
     }
 
     [Test]

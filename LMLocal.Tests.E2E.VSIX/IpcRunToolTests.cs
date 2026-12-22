@@ -513,7 +513,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         Assert.StartsWith("{", resp, $"Response should be JSON, but got: {resp}");
 
                         var obj = JObject.Parse(resp);
-                        Assert.AreEqual(true, (bool?)obj["success"], resp);
+                        Assert.IsTrue((bool)obj["success"], resp);
                         Assert.AreEqual("lmInit", (string)obj["symbol_name"]);
                         var files = obj["files"] as JArray;
                         Assert.IsNotNull(files, resp);
@@ -741,7 +741,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         var bare = await SearchRawAsync(client, TermA, "HistoryCompactor.cs", cts.Token);
                         Assert.IsTrue((bool)bare["success"], $"the only file named HistoryCompactor.cs should be searched: {bare}");
                         string bareWarning = bare["warning"]?.Value<string>() ?? "";
-                        Assert.IsTrue(bareWarning.Contains("used 'LMLocal\\Application\\Chat\\HistoryCompactor.cs'"), $"the response must name the real path: {bare}");
+                        Assert.Contains("used 'LMLocal\\Application\\Chat\\HistoryCompactor.cs'", bareWarning, $"the response must name the real path: {bare}");
 
                         string outside = Path.GetTempPath();
                         var outsideObj = await SearchRawAsync(client, TermA, outside, cts.Token);

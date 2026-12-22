@@ -64,7 +64,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task FirstPage_ReturnsACursorTokenOfItsOwnEntryAndTheRange()
         {
-            var page = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["max_references"] = 50 });
+            var page = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["include_references"] = true, ["max_references"] = 50 });
 
             Assert.That(page.Success, Is.True);
             Assert.That(page.References.Count, Is.EqualTo(50));
@@ -77,7 +77,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task NextPage_WithTheTokenOnly_ComesFromTheSameEntry()
         {
-            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["max_references"] = 50 });
+            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["include_references"] = true, ["max_references"] = 50 });
 
             // The model drops symbol_name and file_path on page 2.
             var second = await RunAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 50 });
@@ -114,7 +114,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task PageSizeChangedBetweenCalls_LosesAndRepeatsNothing()
         {
-            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["max_references"] = 50 });
+            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["include_references"] = true, ["max_references"] = 50 });
             var second = await RunAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 200 });
 
             var all = first.References.Concat(second.References).Select(r => r.LineNumber).ToList();
@@ -143,6 +143,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var page = await RunAsync(new Dictionary<string, object>
             {
                 ["symbol_name"] = "SomethingElse",
+                ["include_references"] = true,
                 ["page_token"] = _id + ":50",
                 ["max_references"] = 50
             });
@@ -159,6 +160,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 ["symbol_name"] = Symbol,
                 ["file_path"] = File,
+                ["include_references"] = true,
                 ["page_token"] = "50",
                 ["max_references"] = 50
             });
@@ -224,6 +226,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 ["symbol_name"] = Symbol,
                 ["file_path"] = File,
+                ["include_references"] = true,
                 ["page_token"] = "r99999:50",
                 ["max_references"] = 50
             });
@@ -247,7 +250,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task Last_WithTheParameters_ReturnsTheLastPageWithoutWarning()
         {
-            var page = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["page_token"] = "last", ["max_references"] = 50 });
+            var page = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = Symbol, ["file_path"] = File, ["include_references"] = true, ["page_token"] = "last", ["max_references"] = 50 });
 
             Assert.That(page.References.Select(r => r.LineNumber), Is.EqualTo(Enumerable.Range(71, 50)));
             Assert.That(page.Warning, Is.Null);
@@ -309,7 +312,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 ItemsScanned = 1
             });
 
-            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = "Name", ["max_references"] = 50 });
+            var first = await RunAsync(new Dictionary<string, object> { ["symbol_name"] = "Name", ["include_references"] = true, ["max_references"] = 50 });
             var second = await RunAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 50 });
 
             Assert.That(first.Note, Does.Contain("2 different symbols"));

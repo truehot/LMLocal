@@ -17,7 +17,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(1);
 
         private TempFolder _folder;
-        private FakePythonProcessRunner _runner;
+        private FakeToolProcessRunner _runner;
         private FakePythonExecutableLocator _locator;
         private FakePythonTestRunnerDetector _detector;
 
@@ -25,7 +25,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void SetUp()
         {
             _folder = new TempFolder();
-            _runner = new FakePythonProcessRunner();
+            _runner = new FakeToolProcessRunner();
             _locator = new FakePythonExecutableLocator
             {
                 Executable = new PythonExecutable(@"C:\Python313\python.exe", new Version(3, 13, 0), PythonExecutable.PathSource)
@@ -43,7 +43,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_PytestPassingRun_IsSuccessful()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s\n" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s\n" };
 
             PythonTestRunSummary summary = Run();
 
@@ -63,7 +63,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_PytestArguments_IncludeTheJUnitReport()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s" };
 
             Run();
 
@@ -75,7 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_UnittestFailure_ReportsTheStatisticsAndTheBlock()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 1,
                 StdOut = "test_a (test_mod.TestX.test_a) ... ok\n"
@@ -103,7 +103,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_NoTestsWithoutFilter_SaysNoTestsWereFound()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "Ran 0 tests in 0.000s\n\nOK\n" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "Ran 0 tests in 0.000s\n\nOK\n" };
 
             PythonTestRunSummary summary = Run();
 
@@ -116,7 +116,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_NoTestsWithFilter_ReportsTheFilter()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 5, StdOut = "no tests ran in 0.01s\n" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 5, StdOut = "no tests ran in 0.01s\n" };
 
             PythonTestRunSummary summary = Run(filter: PythonTestArgumentsBuilder.NormalizeFilter("Absent"));
 
@@ -127,7 +127,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_CollectionError_ExplainsTheImportFailure()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 2,
                 StdOut = "ERROR collecting tests/test_app.py\nModuleNotFoundError: No module named 'dep'\n"
@@ -144,7 +144,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_DetailedOutputOfALargeRun_IsReplacedByANote()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "150 passed in 0.30s\n" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "150 passed in 0.30s\n" };
 
             PythonTestRunSummary summary = Run(includeFullOutput: true);
 
@@ -158,7 +158,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_DetailedOutputOfASmallRun_ContainsTheConsoleLog()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s\n" };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0, StdOut = "1 passed in 0.01s\n" };
 
             PythonTestRunSummary summary = Run(includeFullOutput: true);
 
@@ -182,7 +182,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_CancelledRun_Throws()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = -1, Cancelled = true };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = -1, Cancelled = true };
 
             var runner = new PythonTestRunner(_locator, _runner, _detector);
 
@@ -195,7 +195,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_FullOutputExceedingBudget_StaysWithinFullOutputMaxChars()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 0,
                 StdErr = new string('A', TestOutputBudgets.FullOutputMaxChars + 5000) + "\nRan 1 test in 0.01s\n\nOK\n"
@@ -211,7 +211,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_Unittest_UsesStartDirectoryFromTarget()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 0,
                 StdErr = "Ran 1 test in 0.01s\n\nOK\n"
@@ -230,7 +230,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_PytestUsageError_PreservesDiagnosticInsteadOfNoTestsFound()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 4,
                 StdErr = "ERROR: usage: pytest [options]\npytest: error: unrecognized arguments: --bogus\n"
@@ -252,7 +252,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_PytestMissingModule_PreservesDiagnosticInsteadOfNoTestsFound()
         {
             _detector.Kind = PythonTestRunnerKind.Pytest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 1,
                 StdErr = "C:\\Python313\\python.exe: No module named pytest\n"
@@ -274,7 +274,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_UnittestExitCode5ZeroTests_ReportsNoTestsFoundAndFilter()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 5,
                 StdErr = "----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n"
@@ -291,7 +291,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_UnittestSubfolder_PassesTopLevelOnlyForPackages()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 0,
                 StdErr = "Ran 1 test in 0.01s\n\nOK\n"
@@ -315,7 +315,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         public void RunAsync_UnittestSingleFileTarget_InvokesDirectFileWithoutDiscover()
         {
             _detector.Kind = PythonTestRunnerKind.Unittest;
-            _runner.Handler = invocation => new PythonProcessResult
+            _runner.Handler = invocation => new ToolProcessResult
             {
                 ExitCode = 0,
                 StdErr = "Ran 1 test in 0.01s\n\nOK\n"

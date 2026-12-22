@@ -53,9 +53,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             public void Release(string absolutePath)
             {
-                SemaphoreSlim gate;
-
-                if (_gates.TryGetValue(absolutePath, out gate))
+                if (_gates.TryGetValue(absolutePath, out SemaphoreSlim gate))
                     gate.Release();
             }
         }

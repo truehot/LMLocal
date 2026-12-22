@@ -52,11 +52,14 @@ public class MarkdownSecurityTests : AppTestBase
 
         string text = await Page.Locator(HostSelector).InnerTextAsync();
 
-        Assert.That(text, Does.Contain("<img src=x"), "the escaped tag must stay visible as text");
-        Assert.That(await CountAsync($"{HostSelector} img"), Is.Zero, "a raw <img> must not create an element");
-        Assert.That(await CountAsync($"{HostSelector} b"), Is.Zero, "a raw <b> must not create an element");
-        Assert.That(await IsUndefinedAsync("window.__xssBlock"), Is.True, "the img error handler must never run");
-        Assert.That(await IsUndefinedAsync("window.__xssInline"), Is.True, "the b click handler must never run");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(text, Does.Contain("<img src=x"), "the escaped tag must stay visible as text");
+            Assert.That(await CountAsync($"{HostSelector} img"), Is.Zero, "a raw <img> must not create an element");
+            Assert.That(await CountAsync($"{HostSelector} b"), Is.Zero, "a raw <b> must not create an element");
+            Assert.That(await IsUndefinedAsync("window.__xssBlock"), Is.True, "the img error handler must never run");
+            Assert.That(await IsUndefinedAsync("window.__xssInline"), Is.True, "the b click handler must never run");
+        }
     }
 
     [Test]
@@ -66,10 +69,13 @@ public class MarkdownSecurityTests : AppTestBase
         await MountMarkdownAsync(
             "<svg onload=\"window.__xssSvg=1\"></svg>\n\n<script>window.__xssScript=1</script>");
 
-        Assert.That(await CountAsync($"{HostSelector} svg"), Is.Zero, "a raw <svg> must not create an element");
-        Assert.That(await CountAsync($"{HostSelector} script"), Is.Zero, "a raw <script> must not create an element");
-        Assert.That(await IsUndefinedAsync("window.__xssSvg"), Is.True);
-        Assert.That(await IsUndefinedAsync("window.__xssScript"), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await CountAsync($"{HostSelector} svg"), Is.Zero, "a raw <svg> must not create an element");
+            Assert.That(await CountAsync($"{HostSelector} script"), Is.Zero, "a raw <script> must not create an element");
+            Assert.That(await IsUndefinedAsync("window.__xssSvg"), Is.True);
+            Assert.That(await IsUndefinedAsync("window.__xssScript"), Is.True);
+        }
     }
 
     [TestCase("code")]

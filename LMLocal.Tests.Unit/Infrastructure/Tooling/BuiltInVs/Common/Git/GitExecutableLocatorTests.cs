@@ -32,9 +32,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
             string existing = typeof(GitExecutableLocatorTests).Assembly.Location;
             var locator = new GitExecutableLocator(existing, new Version(2, 24, 0));
 
-            string path;
-            string error;
-            Assert.That(locator.TryGet(out path, out error), Is.True, error);
+            Assert.That(locator.TryGet(out string path, out string error), Is.True, error);
             Assert.That(path, Is.EqualTo(existing));
         }
 
@@ -42,22 +40,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         public void TryGet_RejectsOldOrUnknownVersion()
         {
             string existing = typeof(GitExecutableLocatorTests).Assembly.Location;
-            string path;
-            string error;
-
-            Assert.That(new GitExecutableLocator(existing, new Version(2, 23, 9)).TryGet(out path, out error), Is.False);
+            Assert.That(new GitExecutableLocator(existing, new Version(2, 23, 9)).TryGet(out _, out string error), Is.False);
             Assert.That(error, Does.Contain("2.24"));
-            Assert.That(new GitExecutableLocator(existing, null).TryGet(out path, out error), Is.False);
+            Assert.That(new GitExecutableLocator(existing, null).TryGet(out _, out error), Is.False);
             Assert.That(error, Does.Contain("unknown version"));
         }
 
         [Test]
         public void TryGet_MissingExecutable_ReturnsInstallHint()
         {
-            string path;
-            string error;
-
-            Assert.That(new GitExecutableLocator(null, null).TryGet(out path, out error), Is.False);
+            Assert.That(new GitExecutableLocator(null, null).TryGet(out _, out string error), Is.False);
             Assert.That(error, Does.Contain("not found"));
         }
     }

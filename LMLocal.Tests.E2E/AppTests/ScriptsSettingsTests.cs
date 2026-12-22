@@ -4,10 +4,10 @@ namespace LMLocal.Tests.E2E.AppTests;
 public class ScriptsSettingsTests : AppTestBase
 {
     private const string ReadySandbox = "{ State: 'Ready', Text: 'Isolation works.', IsRunning: false }";
-    private static readonly string[] ApprovalModes = { "ask", "session", "allow" };
-    private static readonly string[] CardNames = { "find-dead-code.cs", "SearchBench.cs" };
-    private static readonly string[] CardFolders = { "./", "Bench/" };
-    private static readonly string[] CardSummaries = { "heuristic dead-code finder", "No description" };
+    private static readonly string[] ApprovalModes = ["ask", "session", "allow"];
+    private static readonly string[] CardNames = ["find-dead-code.cs", "SearchBench.cs"];
+    private static readonly string[] CardFolders = ["./", "Bench/"];
+    private static readonly string[] CardSummaries = ["heuristic dead-code finder", "No description"];
     private const string FailedSandbox = "{ State: 'Failed', Text: 'AppContainer is not available (0x80070005).', IsRunning: false }";
 
     [Test]
@@ -138,9 +138,12 @@ public class ScriptsSettingsTests : AppTestBase
 
         await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
 
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.ApprovalMode ?? null"), Is.EqualTo("allow"));
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.ScriptFolder ?? null"), Is.EqualTo("Tools/Scripts"));
-        Assert.That(await Page.EvaluateAsync<bool>("() => window.__scriptsSaved?.EnableScripts === true"), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.ApprovalMode ?? null"), Is.EqualTo("allow"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.ScriptFolder ?? null"), Is.EqualTo("Tools/Scripts"));
+            Assert.That(await Page.EvaluateAsync<bool>("() => window.__scriptsSaved?.EnableScripts === true"), Is.True);
+        }
     }
 
     [Test]
@@ -392,8 +395,11 @@ public class ScriptsSettingsTests : AppTestBase
         await dialog.Locator("#scripts-dialog-refresh-btn").ClickAsync();
 
         await Expect(dialog.Locator("#scripts-dialog-scripts-list")).ToContainTextAsync("second.cs", new() { Timeout = 3000 });
-        Assert.That(await Page.EvaluateAsync<int>("() => window.__scriptsListCalls"), Is.EqualTo(1));
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__refreshFolders[0]"), Is.EqualTo("Script"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<int>("() => window.__scriptsListCalls"), Is.EqualTo(1));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__refreshFolders[0]"), Is.EqualTo("Script"));
+        }
     }
 
     [Test]
@@ -525,8 +531,11 @@ public class ScriptsSettingsTests : AppTestBase
         await Expect(button).ToBeEnabledAsync();
         await button.ClickAsync();
         await Expect(dialog.Locator("#scripts-list-view")).ToBeVisibleAsync(new() { Timeout = 3000 });
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsListFolders[0]"), Is.EqualTo(preset));
-        Assert.That(await Page.EvaluateAsync<bool>("() => window.__scriptsSaved === null"), Is.True, "viewing a folder must not save the dialog");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsListFolders[0]"), Is.EqualTo(preset));
+            Assert.That(await Page.EvaluateAsync<bool>("() => window.__scriptsSaved === null"), Is.True, "viewing a folder must not save the dialog");
+        }
     }
 
     [Test]

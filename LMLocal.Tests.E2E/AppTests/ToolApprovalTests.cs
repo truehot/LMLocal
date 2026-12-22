@@ -15,7 +15,7 @@ public class ToolApprovalTests : AppTestBase
     private const string BlockSelector = "[data-element=\"collapsible-block\"]";
     private const string ContentSelector = "[data-element=\"collapsible-content\"]";
 
-    private static readonly string[] Decisions = { "once", "session", "always", "deny" };
+    private static readonly string[] Decisions = ["once", "session", "always", "deny"];
 
     /// <summary>
     /// Sends a prompt and waits for the card. <paramref name="hostResult"/> is a JS literal: true, false or 'throw'.
@@ -61,11 +61,14 @@ public class ToolApprovalTests : AppTestBase
     {
         var anchorBox = await anchor.BoundingBoxAsync();
         var cardBox = await Page.Locator(CardSelector).BoundingBoxAsync();
-        Assert.That(anchorBox, Is.Not.Null);
-        Assert.That(cardBox, Is.Not.Null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(anchorBox, Is.Not.Null);
+            Assert.That(cardBox, Is.Not.Null);
 
-        Assert.That(cardBox!.Y, Is.GreaterThanOrEqualTo(anchorBox!.Y + anchorBox.Height - 1), "The card must start below the anchor");
-        Assert.That(cardBox.X, Is.LessThan(anchorBox.X + anchorBox.Width), "The card must not sit to the right of the anchor");
+            Assert.That(cardBox!.Y, Is.GreaterThanOrEqualTo(anchorBox!.Y + anchorBox.Height - 1), "The card must start below the anchor");
+            Assert.That(cardBox.X, Is.LessThan(anchorBox.X + anchorBox.Width), "The card must not sit to the right of the anchor");
+        }
     }
 
     [Test]
@@ -138,9 +141,12 @@ public class ToolApprovalTests : AppTestBase
         await Expect(Page.Locator(CardSelector)).ToHaveCountAsync(0, new() { Timeout = 3000 });
 
         var answer = await Page.EvaluateAsync<JsonElement>("() => window.__approvalCalls[0]");
-        Assert.That(await AnswerCountAsync(), Is.EqualTo(1));
-        Assert.That(answer.GetProperty("callId").GetString(), Is.EqualTo(CallId));
-        Assert.That(answer.GetProperty("decision").GetString(), Is.EqualTo(decision));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await AnswerCountAsync(), Is.EqualTo(1));
+            Assert.That(answer.GetProperty("callId").GetString(), Is.EqualTo(CallId));
+            Assert.That(answer.GetProperty("decision").GetString(), Is.EqualTo(decision));
+        }
 
         await Expect(Page.Locator($"[data-tool-call-id=\"{CallId}\"]{endStatus}")).ToBeAttachedAsync(new() { Timeout = 3000 });
         await Expect(Page.Locator("#mainBtn")).ToHaveTextAsync("Send", new() { Timeout = 5000 });
@@ -210,8 +216,11 @@ public class ToolApprovalTests : AppTestBase
         await Expect(Page.Locator(CardSelector)).ToHaveCountAsync(0, new() { Timeout = 3000 });
         await Expect(Page.Locator($"[data-tool-call-id=\"{CallId}\"].tool-status-stopped")).ToBeAttachedAsync(new() { Timeout = 3000 });
 
-        Assert.That(await Page.EvaluateAsync<int>("() => window.__stopCallCount || 0"), Is.EqualTo(1));
-        Assert.That(await AnswerCountAsync(), Is.EqualTo(0), "Stop answers nothing: the backend cancels the wait itself");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<int>("() => window.__stopCallCount || 0"), Is.EqualTo(1));
+            Assert.That(await AnswerCountAsync(), Is.Zero, "Stop answers nothing: the backend cancels the wait itself");
+        }
     }
 
     [TestCase("flat")]
@@ -225,7 +234,7 @@ public class ToolApprovalTests : AppTestBase
             $"() => window.__emitBridgeMessage({{ Type: 'StreamToolEnd', FunctionName: 'read_text_file', CallId: '{CallId}', Message: 'Ended', IsError: true }})");
 
         await Expect(Page.Locator(CardSelector)).ToHaveCountAsync(0, new() { Timeout = 3000 });
-        Assert.That(await AnswerCountAsync(), Is.EqualTo(0));
+        Assert.That(await AnswerCountAsync(), Is.Zero);
     }
 
     [TestCase("{\"html\":\"<img src=x onerror=\\\"window.__xss = 1\\\">\"}", "<img src=x")]

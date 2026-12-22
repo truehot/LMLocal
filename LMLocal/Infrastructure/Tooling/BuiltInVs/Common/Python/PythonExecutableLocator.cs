@@ -69,7 +69,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
         private static readonly Lazy<PythonExecutableLocator> SharedInstance =
             new Lazy<PythonExecutableLocator>(() => new PythonExecutableLocator(), LazyThreadSafetyMode.ExecutionAndPublication);
 
-        private readonly IPythonProcessRunner _runner;
+        private readonly IToolProcessRunner _runner;
         private readonly Func<string, IReadOnlyList<string>> _findAllInPath;
         private readonly Func<IReadOnlyList<string>> _standardInstallCandidates;
         private readonly Func<DateTime> _utcNow;
@@ -84,13 +84,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
         /// <summary>Optional arguments are test seams replacing process runs, PATH, standard dirs, and clock.</summary>
         internal PythonExecutableLocator(
-            IPythonProcessRunner processRunner = null,
+            IToolProcessRunner processRunner = null,
             Func<string, IReadOnlyList<string>> findAllInPath = null,
             Func<IReadOnlyList<string>> standardInstallCandidates = null,
             Func<DateTime> utcNow = null,
             TimeSpan? negativeGlobalCacheTtl = null)
         {
-            _runner = processRunner ?? new PythonProcessRunner();
+            _runner = processRunner ?? new ToolProcessRunner();
             _findAllInPath = findAllInPath ?? ExecutablePath.FindAllInPath;
             _standardInstallCandidates = standardInstallCandidates ?? FindStandardInstallCandidates;
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -313,7 +313,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var candidate = new PythonExecutable(executablePath, null, source, prefixArgs);
 
-            PythonProcessResult result;
+            ToolProcessResult result;
             try
             {
                 result = _runner.RunSync(candidate, VersionArguments, Path.GetDirectoryName(executablePath), VersionProbeTimeout);

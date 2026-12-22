@@ -84,6 +84,11 @@ class BridgeClient {
         return await this._callHost("ResetHistoryWithActionAsync", action);
     }
 
+    /** True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, or is not on disk. */
+    async keepsChatInOpenSolutionAsync() {
+        return await this._callHost("KeepsChatInOpenSolutionAsync");
+    }
+
     async summarizeAndCompactAsync(modelId) {
         const res = await this._callHost("SummarizeAndCompactAsync", modelId);
         return JSON.parse(res);

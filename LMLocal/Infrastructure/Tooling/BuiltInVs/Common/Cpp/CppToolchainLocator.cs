@@ -234,8 +234,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp
             return text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        /// <summary>Folders of the running IDE (<c>...\Common7\IDE\</c>).</summary>
-        private static IReadOnlyList<string> FindVisualStudioDirectories()
+        /// <summary>Folders of the running IDE (<c>...\Common7\IDE\</c>), shared with the locators of other tools shipped with Visual Studio.</summary>
+        internal static IReadOnlyList<string> FindVisualStudioDirectories()
         {
             var directories = new List<string>();
 

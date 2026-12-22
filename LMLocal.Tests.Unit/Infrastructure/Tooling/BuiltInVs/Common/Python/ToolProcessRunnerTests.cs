@@ -13,14 +13,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
     /// variables that keep .pyc files and localized messages out of the run.
     /// </summary>
     [TestFixture]
-    public class PythonProcessRunnerTests
+    public class ToolProcessRunnerTests
     {
         [Test]
         public void CreateStartInfo_UsesUtf8StreamsWithoutAShell()
         {
             using (var folder = new TempFolder())
             {
-                ProcessStartInfo startInfo = PythonProcessRunner.CreateStartInfo(
+                ProcessStartInfo startInfo = ToolProcessRunner.CreateStartInfo(
                     @"C:\Python313\python.exe", new[] { "-I", "-c", "print(1)" }, folder.Path);
 
                 Assert.Multiple(() =>
@@ -43,7 +43,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             using (var folder = new TempFolder())
             {
-                ProcessStartInfo startInfo = PythonProcessRunner.CreateStartInfo(
+                ProcessStartInfo startInfo = ToolProcessRunner.CreateStartInfo(
                     @"C:\Python313\python.exe", new[] { "-c", "print(1)" }, folder.Path);
 
                 Assert.Multiple(() =>
@@ -60,7 +60,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             using (var folder = new TempFolder())
             {
-                ProcessStartInfo startInfo = PythonProcessRunner.CreateStartInfo(
+                ProcessStartInfo startInfo = ToolProcessRunner.CreateStartInfo(
                     @"C:\Python313\python.exe", new[] { "-I", "-c", "import sys\nprint(1)" }, folder.Path);
 
                 Assert.That(startInfo.Arguments, Does.StartWith("-I "));
@@ -74,7 +74,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             using (var folder = new TempFolder())
             {
-                ProcessStartInfo startInfo = PythonProcessRunner.CreateStartInfo(
+                ProcessStartInfo startInfo = ToolProcessRunner.CreateStartInfo(
                     @"C:\Python313\python.exe", new[] { "-c", "print(1)" }, Path.Combine(folder.Path, "missing"));
 
                 Assert.That(startInfo.WorkingDirectory, Is.EqualTo(Path.GetTempPath()));
@@ -84,7 +84,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void Combined_JoinsStdoutAndStderr()
         {
-            var result = new PythonProcessResult { StdOut = "out", StdErr = "err" };
+            var result = new ToolProcessResult { StdOut = "out", StdErr = "err" };
 
             Assert.That(result.Combined, Is.EqualTo("out" + Environment.NewLine + "err"));
         }
@@ -92,7 +92,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void Combined_WithoutStderr_IsStdout()
         {
-            Assert.That(new PythonProcessResult { StdOut = "out", StdErr = string.Empty }.Combined, Is.EqualTo("out"));
+            Assert.That(new ToolProcessResult { StdOut = "out", StdErr = string.Empty }.Combined, Is.EqualTo("out"));
         }
 
         [Test]
@@ -112,10 +112,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void RunSync_RealProcess_CapturesTheOutput()
         {
-            var runner = new PythonProcessRunner();
+            var runner = new ToolProcessRunner();
             var shell = new PythonExecutable(ComSpec(), null, "test");
 
-            PythonProcessResult result = runner.RunSync(
+            ToolProcessResult result = runner.RunSync(
                 shell, new[] { "/c", "echo hello" }, Path.GetTempPath(), TimeSpan.FromSeconds(20));
 
             Assert.Multiple(() =>
@@ -130,10 +130,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void RunSync_ProcessThatOutlivesTheTimeout_IsKilledAndReportedAsTimedOut()
         {
-            var runner = new PythonProcessRunner();
+            var runner = new ToolProcessRunner();
             var powershell = new PythonExecutable(PowerShell(), null, "test");
 
-            PythonProcessResult result = runner.RunSync(
+            ToolProcessResult result = runner.RunSync(
                 powershell, new[] { "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30" }, Path.GetTempPath(), TimeSpan.FromMilliseconds(700));
 
             Assert.Multiple(() =>
@@ -147,11 +147,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void RunSync_LargeStandardInputOnSilentProcess_HonoursTimeoutWithoutDeadlock()
         {
-            var runner = new PythonProcessRunner();
+            var runner = new ToolProcessRunner();
             var powershell = new PythonExecutable(PowerShell(), null, "test");
             string largeInput = new string('x', 32 * 1024);
 
-            PythonProcessResult result = runner.RunSync(
+            ToolProcessResult result = runner.RunSync(
                 powershell, new[] { "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30" }, Path.GetTempPath(), TimeSpan.FromMilliseconds(700), largeInput);
 
             Assert.That(result.TimedOut, Is.True);
@@ -161,13 +161,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void RunSync_MissingExecutable_IsAStartFailure()
         {
-            var runner = new PythonProcessRunner();
+            var runner = new ToolProcessRunner();
             var missing = new PythonExecutable(
                 Path.Combine(Path.GetTempPath(), "lmlocal_missing_" + Guid.NewGuid().ToString("N") + ".exe"),
                 null,
                 "test");
 
-            PythonProcessResult result = runner.RunSync(missing, new[] { "--version" }, Path.GetTempPath(), TimeSpan.FromSeconds(5));
+            ToolProcessResult result = runner.RunSync(missing, new[] { "--version" }, Path.GetTempPath(), TimeSpan.FromSeconds(5));
 
             Assert.That(result.ExitCode, Is.EqualTo(-1));
             Assert.That(result.StdErr, Does.Contain("Failed to start"));
@@ -176,11 +176,74 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
         [Test]
         public void MergeArguments_IsolatedMode_InjectsBytecodeAndUtf8OptionsWithoutDuplication()
         {
-            var injected = PythonProcessRunner.MergeArguments(new[] { "-3" }, new[] { "-I", "-c", "pass" });
+            var injected = ToolProcessRunner.MergeArguments(new[] { "-3" }, new[] { "-I", "-c", "pass" });
             Assert.That(injected, Is.EqualTo(new[] { "-3", "-I", "-B", "-X", "utf8", "-c", "pass" }));
 
-            var alreadyPresent = PythonProcessRunner.MergeArguments(null, new[] { "-I", "-B", "-X", "utf8", "-c", "pass" });
+            var alreadyPresent = ToolProcessRunner.MergeArguments(null, new[] { "-I", "-B", "-X", "utf8", "-c", "pass" });
             Assert.That(alreadyPresent, Is.EqualTo(new[] { "-I", "-B", "-X", "utf8", "-c", "pass" }));
+        }
+
+        [Test]
+        public void RunExecutableSync_RealProcess_PassesStandardInput()
+        {
+            var runner = new ToolProcessRunner();
+            string sort = Path.Combine(Environment.SystemDirectory, "sort.exe");
+
+            ToolProcessResult result = runner.RunExecutableSync(
+                sort, new string[0], Path.GetTempPath(), TimeSpan.FromSeconds(20), "b\r\na\r\n");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ExitCode, Is.EqualTo(0));
+                Assert.That(result.StdOut.IndexOf("a", StringComparison.Ordinal), Is.GreaterThanOrEqualTo(0));
+                Assert.That(result.StdOut.IndexOf("a", StringComparison.Ordinal), Is.LessThan(result.StdOut.IndexOf("b", StringComparison.Ordinal)));
+            });
+        }
+
+        [Test]
+        public void RunExecutableSync_RemovedVariable_DoesNotReachTheChildProcess()
+        {
+            const string variable = "LMLOCAL_RUN_EXECUTABLE_TEST";
+            string previous = Environment.GetEnvironmentVariable(variable);
+            var runner = new ToolProcessRunner();
+            try
+            {
+                Environment.SetEnvironmentVariable(variable, "leaked");
+
+                ToolProcessResult kept = runner.RunExecutableSync(
+                    ComSpec(), new[] { "/d", "/c", "set" }, Path.GetTempPath(), TimeSpan.FromSeconds(20));
+                ToolProcessResult removed = runner.RunExecutableSync(
+                    ComSpec(), new[] { "/d", "/c", "set" }, Path.GetTempPath(), TimeSpan.FromSeconds(20), null, new[] { variable });
+
+                Assert.That(kept.StdOut, Does.Contain(variable), "the variable is inherited by default");
+                Assert.That(removed.StdOut, Does.Not.Contain(variable));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(variable, previous);
+            }
+        }
+
+        [Test]
+        public void RunExecutableSync_MissingExecutable_IsAStartFailure()
+        {
+            var runner = new ToolProcessRunner();
+
+            ToolProcessResult result = runner.RunExecutableSync(
+                Path.Combine(Path.GetTempPath(), "lmlocal_missing_" + Guid.NewGuid().ToString("N") + ".exe"),
+                new[] { "-v" }, Path.GetTempPath(), TimeSpan.FromSeconds(5));
+
+            Assert.That(result.ExitCode, Is.EqualTo(-1));
+            Assert.That(result.StdErr, Does.Contain("Failed to start"));
+        }
+
+        [Test]
+        public void RunExecutableSync_EmptyPath_Throws()
+        {
+            var runner = new ToolProcessRunner();
+
+            Assert.Throws<ArgumentException>(() =>
+                runner.RunExecutableSync(string.Empty, new string[0], Path.GetTempPath(), TimeSpan.FromSeconds(5)));
         }
 
         private static string ComSpec()

@@ -249,11 +249,12 @@ internal static class IpcCommandHandler
                 // parts[2] = Uri.EscapeDataString(prompt)
                 // parts[3] = model override (optional)
                 // parts[4] = maxRounds override (optional)
+                // parts[5] = timeoutSeconds override (optional)
 
                 var parts = command.Split('|');
                 if (parts.Length < 3)
                 {
-                    await writer.WriteLineAsync("{\"error\":\"Usage: RunSubAgent|agentId|prompt_escaped|model?|maxRounds?\"}");
+                    await writer.WriteLineAsync("{\"error\":\"Usage: RunSubAgent|agentId|prompt_escaped|model?|maxRounds?|timeoutSeconds?\"}");
                     return;
                 }
 
@@ -277,6 +278,7 @@ internal static class IpcCommandHandler
 
                 var modelOverride = parts.Length > 3 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3].Trim() : null;
                 var maxRoundsOverride = parts.Length > 4 && int.TryParse(parts[4], out int mr) ? (int?)mr : null;
+                var timeoutSecondsOverride = parts.Length > 5 && int.TryParse(parts[5], out int ts) ? (int?)ts : null;
 
                 var subAgentService = ServiceConfiguration.GetService<ISubAgentsService>();
                 if (subAgentService == null)
@@ -328,6 +330,7 @@ internal static class IpcCommandHandler
                     Prompt = prompt,
                     ModelOverride = modelOverride,
                     MaxRoundsOverride = maxRoundsOverride,
+                    TimeoutSecondsOverride = timeoutSecondsOverride,
                     Origin = UsageOrigins.Ipc,
                     RootDefaults = config
                 });

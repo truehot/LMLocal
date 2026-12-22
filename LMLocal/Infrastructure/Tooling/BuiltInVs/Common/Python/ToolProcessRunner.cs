@@ -10,10 +10,8 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 {
-    /// <summary>
-    /// Result of one Python (or ruff) process run.
-    /// </summary>
-    internal sealed class PythonProcessResult
+    /// <summary>Result of one process run (Python, ruff or Node).</summary>
+    internal sealed class ToolProcessResult
     {
         public int ExitCode { get; set; }
         public string StdOut { get; set; }
@@ -40,46 +38,53 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
         }
     }
 
-    /// <summary>
-    /// Runs python.exe and standalone tools next to it (ruff) with UTF-8 output, a closed stdin, a timeout, bounded
-    /// output and process-tree termination on cancellation.
-    /// </summary>
-    internal interface IPythonProcessRunner
+    /// <summary>Runs python.exe and other command-line tools (ruff, node.exe) with UTF-8 output, a closed stdin, a timeout, bounded output and process-tree termination on cancellation.</summary>
+    internal interface IToolProcessRunner
     {
-        /// <summary>Runs <paramref name="arguments"/> with the interpreter; cancellation is reported via <see cref="PythonProcessResult.Cancelled"/> (throws if already cancelled) and timeout via <see cref="PythonProcessResult.TimedOut"/>.</summary>
-        Task<PythonProcessResult> RunAsync(
+        /// <summary>Runs <paramref name="arguments"/> with the interpreter; cancellation is reported via <see cref="ToolProcessResult.Cancelled"/> (throws if already cancelled) and timeout via <see cref="ToolProcessResult.TimedOut"/>.</summary>
+        Task<ToolProcessResult> RunAsync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
             string standardInput = null,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars);
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
 
         /// <summary>
         /// Runs an executable that is not the interpreter itself (ruff.exe) in the same environment.
         /// </summary>
-        Task<PythonProcessResult> RunExecutableAsync(
+        Task<ToolProcessResult> RunExecutableAsync(
             string executablePath,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars);
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
 
         /// <summary>
         /// Blocking run for the syntax check, which the file tools call synchronously.
         /// </summary>
-        PythonProcessResult RunSync(
+        ToolProcessResult RunSync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             string standardInput = null,
-            int maxOutputChars = PythonProcessRunner.DefaultMaxOutputChars);
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
+
+        /// <summary>Blocking run of an executable that is not the interpreter (node.exe), without the variables that must not reach this run.</summary>
+        ToolProcessResult RunExecutableSync(
+            string executablePath,
+            IReadOnlyList<string> arguments,
+            string workingDirectory,
+            TimeSpan timeout,
+            string standardInput = null,
+            IReadOnlyList<string> removedVariables = null,
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
     }
 
-    internal sealed class PythonProcessRunner : IPythonProcessRunner
+    internal sealed class ToolProcessRunner : IToolProcessRunner
     {
         /// <summary>
         /// Default cap (chars) for each of stdout/stderr. Beyond this the middle of the stream is dropped.
@@ -93,7 +98,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
-        public Task<PythonProcessResult> RunAsync(
+        public Task<ToolProcessResult> RunAsync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
@@ -108,7 +113,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             return RunProcessAsync(python.ExecutablePath, MergeArguments(python.PrefixArgs, arguments), workingDirectory, timeout, cancellationToken, standardInput, maxOutputChars);
         }
 
-        public Task<PythonProcessResult> RunExecutableAsync(
+        public Task<ToolProcessResult> RunExecutableAsync(
             string executablePath,
             IReadOnlyList<string> arguments,
             string workingDirectory,
@@ -119,7 +124,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             return RunProcessAsync(executablePath, arguments, workingDirectory, timeout, cancellationToken, null, maxOutputChars);
         }
 
-        public PythonProcessResult RunSync(
+        public ToolProcessResult RunSync(
             PythonExecutable python,
             IReadOnlyList<string> arguments,
             string workingDirectory,
@@ -129,25 +134,47 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
         {
             if (python == null)
                 throw new ArgumentNullException(nameof(python));
-            if (string.IsNullOrEmpty(python.ExecutablePath))
-                throw new ArgumentException("The interpreter path is empty.", nameof(python));
+
+            return RunExecutableSync(python.ExecutablePath, MergeArguments(python.PrefixArgs, arguments), workingDirectory, timeout, standardInput, null, maxOutputChars);
+        }
+
+        public ToolProcessResult RunExecutableSync(
+            string executablePath,
+            IReadOnlyList<string> arguments,
+            string workingDirectory,
+            TimeSpan timeout,
+            string standardInput = null,
+            IReadOnlyList<string> removedVariables = null,
+            int maxOutputChars = DefaultMaxOutputChars)
+        {
+            if (string.IsNullOrEmpty(executablePath))
+                throw new ArgumentException("The executable path is empty.", nameof(executablePath));
             if (timeout <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be greater than zero.");
             if (maxOutputChars <= 0)
                 throw new ArgumentOutOfRangeException(nameof(maxOutputChars), "maxOutputChars must be greater than zero.");
 
-            ProcessStartInfo startInfo = CreateStartInfo(python.ExecutablePath, MergeArguments(python.PrefixArgs, arguments), workingDirectory);
+            ProcessStartInfo startInfo = CreateStartInfo(executablePath, arguments, workingDirectory);
+            if (removedVariables != null)
+            {
+                for (int i = 0; i < removedVariables.Count; i++)
+                {
+                    string name = removedVariables[i];
+                    if (!string.IsNullOrEmpty(name))
+                        startInfo.EnvironmentVariables.Remove(name);
+                }
+            }
 
             using (var process = new Process { StartInfo = startInfo })
             {
                 try
                 {
                     if (!process.Start())
-                        return StartFailure(python.ExecutablePath, "Process.Start returned false.");
+                        return StartFailure(executablePath, "Process.Start returned false.");
                 }
                 catch (Exception ex)
                 {
-                    return StartFailure(python.ExecutablePath, ex.Message);
+                    return StartFailure(executablePath, ex.Message);
                 }
 
                 var stdout = new HeadTailBuffer(maxOutputChars);
@@ -166,7 +193,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 }
                 catch (Exception ex)
                 {
-                    InternalLogger.Warn("PythonProcessRunner: waiting for the process failed", ex);
+                    InternalLogger.Warn("ToolProcessRunner: waiting for the process failed", ex);
                     exited = false;
                 }
 
@@ -178,13 +205,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 else
                 {
                     try { process.WaitForExit(); }
-                    catch (Exception ex) { InternalLogger.Debug($"PythonProcessRunner: WaitForExit flush failed: {ex.Message}"); }
+                    catch (Exception ex) { InternalLogger.Debug($"ToolProcessRunner: WaitForExit flush failed: {ex.Message}"); }
                 }
 
                 bool drained = WaitBoundedSync(reads);
                 WaitBoundedSync(input);
 
-                return new PythonProcessResult
+                return new ToolProcessResult
                 {
                     ExitCode = timedOut || !process.HasExited ? -1 : process.ExitCode,
                     StdOut = stdout.ToString(),
@@ -195,7 +222,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             }
         }
 
-        private static async Task<PythonProcessResult> RunProcessAsync(
+        private static async Task<ToolProcessResult> RunProcessAsync(
             string executablePath,
             IReadOnlyList<string> arguments,
             string workingDirectory,
@@ -258,7 +285,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
                 if (process.HasExited)
                 {
                     try { process.WaitForExit(); }
-                    catch (Exception ex) { InternalLogger.Debug($"PythonProcessRunner: WaitForExit flush failed: {ex.Message}"); }
+                    catch (Exception ex) { InternalLogger.Debug($"ToolProcessRunner: WaitForExit flush failed: {ex.Message}"); }
                 }
 
                 bool drained = await WaitBoundedAsync(reads).ConfigureAwait(false);
@@ -266,7 +293,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
 
                 int exitCode = process.HasExited ? process.ExitCode : -1;
 
-                return new PythonProcessResult
+                return new ToolProcessResult
                 {
                     ExitCode = cancelled || timedOut ? -1 : exitCode,
                     StdOut = stdout.ToString(),
@@ -359,9 +386,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             return merged;
         }
 
-        private static PythonProcessResult StartFailure(string executablePath, string reason)
+        private static ToolProcessResult StartFailure(string executablePath, string reason)
         {
-            return new PythonProcessResult
+            return new ToolProcessResult
             {
                 ExitCode = -1,
                 StdOut = string.Empty,
@@ -387,7 +414,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             }
             catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is InvalidOperationException)
             {
-                InternalLogger.Debug($"PythonProcessRunner: writing stdin did not complete: {ex.Message}");
+                InternalLogger.Debug($"ToolProcessRunner: writing stdin did not complete: {ex.Message}");
             }
         }
 
@@ -402,7 +429,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             }
             catch (Exception ex)
             {
-                InternalLogger.Debug($"PythonProcessRunner: reading the process output stopped: {ex.Message}");
+                InternalLogger.Debug($"ToolProcessRunner: reading the process output stopped: {ex.Message}");
             }
         }
 

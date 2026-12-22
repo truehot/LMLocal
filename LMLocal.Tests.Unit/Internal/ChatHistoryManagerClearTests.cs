@@ -26,7 +26,7 @@ namespace LMLocal.Tests.Unit
         private static void SetupCompletedPersistence(Mock<IChatPersistenceService> mockPersistence)
         {
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
         }
 
@@ -56,6 +56,7 @@ namespace LMLocal.Tests.Unit
             mockPersistence.Verify(
                 p => p.StartSessionWithMessagesAsync(
                     It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 2),
+                    true,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
         }
@@ -106,8 +107,8 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
-                .Callback<IReadOnlyList<ChatMessage>, CancellationToken>((messages, _) => written = messages)
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<IReadOnlyList<ChatMessage>, bool, CancellationToken>((messages, _, __) => written = messages)
                 .Returns(gate.Task);
 
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());
@@ -142,7 +143,7 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(gate.Task);
 
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());
@@ -195,6 +196,7 @@ namespace LMLocal.Tests.Unit
                         m.Count == 2
                         && (string)m[0].Content == "summary prompt"
                         && (string)m[1].Content == "summary response"),
+                    true,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
             mockPersistence.Verify(
@@ -203,6 +205,41 @@ namespace LMLocal.Tests.Unit
             mockPersistence.Verify(
                 p => p.SaveMessagesAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<CancellationToken>()),
                 Times.Never);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ConsolidateLastExchangeAsync_IsTheSameChat_OnlyWhenAnExchangeIsCarriedOver(bool answered)
+        {
+            var mockPersistence = new Mock<IChatPersistenceService>();
+            SetupCompletedPersistence(mockPersistence);
+
+            var manager = new ChatHistoryManager(CreateSettingsMock().Object, mockPersistence.Object, new ProviderPolicy());
+            manager.AddUserMessage("prompt");
+            if (answered)
+                manager.AddAssistantMessage("answer");
+
+            await manager.ConsolidateLastExchangeAsync();
+
+            mockPersistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), answered, It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Test]
+        public async Task MoveLastExchangeToNewSessionAsync_WithNothingToCarryOver_StartsAnotherChat()
+        {
+            var mockPersistence = new Mock<IChatPersistenceService>();
+            SetupCompletedPersistence(mockPersistence);
+
+            var manager = new ChatHistoryManager(CreateSettingsMock().Object, mockPersistence.Object, new ProviderPolicy());
+            manager.AddUserMessage("not answered");
+
+            await manager.MoveLastExchangeToNewSessionAsync();
+
+            mockPersistence.Verify(
+                p => p.StartSessionWithMessagesAsync(It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 0), false, It.IsAny<CancellationToken>()),
+                Times.Once);
         }
 
         [Test]
@@ -224,6 +261,7 @@ namespace LMLocal.Tests.Unit
             mockPersistence.Verify(
                 p => p.StartSessionWithMessagesAsync(
                     It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 0),
+                    false,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
         }
@@ -236,7 +274,7 @@ namespace LMLocal.Tests.Unit
 
             var mockPersistence = new Mock<IChatPersistenceService>();
             mockPersistence
-                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(gate.Task);
 
             var manager = new ChatHistoryManager(mockSettings.Object, mockPersistence.Object, new ProviderPolicy());

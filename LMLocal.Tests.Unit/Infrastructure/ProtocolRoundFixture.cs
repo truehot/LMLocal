@@ -92,7 +92,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             var persistence = new Mock<IChatPersistenceService>();
             persistence.Setup(p => p.SaveLastMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             persistence.Setup(p => p.SaveMessagesAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-            persistence.Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            persistence.Setup(p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
             History = new ChatHistoryManager(settingsManager.Object, persistence.Object, new ProviderPolicy());
 

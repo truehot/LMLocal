@@ -43,6 +43,9 @@ namespace LMLocal.Application.SubAgents
         /// </summary>
         internal const bool DefaultLoopRecoveryEnabled = true;
 
+        /// <summary>Characters of the first line of a repeating block kept in the log: the interrupted answer is stored nowhere else.</summary>
+        internal const int RepeatedAnswerLogLineLimit = 200;
+
         private readonly ISettingsManager _settingsManager;
         private readonly IFileSystem _fileSystem;
         private readonly IStreamingRoundService _roundService;
@@ -145,6 +148,21 @@ namespace LMLocal.Application.SubAgents
                         UsageOutcome.Cancelled, SubAgentFailureKind.Cancelled);
             }
 
+            SubAgentsRunResponse FailRepeatedAnswer(
+                SubAgentsRunResponse repeated,
+                SubAgentRunRequest repeatedRequest,
+                RepeatedAnswerDetector detector,
+                int? round)
+            {
+                InternalLogger.Warn(
+                    $"SubAgentsService: run '{repeated.RunId}' repeated its answer; the block starts with: "
+                    + PromptText.Truncate(detector.FirstLine, RepeatedAnswerLogLineLimit));
+
+                return FailRun(
+                    repeated, repeatedRequest, DescribeRepeatedAnswer(repeatedRequest, detector.BlockLines, round), round,
+                    UsageOutcome.Error, SubAgentFailureKind.Agent);
+            }
+
             try
             {
                 if (request == null)
@@ -222,6 +240,9 @@ namespace LMLocal.Application.SubAgents
                         lastRound = round;
                         overallCts.Token.ThrowIfCancellationRequested();
 
+                        var repeatDetector = new RepeatedAnswerDetector();
+                        var roundCts = CancellationTokenSource.CreateLinkedTokenSource(overallCts.Token);
+
                         var roundRequest = new StreamRoundRequest
                         {
                             History = history,
@@ -236,7 +257,7 @@ namespace LMLocal.Application.SubAgents
                             MaxOutputTokens = request.MaxTokens,
                             Provider = provider,
                             Tools = finalAnswerRound ? NoTools : tools,
-                            OnChunk = tokenReporter.IsEnabled ? ReportTokens(tokenReporter) : null
+                            OnChunk = HandleChunk(tokenReporter, repeatDetector, roundCts)
                         };
 
                         promptForRound = null;
@@ -246,10 +267,11 @@ namespace LMLocal.Application.SubAgents
                         StreamRoundResult roundResult = null;
                         try
                         {
-                            roundResult = await _roundService.RunAsync(roundRequest, overallCts.Token).ConfigureAwait(false);
+                            roundResult = await _roundService.RunAsync(roundRequest, roundCts.Token).ConfigureAwait(false);
                         }
                         finally
                         {
+                            roundCts.Dispose();
                             tokenReporter.EndRound(roundResult?.Stream?.TokenUsage?.CompletionTokens);
                         }
 
@@ -267,6 +289,11 @@ namespace LMLocal.Application.SubAgents
                             return FailRun(
                                 response, request, DescribeTimeout(request, round), round,
                                 UsageOutcome.Timeout, SubAgentFailureKind.Timeout);
+                        }
+
+                        if (repeatDetector.Fired && streamResult?.WasCancelled == true)
+                        {
+                            return FailRepeatedAnswer(response, request, repeatDetector, round);
                         }
 
                         switch (roundResult.Outcome)
@@ -444,12 +471,22 @@ namespace LMLocal.Application.SubAgents
             }
         }
 
-        /// <summary>Forwards the token stats of a round to the call's progress sink for the status bar.</summary>
-        private static Func<TextStreamChunk, TokenGenerationStats, Task> ReportTokens(SubAgentTokenReporter reporter)
+        /// <summary>
+        /// Forwards the token stats of a round to the call's progress sink and cancels the round when its answer starts
+        /// repeating itself.
+        /// </summary>
+        private static Func<TextStreamChunk, TokenGenerationStats, Task> HandleChunk(
+            SubAgentTokenReporter reporter,
+            RepeatedAnswerDetector detector,
+            CancellationTokenSource roundCts)
         {
             return (chunk, stats) =>
             {
                 reporter.Report(stats);
+
+                if (chunk != null && chunk.Kind == ChunkKind.Content && detector.Add(chunk.Text))
+                    roundCts.Cancel();
+
                 return Task.CompletedTask;
             };
         }
@@ -599,6 +636,18 @@ namespace LMLocal.Application.SubAgents
 
         private static string DescribeUnexpectedCancel(SubAgentRunRequest request, int round)
             => $"SubAgent stream ended as cancelled without a stop request (round {round + 1}/{EffectiveMaxRounds(request)}).";
+
+        // Keep the reason and the numbers inside the first ~100 chars: the UI truncates tool errors at 120.
+        private static string DescribeRepeatedAnswer(SubAgentRunRequest request, int blockLines, int? round)
+        {
+            var text = "SubAgent stopped: its answer kept repeating "
+                + (blockLines > 1 ? $"the same {blockLines} lines" : "the same line");
+
+            if (round.HasValue)
+                text += $" (round {round.Value + 1}/{EffectiveMaxRounds(request)})";
+
+            return text + ". Ask for fewer results or a narrower search and retry.";
+        }
 
         private static string DescribeTimeout(SubAgentRunRequest request, int? round)
         {

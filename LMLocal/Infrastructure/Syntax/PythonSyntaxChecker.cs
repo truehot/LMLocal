@@ -40,16 +40,16 @@ namespace LMLocal.Infrastructure.Syntax
         private static int _missingInterpreterWarned;
 
         private readonly IPythonExecutableLocator _locator;
-        private readonly IPythonProcessRunner _runner;
+        private readonly IToolProcessRunner _runner;
 
         /// <summary>
         /// Both dependencies are optional so the factory can create the checker without DI; the shared locator searches once
         /// per VS session.
         /// </summary>
-        internal PythonSyntaxChecker(IPythonExecutableLocator locator = null, IPythonProcessRunner runner = null)
+        internal PythonSyntaxChecker(IPythonExecutableLocator locator = null, IToolProcessRunner runner = null)
         {
             _locator = locator ?? PythonExecutableLocator.Shared;
-            _runner = runner ?? new PythonProcessRunner();
+            _runner = runner ?? new ToolProcessRunner();
         }
 
         public bool IsSyntaxValid(string sourceCode, out List<SyntaxError> errors)
@@ -67,7 +67,7 @@ namespace LMLocal.Infrastructure.Syntax
                 return true;
             }
 
-            PythonProcessResult result;
+            ToolProcessResult result;
             try
             {
                 result = _runner.RunSync(python, CheckArguments, System.IO.Path.GetTempPath(), CheckTimeout, StripBom(sourceCode));

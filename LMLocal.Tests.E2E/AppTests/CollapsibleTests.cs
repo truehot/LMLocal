@@ -75,10 +75,13 @@ public class CollapsibleTests : AppTestBase
 
         var finalText = await Page.Locator("[data-element=\"final-response\"]").TextContentAsync();
         // The final response should contain non-empty content transferred from the last step
-        Assert.That(finalText, Is.Not.Empty,
-            "Final response should contain text content");
-        Assert.That(finalText, Has.Length.GreaterThan(5),
-            "Final response should have meaningful content");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(finalText, Is.Not.Empty,
+                "Final response should contain text content");
+            Assert.That(finalText, Has.Length.GreaterThan(5),
+                "Final response should have meaningful content");
+        }
     }
 
     [Test]
@@ -146,10 +149,13 @@ public class CollapsibleTests : AppTestBase
         await Expect(title).ToBeVisibleAsync(new() { Timeout = 2000 });
 
         var titleText = await title.TextContentAsync();
-        Assert.That(titleText, Does.Contain("Completed"),
-            "Collapsible title should say 'Completed' after finalization");
-        Assert.That(titleText, Does.Contain("step"),
-            "Collapsible title should mention step count");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(titleText, Does.Contain("Completed"),
+                "Collapsible title should say 'Completed' after finalization");
+            Assert.That(titleText, Does.Contain("step"),
+                "Collapsible title should mention step count");
+        }
     }
 
     [Test]

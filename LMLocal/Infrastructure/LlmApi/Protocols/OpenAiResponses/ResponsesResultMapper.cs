@@ -53,8 +53,7 @@ namespace LMLocal.Infrastructure.LlmApi.Protocols.OpenAiResponses
         /// <summary>Reads the token counts of the answer; null when the object carries no usage.</summary>
         public static TokenUsageMetadata ReadUsage(JObject response)
         {
-            var usage = response?["usage"] as JObject;
-            if (usage == null)
+            if (!(response?["usage"] is JObject usage))
                 return null;
 
             return new TokenUsageMetadata

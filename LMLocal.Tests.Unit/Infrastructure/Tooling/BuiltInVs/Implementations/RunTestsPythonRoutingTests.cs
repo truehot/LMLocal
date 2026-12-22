@@ -32,10 +32,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             string pyproj = _folder.CreateFile("app.pyproj", "<Project />");
             string testFile = _folder.CreateFile(Path.Combine("tests", "test_app.py"), "def test_ok(): pass\n");
 
-            string error;
-            PythonTestTarget dirTarget = RunTests.ResolvePythonTarget("tests", _folder.Path, out error);
-            PythonTestTarget pyprojTarget = RunTests.ResolvePythonTarget(pyproj, _folder.Path, out error);
-            PythonTestTarget fileTarget = RunTests.ResolvePythonTarget(testFile, _folder.Path, out error);
+            PythonTestTarget dirTarget = RunTests.ResolvePythonTarget("tests", _folder.Path, out _);
+            PythonTestTarget pyprojTarget = RunTests.ResolvePythonTarget(pyproj, _folder.Path, out _);
+            PythonTestTarget fileTarget = RunTests.ResolvePythonTarget(testFile, _folder.Path, out _);
 
             Assert.Multiple(() =>
             {
@@ -52,8 +51,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             string pytestIni = _folder.CreateFile("pytest.ini", "[pytest]\n");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget("pytest.ini", _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget("pytest.ini", _folder.Path, out string error);
 
             Assert.That(error, Is.Null);
             Assert.That(target, Is.Not.Null);
@@ -66,8 +64,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _folder.CreateFile(Path.Combine("MyApp", "MyApp.csproj"), "<Project />");
             _folder.CreateFile(Path.Combine("MyApp", "Program.cs"), "class Program {}");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget("MyApp", _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget("MyApp", _folder.Path, out string error);
 
             Assert.That(error, Is.Null);
             Assert.That(target, Is.Null, "a .NET project folder without Python files must not be routed to Python");
@@ -78,8 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             _folder.CreateFile(Path.Combine("tests", "unit", "test_math.py"), "def test_add(): assert 1 + 1 == 2\n");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget("tests", _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget("tests", _folder.Path, out string error);
 
             Assert.That(error, Is.Null);
             Assert.That(target, Is.Not.Null);
@@ -93,8 +89,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             _folder.CreateFile("test_root.py", "def test_ok(): pass\n");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget(".", _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget(".", _folder.Path, out string error);
 
             Assert.That(error, Is.Null);
             Assert.That(target, Is.Not.Null);
@@ -107,8 +102,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             string testFile = _folder.CreateFile(Path.Combine("tests", "test_app.py"), "import unittest\n");
             _folder.CreateFile(Path.Combine("tests", "sub", "test_app.py"), "import unittest\n");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget(testFile, _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget(testFile, _folder.Path, out string error);
 
             string expectedRelative = Path.Combine("tests", "test_app.py");
             Assert.Multiple(() =>
@@ -129,8 +123,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 "app.pyproj",
                 "<Project><PropertyGroup><UnitTestRootDirectory>tests</UnitTestRootDirectory><UnitTestPattern>*_test.py</UnitTestPattern></PropertyGroup></Project>");
 
-            string error;
-            PythonTestTarget target = RunTests.ResolvePythonTarget(pyproj, _folder.Path, out error);
+            PythonTestTarget target = RunTests.ResolvePythonTarget(pyproj, _folder.Path, out string error);
 
             Assert.That(error, Is.Null);
             Assert.That(target.StartDirectory, Is.EqualTo("tests"));

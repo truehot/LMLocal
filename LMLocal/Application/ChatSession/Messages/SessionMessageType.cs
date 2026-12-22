@@ -69,7 +69,10 @@
         /// <summary>The solution changed, so the project instruction file may be another one; sent outside a session.</summary>
         ProjectInstructionsChanged,
 
-        /// <summary>A solution was opened or closed and the conversation of the previous one is over; sent outside a session.</summary>
-        SolutionChanged
+        /// <summary>A solution was opened or closed; sent outside a session.</summary>
+        SolutionChanged,
+
+        /// <summary>The chat on screen was started in another solution than the one that is open now, so the prompt was not sent.</summary>
+        ChatOfAnotherSolution
     }
 }

@@ -173,8 +173,11 @@ public class AutocompletionsTests : AppTestBase
 
         // Verify that the mock received the test completion call
         var capturedParams = await Page.EvaluateAsync<string>("window.__capturedTestParams || null");
-        Assert.That(capturedParams, Is.Not.Null, "TestCompletionAsync should have been called");
-        Assert.That(capturedParams, Does.Contain("\"modelId\":\"test-model-1\""));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(capturedParams, Is.Not.Null, "TestCompletionAsync should have been called");
+            Assert.That(capturedParams, Does.Contain("\"modelId\":\"test-model-1\""));
+        }
     }
 
     [Test]
@@ -490,8 +493,11 @@ public class AutocompletionsTests : AppTestBase
 
         // Verify that the bridge was called with the config
         var captured = await Page.EvaluateAsync<string>("window.__capturedUpdateConfig || null");
-        Assert.That(captured, Is.Not.Null, "UpdateConfigAsync should have been called");
-        Assert.That(captured, Does.Contain("\"enabled\":false"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(captured, Is.Not.Null, "UpdateConfigAsync should have been called");
+            Assert.That(captured, Does.Contain("\"enabled\":false"));
+        }
     }
 
     [Test]
@@ -671,9 +677,12 @@ public class AutocompletionsTests : AppTestBase
         var optionTexts = await Page.EvaluateAsync<string>(
             "() => Array.from(document.getElementById('autocompletions-provider-select').options).map(o => o.textContent).join('|')");
 
-        Assert.That(optionTexts, Does.Contain("LM Studio"));
-        Assert.That(optionTexts, Does.Contain("Work Proxy"));
-        Assert.That(optionTexts, Does.Not.Contain("OpenAI compatible"), "Provider without customBaseUrl must be hidden");
-        Assert.That(optionTexts, Does.Not.Contain("No Url Custom"), "Custom provider with blank customBaseUrl must be hidden");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(optionTexts, Does.Contain("LM Studio"));
+            Assert.That(optionTexts, Does.Contain("Work Proxy"));
+            Assert.That(optionTexts, Does.Not.Contain("OpenAI compatible"), "Provider without customBaseUrl must be hidden");
+            Assert.That(optionTexts, Does.Not.Contain("No Url Custom"), "Custom provider with blank customBaseUrl must be hidden");
+        }
     }
 }

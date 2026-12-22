@@ -16,8 +16,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         [TestCase("feature/fix-1")]
         public void Validate_AcceptsSupportedRevisions(string revision)
         {
-            string error;
-            Assert.That(GitRevision.Validate(revision, out error), Is.EqualTo(revision));
+            Assert.That(GitRevision.Validate(revision, out string error), Is.EqualTo(revision));
             Assert.That(error, Is.Null);
         }
 
@@ -27,16 +26,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git
         [TestCase("bad name")]
         public void Validate_RejectsUnsafeRevisions(string revision)
         {
-            string error;
-            Assert.That(GitRevision.Validate(revision, out error), Is.Null);
+            Assert.That(GitRevision.Validate(revision, out string error), Is.Null);
             Assert.That(error, Is.Not.Null);
         }
 
         [Test]
         public void Validate_RejectsTooLongRevision()
         {
-            string error;
-            Assert.That(GitRevision.Validate(new string('a', 201), out error), Is.Null);
+            Assert.That(GitRevision.Validate(new string('a', 201), out string error), Is.Null);
             Assert.That(error, Does.Contain("too long"));
         }
 

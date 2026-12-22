@@ -105,6 +105,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 Is.EqualTo("Line 300 is not inside a declaration of 'Name': the nearest one was taken."));
         }
 
+        [TestCase(@"Src\Models\Foo.cs", true)]
+        [TestCase(@"Src\Models\Foo.CS", true)]
+        [TestCase(@"Fixtures\reader-ranges-fixture.md", false)]
+        [TestCase(@"Resources\js\app.js", false)]
+        [TestCase(@"LMLocal.csproj", false)]
+        [TestCase("", false)]
+        [TestCase(null, false)]
+        public void IsCSharpSourceFile_AcceptsOnlyCsExtension(string filePath, bool expected)
+        {
+            Assert.That(GetSymbolInfo.IsCSharpSourceFile(filePath), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void BuildIgnoredNonCSharpFileNote_NamesThePathAndExplainsFallback()
+        {
+            string note = GetSymbolInfo.BuildIgnoredNonCSharpFileNote(@"Fixtures\reader-ranges-fixture.md");
+
+            Assert.That(note, Is.EqualTo(
+                @"Ignored file_path 'Fixtures\reader-ranges-fixture.md' because it is not a C# source file (.cs); searched the whole solution instead."));
+        }
+
         // ---- schema ----------------------------------------------------------------------
 
         [Test]

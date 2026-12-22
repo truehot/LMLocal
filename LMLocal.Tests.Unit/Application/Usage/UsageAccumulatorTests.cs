@@ -146,11 +146,9 @@ namespace LMLocal.Tests.Unit.Application.Usage
         [Test]
         public void MapSessionTerminal_CompletedRequest_IsOk()
         {
-            UsageOutcome outcome;
-            string error;
-
             UsageOutcomeMapper.MapSessionTerminal(
-                ChatSessionState.CompactingHistory, new List<StreamCompletionResult>(), null, null, out outcome, out error);
+                ChatSessionState.CompactingHistory, new List<StreamCompletionResult>(), null, null,
+                out UsageOutcome outcome, out string error);
 
             Assert.That(outcome, Is.EqualTo(UsageOutcome.Ok));
             Assert.That(error, Is.Null);
@@ -159,11 +157,9 @@ namespace LMLocal.Tests.Unit.Application.Usage
         [Test]
         public void MapSessionTerminal_UserStop_IsCancelled()
         {
-            UsageOutcome outcome;
-            string error;
-
             UsageOutcomeMapper.MapSessionTerminal(
-                ChatSessionState.Cancelled, new List<StreamCompletionResult>(), null, null, out outcome, out error);
+                ChatSessionState.Cancelled, new List<StreamCompletionResult>(), null, null,
+                out UsageOutcome outcome, out _);
 
             Assert.That(outcome, Is.EqualTo(UsageOutcome.Cancelled));
         }
@@ -172,11 +168,9 @@ namespace LMLocal.Tests.Unit.Application.Usage
         public void MapSessionTerminal_LengthStop_IsIncomplete()
         {
             var last = new StreamCompletionResult { FinishReason = "length", ErrorMessage = "length limit reached" };
-            UsageOutcome outcome;
-            string error;
-
             UsageOutcomeMapper.MapSessionTerminal(
-                ChatSessionState.Error, new[] { last }, null, last.ErrorMessage, out outcome, out error);
+                ChatSessionState.Error, new[] { last }, null, last.ErrorMessage,
+                out UsageOutcome outcome, out string error);
 
             Assert.That(outcome, Is.EqualTo(UsageOutcome.Incomplete));
             Assert.That(error, Is.EqualTo("length limit reached"));
@@ -186,11 +180,9 @@ namespace LMLocal.Tests.Unit.Application.Usage
         public void MapSessionTerminal_Failure_KeepsTheFirstLineOfTheError()
         {
             var exception = new InvalidOperationException("first line\r\nsecond line");
-            UsageOutcome outcome;
-            string error;
-
             UsageOutcomeMapper.MapSessionTerminal(
-                ChatSessionState.Error, new List<StreamCompletionResult>(), exception, null, out outcome, out error);
+                ChatSessionState.Error, new List<StreamCompletionResult>(), exception, null,
+                out UsageOutcome outcome, out string error);
 
             Assert.That(outcome, Is.EqualTo(UsageOutcome.Error));
             Assert.That(error, Is.EqualTo("first line"));

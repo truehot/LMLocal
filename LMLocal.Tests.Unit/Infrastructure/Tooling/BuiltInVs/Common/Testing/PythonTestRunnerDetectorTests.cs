@@ -16,14 +16,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
     public class PythonTestRunnerDetectorTests
     {
         private TempFolder _folder;
-        private FakePythonProcessRunner _runner;
+        private FakeToolProcessRunner _runner;
         private string _pythonPath;
 
         [SetUp]
         public void SetUp()
         {
             _folder = new TempFolder();
-            _runner = new FakePythonProcessRunner();
+            _runner = new FakeToolProcessRunner();
 
             // Created once: the probe cache key includes the write time of the interpreter.
             _pythonPath = _folder.CreateFile(Path.Combine("Python313", "python.exe"));
@@ -66,7 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
                 "<Project><PropertyGroup><TestFramework>SomethingElse</TestFramework></PropertyGroup></Project>");
 
             var detector = new PythonTestRunnerDetector(_runner);
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0 };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0 };
 
             Assert.That(Detect(detector, pyproj), Is.EqualTo(PythonTestRunnerKind.Pytest));
             Assert.That(_runner.Invocations.Count, Is.EqualTo(1));
@@ -86,7 +86,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         [Test]
         public void DetectAsync_ImportProbeSucceeds_ReturnsPytest()
         {
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 0 };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 0 };
 
             var detector = new PythonTestRunnerDetector(_runner);
 
@@ -99,7 +99,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         [Test]
         public void DetectAsync_ImportProbeFails_ReturnsUnittest()
         {
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 1 };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 1 };
 
             var detector = new PythonTestRunnerDetector(_runner);
 
@@ -109,7 +109,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
         [Test]
         public void DetectAsync_SecondCallOfTheSameInterpreter_UsesTheCache()
         {
-            _runner.Handler = invocation => new PythonProcessResult { ExitCode = 1 };
+            _runner.Handler = invocation => new ToolProcessResult { ExitCode = 1 };
 
             var detector = new PythonTestRunnerDetector(_runner);
 
@@ -141,8 +141,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             {
                 calls++;
                 return calls == 1
-                    ? new PythonProcessResult { Cancelled = true, ExitCode = -1 }
-                    : new PythonProcessResult { ExitCode = 0 };
+                    ? new ToolProcessResult { Cancelled = true, ExitCode = -1 }
+                    : new ToolProcessResult { ExitCode = 0 };
             };
 
             var detector = new PythonTestRunnerDetector(_runner);
@@ -160,8 +160,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             {
                 calls++;
                 return calls == 1
-                    ? new PythonProcessResult { TimedOut = true, ExitCode = -1 }
-                    : new PythonProcessResult { ExitCode = 0 };
+                    ? new ToolProcessResult { TimedOut = true, ExitCode = -1 }
+                    : new ToolProcessResult { ExitCode = 0 };
             };
 
             var detector = new PythonTestRunnerDetector(_runner);
@@ -177,9 +177,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             string pyproj = _folder.CreateFile("app.pyproj",
                 "<Project><PropertyGroup><UnitTestRootDirectory>tests</UnitTestRootDirectory><UnitTestPattern>*_test.py</UnitTestPattern></PropertyGroup></Project>");
 
-            string rootDir;
-            string pattern;
-            PythonTestRunnerDetector.ReadProjectUnittestSettings(pyproj, out rootDir, out pattern);
+            PythonTestRunnerDetector.ReadProjectUnittestSettings(pyproj, out string rootDir, out string pattern);
 
             Assert.That(rootDir, Is.EqualTo("tests"));
             Assert.That(pattern, Is.EqualTo("*_test.py"));

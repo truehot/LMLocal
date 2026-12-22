@@ -155,6 +155,9 @@ namespace LMLocal.Tests.Unit
             public Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey) => Task.FromResult(new List<ChatSessionSummary>());
             public Task<List<ChatMessage>> LoadSessionByIdAsync(string sessionId) => Task.FromResult(new List<ChatMessage>());
             public Task ClearAndSaveMessagesAsync(IEnumerable<ChatMessage> messages) => Task.CompletedTask;
+            public bool KeepsChatInOpenSolution() => false;
+            public bool BelongsToAnotherSolution() => false;
+            public Task EnsureSessionSavedAsync() => Task.CompletedTask;
 
             public System.Guid? CurrentSessionId => null;
 

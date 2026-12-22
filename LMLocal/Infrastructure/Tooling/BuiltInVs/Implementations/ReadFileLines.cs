@@ -458,13 +458,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             if (endLine < startLine)
             {
-                long countedEnd = (long)startLine + endLine - 1;
-                string hint = countedEnd <= int.MaxValue
-                    ? $"to read {endLine} lines from line {startLine}, pass end_line {countedEnd}, or omit end_line."
-                    : $"omit end_line to read from line {startLine}.";
                 return (null, 0, null,
-                    $"end_line must be greater than or equal to start_line (got start_line {startLine}, end_line {endLine}). " +
-                    $"end_line is the last line number to read, not a line count: {hint}");
+                    $"Invalid line range: start_line ({startLine}) > end_line ({endLine}). " +
+                    "Verify start_line and end_line (end_line is the last line number, not a count).");
             }
 
             return (filePath, startLine, endLine, null);

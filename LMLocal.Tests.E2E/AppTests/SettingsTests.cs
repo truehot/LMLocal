@@ -682,6 +682,66 @@ public class SettingsTests : AppTestBase
 
     [Test]
     [Category("Settings")]
+    public async Task KeepChatOnSolutionChange_OffByDefault_AndDisabledWithoutChatLogging()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var logging = Page.Locator("#settings-dialog input[data-setting='EnableChatLogging']");
+        var keepChat = Page.Locator("#settings-dialog input[data-setting='KeepChatOnSolutionChange']");
+
+        await Expect(keepChat).Not.ToBeCheckedAsync();
+
+        if (!await logging.IsCheckedAsync()) await logging.ClickAsync();
+        await Expect(keepChat).ToBeEnabledAsync();
+
+        await logging.ClickAsync();
+        await Expect(keepChat).ToBeDisabledAsync();
+        await Expect(Page.Locator("#settings-dialog .settings-sub.is-disabled").Locator("input[data-setting='KeepChatOnSolutionChange']"))
+            .ToHaveCountAsync(1);
+
+        await logging.ClickAsync();
+        await Expect(keepChat).ToBeEnabledAsync();
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task KeepChatOnSolutionChange_KeepsValueWhenChatLoggingIsOff()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20 }); } }");
+        await CaptureSettingsAsync();
+        await OpenSettingsDialogAsync();
+        await SelectSettingsTabAsync("chat");
+
+        var logging = Page.Locator("#settings-dialog input[data-setting='EnableChatLogging']");
+        var keepChat = Page.Locator("#settings-dialog input[data-setting='KeepChatOnSolutionChange']");
+
+        if (!await logging.IsCheckedAsync()) await logging.ClickAsync();
+        await Expect(keepChat).ToBeEnabledAsync();
+        if (!await keepChat.IsCheckedAsync()) await keepChat.ClickAsync();
+        await Expect(keepChat).ToBeCheckedAsync();
+
+        if (await logging.IsCheckedAsync()) await logging.ClickAsync();
+        await Expect(keepChat).ToBeDisabledAsync();
+        await Expect(keepChat).ToBeCheckedAsync();
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(Page.Locator("#settings-dialog")).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var saved = await ReadCapturedSettingsAsync();
+        Assert.That(saved.GetProperty("KeepChatOnSolutionChange").GetBoolean(), Is.True,
+            "the keep-chat flag keeps its value while chat history is off");
+    }
+
+    [Test]
+    [Category("Settings")]
     public async Task Save_InvalidFieldOnHiddenTab_SwitchesToItsTab()
     {
         await GotoWithMockAsync("webview-mock.js");

@@ -50,9 +50,34 @@ namespace LMLocal.Infrastructure.Persistence
         private string _currentFilePath;
 
         /// <summary>
+        /// Folder key of the solution the current session was started in; null while a new chat has no message yet.
+        /// </summary>
+        private string _currentSessionSolutionKey;
+
+        /// <summary>
+        /// Solution path that the session_start line of the current session records; remembered with the folder key, so a later message cannot change it.
+        /// </summary>
+        private string _currentSessionSolutionPath;
+
+        /// <summary>
+        /// True when the messages of the current session are not on disk: its file could not be opened, a write failed, or messages arrived while chat logging was off.
+        /// </summary>
+        private bool _sessionUnsaved;
+
+        /// <summary>
         /// Id of the session currently being written or loaded (the live session). Read-only.
         /// </summary>
         public Guid? CurrentSessionId => _currentSessionId;
+
+        /// <summary>
+        /// Folder key of the solution the current session was started in; null while a new chat has no message yet.
+        /// </summary>
+        public string CurrentSessionSolutionKey => _currentSessionSolutionKey;
+
+        /// <summary>
+        /// True when the chat on screen is not on disk (its file could not be opened, a write failed, or messages arrived while chat logging was off), so nothing is written until the whole chat is started again; always false while chat logging is off.
+        /// </summary>
+        public bool IsSessionUnsaved => _sessionUnsaved && _settingsManager?.Current?.EnableChatLogging == true;
 
         /// <summary>
         /// Solution open in Visual Studio: the folder its sessions are stored in and the name and path a session of it records; null when no solution is open.
@@ -157,13 +182,23 @@ namespace LMLocal.Infrastructure.Persistence
             if (message == null)
                 return;
 
-            if (_settingsManager?.Current?.EnableChatLogging != true)
-                return;
-
             await _writeSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             try
             {
+                RememberSessionSolution();
+
+                if (_settingsManager?.Current?.EnableChatLogging != true)
+                {
+                    if (!_hourlyLayout)
+                        _sessionUnsaved = true;
+
+                    return;
+                }
+
+                if (_sessionUnsaved)
+                    return;
+
                 await AppendMessagesAsync(new[] { message }, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -172,6 +207,8 @@ namespace LMLocal.Infrastructure.Persistence
 
                 if (_hourlyLayout)
                     await TryFallbackSaveAsync(message, _currentSessionId, cancellationToken).ConfigureAwait(false);
+                else
+                    _sessionUnsaved = true;
             }
             finally
             {
@@ -189,13 +226,26 @@ namespace LMLocal.Infrastructure.Persistence
 
             var list = messages.Where(m => m != null).ToList();
 
-            if (_settingsManager?.Current?.EnableChatLogging != true || list.Count == 0)
+            if (list.Count == 0)
                 return;
 
             await _writeSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             try
             {
+                RememberSessionSolution();
+
+                if (_settingsManager?.Current?.EnableChatLogging != true)
+                {
+                    if (!_hourlyLayout)
+                        _sessionUnsaved = true;
+
+                    return;
+                }
+
+                if (_sessionUnsaved)
+                    return;
+
                 await AppendMessagesAsync(list, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -206,6 +256,10 @@ namespace LMLocal.Infrastructure.Persistence
                 {
                     foreach (var message in list)
                         await TryFallbackSaveAsync(message, _currentSessionId, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    _sessionUnsaved = true;
                 }
             }
             finally
@@ -225,6 +279,7 @@ namespace LMLocal.Infrastructure.Persistence
             {
                 CloseCurrentFile();
                 _currentSessionId = Guid.NewGuid();
+                ForgetSessionSolution();
 
                 if (!_hourlyLayout || _settingsManager?.Current?.EnableChatLogging != true)
                     return;
@@ -243,32 +298,64 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Starts a new session and writes its session_start line together with the supplied messages as a single append, under one semaphore acquisition and one session ID rotation.
+        /// Starts a new session and writes its session_start line together with the supplied messages as a single append, under one semaphore acquisition and one session ID rotation; with <paramref name="sameChat"/> a chat takes the next session in the folder it was started in, including a chat started without a solution, even while another solution or none is open, and even when no message is left; a chat that is not on disk goes into the open solution instead.
         /// </summary>
-        public async Task<bool> StartSessionWithMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default)
+        public async Task<bool> StartSessionWithMessagesAsync(IReadOnlyList<ChatMessage> messages, bool sameChat = false, CancellationToken cancellationToken = default)
+        {
+            return await StartSessionCoreAsync(messages, sameChat, null, cancellationToken).ConfigureAwait(false) == true;
+        }
+
+        /// <summary>
+        /// Starts a new session with a copy of messages read for the solution <paramref name="solutionKey"/>; false, with the current session left as it is, when that solution is no longer the open one.
+        /// </summary>
+        public async Task<bool> TryStartCopyAsync(IReadOnlyList<ChatMessage> messages, string solutionKey, CancellationToken cancellationToken = default)
+        {
+            return await StartSessionCoreAsync(messages, false, solutionKey, cancellationToken).ConfigureAwait(false) != null;
+        }
+
+        /// <summary>
+        /// Starts a new session: true when it was written, false when it was not (chat logging is off or the file failed), and null, with nothing changed, when <paramref name="expectedSolutionKey"/> is given and another solution is open.
+        /// </summary>
+        private async Task<bool?> StartSessionCoreAsync(IReadOnlyList<ChatMessage> messages, bool sameChat, string expectedSolutionKey, CancellationToken cancellationToken)
         {
             var validMessages = messages?.Where(message => message != null).ToList() ?? new List<ChatMessage>();
-
-            Guid previousSessionId;
-            string previousFilePath;
 
             await _writeSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             try
             {
-                previousSessionId = _currentSessionId;
-                previousFilePath = _currentFilePath;
+                string previousKey = _currentSessionSolutionKey;
+                string previousPath = _currentSessionSolutionPath;
+                string openPath = CurrentSolutionPath();
+                string openKey = CurrentSolutionKey;
+                bool movesToOpenSolution = _sessionUnsaved && openKey != ChatLogConstants.NoSolutionKey;
+                bool sameChatFolder = sameChat && previousKey != null && !movesToOpenSolution;
+
+                // Checked under the semaphore: the solution may change while this call waits for an earlier write.
+                if (expectedSolutionKey != null && !string.Equals(openKey, expectedSolutionKey, StringComparison.OrdinalIgnoreCase))
+                    return null;
 
                 CloseCurrentFile();
                 _currentSessionId = Guid.NewGuid();
 
+                bool hasMessages = validMessages.Count > 0;
+                string sessionKey = sameChatFolder ? previousKey : hasMessages ? openKey : null;
+                string sessionPath = sameChatFolder ? previousPath : hasMessages ? openPath : null;
+
+                _currentSessionSolutionKey = sessionKey;
+                _currentSessionSolutionPath = sessionPath;
+                _sessionUnsaved = false;
+
                 if (_settingsManager?.Current?.EnableChatLogging != true)
+                {
+                    _sessionUnsaved = hasMessages && !_hourlyLayout;
                     return false;
+                }
 
                 DateTime utcNow = DateTime.UtcNow;
                 string sessionId = _currentSessionId.ToString();
 
-                if (validMessages.Count == 0 && !_hourlyLayout)
+                if (!hasMessages && !_hourlyLayout)
                     return true;
 
                 if (_hourlyLayout)
@@ -283,30 +370,41 @@ namespace LMLocal.Infrastructure.Persistence
                     return true;
                 }
 
-                string filePath = BuildSessionFilePath(_currentSessionId, utcNow);
+                string filePath = BuildSessionFilePath(_currentSessionId, utcNow, sessionKey);
                 ChatSessionFile file = ChatSessionFile.TryOpen(filePath, ex => InternalLogger.Error($"Failed to create the chat session file '{filePath}'", ex));
 
                 if (file == null)
                 {
-                    _currentSessionId = previousSessionId;
-                    _currentFilePath = previousFilePath;
+                    _sessionUnsaved = true;
                     return false;
                 }
 
+                _currentFile = file;
+                _currentFilePath = filePath;
+
                 var payload = new StringBuilder(validMessages.Count * 256 + 256);
-                payload.Append(ChatLogSerializer.BuildSessionStartMarker(sessionId, utcNow, CurrentSolutionPath(), CurrentVsKeyCore(), DefaultTabId));
+                payload.Append(ChatLogSerializer.BuildSessionStartMarker(sessionId, utcNow, sessionPath ?? string.Empty, CurrentVsKeyCore(), DefaultTabId));
 
                 foreach (var message in validMessages)
                     payload.Append(ChatLogSerializer.BuildMessageLine(message, sessionId, utcNow));
 
-                _currentFile = file;
-                _currentFilePath = filePath;
-                await WriteToSessionFileAsync(payload.ToString(), cancellationToken).ConfigureAwait(false);
-                return true;
+                if (await WriteToSessionFileAsync(payload.ToString(), cancellationToken).ConfigureAwait(false))
+                    return true;
+
+                CloseCurrentFile();
+                _sessionUnsaved = true;
+                return false;
             }
             catch (Exception ex)
             {
                 InternalLogger.Error("Failed to start chat session with messages", ex);
+
+                if (!_hourlyLayout)
+                {
+                    CloseCurrentFile();
+                    _sessionUnsaved = validMessages.Count > 0;
+                }
+
                 return false;
             }
             finally
@@ -351,16 +449,20 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Messages of one session file; with <paramref name="continueSession"/> the session is taken over under its own id, and another window holding the file gives no messages.
+        /// Messages of one session file; with <paramref name="continueSession"/> the session is taken over under its own id, and another window holding the file gives no messages. A file that cannot be read to its end gives none either, so a part of a chat is never taken for the whole.
         /// </summary>
         private async Task<List<ChatMessage>> LoadSessionFileAsync(string sessionId, string filePath, bool continueSession, CancellationToken cancellationToken)
         {
             var messages = new List<ChatMessage>();
+            string firstLine = null;
 
             try
             {
                 await _fileSystem.ReadLinesAsync(filePath, (lineNumber, line) =>
                 {
+                    if (firstLine == null)
+                        firstLine = line;
+
                     ChatMessage message = ParseMessageLine(line);
                     if (message != null)
                         messages.Add(message);
@@ -373,14 +475,14 @@ namespace LMLocal.Infrastructure.Persistence
             catch (Exception ex)
             {
                 InternalLogger.Error($"Error reading the chat session file '{filePath}'", ex);
-                return messages;
+                return new List<ChatMessage>();
             }
 
             if (!continueSession || !HasConversation(messages))
                 return messages;
 
             if (!Guid.TryParse(sessionId, out Guid parsed)
-                || !await TryContinueSessionAsync(parsed, filePath, cancellationToken).ConfigureAwait(false))
+                || !await TryContinueSessionAsync(parsed, filePath, ParseHeaderLine(firstLine), cancellationToken).ConfigureAwait(false))
             {
                 return new List<ChatMessage>();
             }
@@ -448,20 +550,7 @@ namespace LMLocal.Infrastructure.Persistence
                 return false;
             }
 
-            if (string.IsNullOrWhiteSpace(firstLine))
-                return false;
-
-            JObject obj;
-            try
-            {
-                obj = ChatLogSerializer.ParseLine(firstLine);
-            }
-            catch
-            {
-                return false;
-            }
-
-            ChatSessionInfo header = ChatLogSerializer.ParseSessionStart(obj);
+            ChatSessionInfo header = ParseHeaderLine(firstLine);
 
             if (header == null)
                 return false;
@@ -472,6 +561,24 @@ namespace LMLocal.Infrastructure.Persistence
             session.Created = header.Created;
 
             return true;
+        }
+
+        /// <summary>
+        /// The header a session_start line describes, or null when the line is not a readable one.
+        /// </summary>
+        private static ChatSessionInfo ParseHeaderLine(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                return null;
+
+            try
+            {
+                return ChatLogSerializer.ParseSessionStart(ChatLogSerializer.ParseLine(line));
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -749,7 +856,7 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Appends the messages to the open session file, creating it with its session_start line on the first write.
+        /// Appends the messages to the open session file, creating it with its session_start line on the first write; when they cannot be written, the session is unsaved.
         /// </summary>
         private async Task AppendMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
         {
@@ -770,30 +877,34 @@ namespace LMLocal.Infrastructure.Persistence
             ChatSessionFile file = await EnsureSessionFileAsync(utcNow, cancellationToken).ConfigureAwait(false);
 
             if (file == null)
+            {
+                _sessionUnsaved = true;
                 return;
+            }
 
             var payload = new StringBuilder(messages.Count * 256);
 
             foreach (var message in messages)
                 payload.Append(ChatLogSerializer.BuildMessageLine(message, sessionId, utcNow));
 
-            await WriteToSessionFileAsync(payload.ToString(), cancellationToken).ConfigureAwait(false);
+            if (!await WriteToSessionFileAsync(payload.ToString(), cancellationToken).ConfigureAwait(false))
+                _sessionUnsaved = true;
         }
 
         /// <summary>
-        /// Writes lines to the open session file; when the write fails the file is reopened and the lines are written once more, after a line break that ends whatever part of them did reach the file. A file that cannot be reopened is tried again by the next message.
+        /// Writes lines to the open session file; when the write fails the file is reopened and the lines are written once more, after a line break that ends whatever part of them did reach the file. False when the lines were not written.
         /// </summary>
-        private async Task WriteToSessionFileAsync(string lines, CancellationToken cancellationToken)
+        private async Task<bool> WriteToSessionFileAsync(string lines, CancellationToken cancellationToken)
         {
             ChatSessionFile file = _currentFile;
 
             if (file == null)
-                return;
+                return false;
 
             try
             {
                 await file.WriteLinesAsync(lines, cancellationToken).ConfigureAwait(false);
-                return;
+                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is UnauthorizedAccessException)
             {
@@ -806,19 +917,21 @@ namespace LMLocal.Infrastructure.Persistence
             ChatSessionFile reopened = ChatSessionFile.TryOpen(file.Path, ex => InternalLogger.Error($"Failed to reopen the chat session file '{file.Path}'", ex));
 
             if (reopened == null)
-                return;
+                return false;
 
             _currentFile = reopened;
 
             try
             {
                 await reopened.WriteLinesAsync(reopened.IsEmpty ? lines : Environment.NewLine + lines, cancellationToken).ConfigureAwait(false);
+                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is UnauthorizedAccessException)
             {
                 InternalLogger.Error($"Failed to write to the chat session file '{file.Path}' after reopening it; the lines are lost", ex);
                 reopened.Dispose();
                 _currentFile = null;
+                return false;
             }
         }
 
@@ -830,7 +943,7 @@ namespace LMLocal.Infrastructure.Persistence
             if (_currentFile != null)
                 return _currentFile;
 
-            string filePath = _currentFilePath ?? BuildSessionFilePath(_currentSessionId, utcNow);
+            string filePath = _currentFilePath ?? BuildSessionFilePath(_currentSessionId, utcNow, _currentSessionSolutionKey);
 
             ChatSessionFile file = ChatSessionFile.TryOpen(filePath, ex => InternalLogger.Error($"Failed to open the chat session file '{filePath}'", ex));
 
@@ -843,7 +956,7 @@ namespace LMLocal.Infrastructure.Persistence
             if (file.IsEmpty)
             {
                 await WriteToSessionFileAsync(ChatLogSerializer.BuildSessionStartMarker(
-                    _currentSessionId.ToString(), utcNow, CurrentSolutionPath(), CurrentVsKeyCore(), DefaultTabId), cancellationToken).ConfigureAwait(false);
+                    _currentSessionId.ToString(), utcNow, _currentSessionSolutionPath ?? CurrentSolutionPath(), CurrentVsKeyCore(), DefaultTabId), cancellationToken).ConfigureAwait(false);
             }
 
             return _currentFile;
@@ -862,9 +975,41 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
+        /// Remembers the open solution as the one the current session is started in, once, before its first message is written; called under the write semaphore, so a session change that is still waiting cannot forget it afterwards.
+        /// </summary>
+        private void RememberSessionSolution()
+        {
+            if (_currentSessionSolutionKey != null)
+                return;
+
+            _currentSessionSolutionKey = CurrentSolutionKey;
+            _currentSessionSolutionPath = CurrentSolutionPath();
+        }
+
+        /// <summary>
+        /// Forgets the solution of the current session and the failure of its file, so the next message starts over.
+        /// </summary>
+        private void ForgetSessionSolution()
+        {
+            _currentSessionSolutionKey = null;
+            _currentSessionSolutionPath = null;
+            _sessionUnsaved = false;
+        }
+
+        /// <summary>
+        /// Remembers the solution of a session file this window has just continued; it comes from the file, because another solution may have been opened while the file was read.
+        /// </summary>
+        private void AdoptContinuedSolution(string filePath, ChatSessionInfo header)
+        {
+            _currentSessionSolutionKey = SolutionKeyOf(filePath);
+            _currentSessionSolutionPath = header != null ? header.Solution ?? string.Empty : CurrentSolutionPath();
+            _sessionUnsaved = false;
+        }
+
+        /// <summary>
         /// Opens an existing session file at once and makes it the current one, so no other window can take it before this one writes; false when another window holds it.
         /// </summary>
-        private async Task<bool> TryContinueSessionAsync(Guid sessionId, string filePath, CancellationToken cancellationToken)
+        private async Task<bool> TryContinueSessionAsync(Guid sessionId, string filePath, ChatSessionInfo header, CancellationToken cancellationToken)
         {
             await _writeSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -873,6 +1018,7 @@ namespace LMLocal.Infrastructure.Persistence
                 if (_currentFile != null && string.Equals(_currentFile.Path, filePath, StringComparison.OrdinalIgnoreCase))
                 {
                     _currentSessionId = sessionId;
+                    AdoptContinuedSolution(filePath, header);
                     return true;
                 }
 
@@ -885,6 +1031,7 @@ namespace LMLocal.Infrastructure.Persistence
                 _currentSessionId = sessionId;
                 _currentFile = file;
                 _currentFilePath = filePath;
+                AdoptContinuedSolution(filePath, header);
                 return true;
             }
             finally
@@ -896,9 +1043,9 @@ namespace LMLocal.Infrastructure.Persistence
         /// <summary>
         /// Path of the session file: one folder per solution, one folder per month, the id as the name.
         /// </summary>
-        private string BuildSessionFilePath(Guid sessionId, DateTime utcNow)
+        private string BuildSessionFilePath(Guid sessionId, DateTime utcNow, string solutionKey)
         {
-            return Path.Combine(_chatHistoryDir, CurrentSolutionKey, utcNow.ToString("yyyyMM"), sessionId + ".jsonl");
+            return Path.Combine(_chatHistoryDir, solutionKey ?? CurrentSolutionKey, utcNow.ToString("yyyyMM"), sessionId + ".jsonl");
         }
 
         /// <summary>

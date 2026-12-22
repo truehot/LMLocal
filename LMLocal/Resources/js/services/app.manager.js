@@ -20,6 +20,7 @@ class AppManager {
         this.onUserMessagePending = createCallback();
         this.onHistoryLoaded = createCallback();
         this.onRemoveLastExchange = createCallback();
+        this._lastPrompt = { text: '', images: [] };
     }
 
     async onAppInit() {
@@ -130,6 +131,13 @@ class AppManager {
     }
 
     /**
+     * Prompt text and images of the round that is running or ran last, so the input gets them back when the host refuses the request.
+     */
+    getLastPrompt() {
+        return { text: this._lastPrompt.text, images: this._lastPrompt.images.slice() };
+    }
+
+    /**
      * Resumes generation after a failed round without adding a new user message.
      */
     async performContinue() {
@@ -179,6 +187,11 @@ class AppManager {
      * Switches the app to a fresh generation round and hands the request to the bridge.
      */
     _startPromptRound(request) {
+        this._lastPrompt = {
+            text: typeof request.prompt === 'string' ? request.prompt : '',
+            images: Array.isArray(request.images) ? request.images.slice() : []
+        };
+
         appStore.setState({
             status: AppStatus.PROCESSING,
             accumulatedText: "",
@@ -264,7 +277,7 @@ class AppManager {
 
         // The host already wrote the summary as a new session, so its current history is drawn as it is, without carrying the last exchange over again.
         try {
-            await this._drawCurrentHistory(true, result);
+            await this._drawCurrentHistory(() => appDataService.getCurrentChatHistoryAsync(), result);
         } catch (error) {
             console.error("Drawing the summarized history failed:", error);
             appStore.setState({
@@ -302,9 +315,9 @@ class AppManager {
     }
 
     /**
-     * Draws the history the host currently holds: CLEARING drops the old chat on screen and lasts until the history is loaded, so a new prompt cannot get above it; summaryStats travel with the history when it starts with a summary.
+     * Draws the history that loadHistory returns, or an empty chat without it: CLEARING drops the old chat on screen and lasts until the history is loaded, so a new prompt cannot get above it; summaryStats travel with the history when it starts with a summary.
      */
-    async _drawCurrentHistory(loadHistory, summaryStats = null) {
+    async _drawCurrentHistory(loadHistory = null, summaryStats = null) {
         if (appStore.getState().status !== AppStatus.CLEARING) {
             appStore.setState({
                 status: AppStatus.CLEARING,
@@ -314,7 +327,7 @@ class AppManager {
 
         this._resetContextMetrics();
 
-        const session = loadHistory ? await appDataService.getCurrentChatHistoryAsync() : null;
+        const session = loadHistory ? await loadHistory() : null;
 
         appStore.setState({
             status: AppStatus.IDLE,
@@ -328,8 +341,8 @@ class AppManager {
         }
     }
 
-    /** Clears the chat; resolves to false when the host kept the history. */
-    async performClearChat(action = 'none') {
+    /** Clears the chat and draws what loadHistory returns, by default the part the action carried over; resolves to false when the host kept the history. */
+    async performClearChat(action = 'none', loadHistory = null) {
         if (appSelectors.isBusy(appStore.getState().status)) return false;
 
         appStore.setState({
@@ -341,7 +354,8 @@ class AppManager {
             const cleared = await bridgeClient.resetHistoryWithActionAsync(action);
             if (!cleared) throw new Error('The host did not reset the history');
 
-            await this._drawCurrentHistory(action !== 'none');
+            const loadCarriedOver = action !== 'none' ? () => appDataService.getCurrentChatHistoryAsync() : null;
+            await this._drawCurrentHistory(loadHistory || loadCarriedOver);
 
             return true;
         } catch (error) {
@@ -358,8 +372,8 @@ class AppManager {
     }
 
     /**
-     * A solution was opened or closed: the running answer stops, the chat is cleared without asking, and with
-     * "Auto-load last history" the conversation of that solution is restored.
+     * A solution was opened or closed: the running answer stops. Closing keeps the chat on screen; opening keeps it
+     * when it belongs to the opened solution, and replaces it otherwise.
      */
     async onSolutionChanged(opened) {
         if (appSelectors.isBusy(appStore.getState().status)) {
@@ -368,38 +382,75 @@ class AppManager {
         }
 
         if (appSelectors.isBusy(appStore.getState().status)) {
-            console.warn("onSolutionChanged: the chat is still busy; it is not cleared or restored.");
+            console.warn("onSolutionChanged: the chat is still busy; it is kept as it is.");
             return;
         }
 
-        const cleared = await this.performClearChat('none');
+        if (!opened) return;
 
-        if (!cleared || !opened) return;
+        if (await this._keepsChatInOpenSolutionAsync()) return;
 
+        await this.replaceChatWithOpenSolutionAsync();
+    }
+
+    /**
+     * Replaces the chat with the last conversation of the open solution: the host clears the history without asking,
+     * and with "Auto-load last history" the conversation of that solution is restored. The input stays closed until
+     * then: the host switches to the restored session, so a prompt sent meanwhile would be split between two sessions.
+     */
+    async replaceChatWithOpenSolutionAsync() {
+        const { status, error } = appStore.getState();
+        const replaced = await this.performClearChat('none', () => this._loadLastSessionAsync());
+
+        // Clearing ends in IDLE or ERROR, which would show a server that is not connected as online.
+        if (status === AppStatus.OFFLINE) appStore.setState({ status, error });
+
+        return replaced;
+    }
+
+    /** Last session of the open solution, or null when auto-load is off or the session cannot be loaded. */
+    async _loadLastSessionAsync() {
         try {
             const settings = await this.getSettings();
-            if (settings.EnableChatLogging !== true || settings.AutoLoadLastHistory !== true) return;
+            if (settings.EnableChatLogging !== true || settings.AutoLoadLastHistory !== true) return null;
 
-            const session = await appDataService.getLastChatSessionAsync();
-            if (session && session.hasSession) {
-                await this.onHistoryLoaded.emit(session.messages);
-            }
+            return await appDataService.getLastChatSessionAsync();
         } catch (e) {
-            console.error("onSolutionChanged load failed:", e);
+            console.error("Restoring the last session of the solution failed:", e);
+            return null;
         }
     }
 
-    /** Waits until a stopped answer has finished, so the chat can be cleared. */
-    async _waitUntilIdle() {
-        const deadline = Date.now() + 15000;
+    /** Asks the host whether the chat on screen stays in the opened solution; a host that cannot answer keeps the chat. */
+    async _keepsChatInOpenSolutionAsync() {
+        try {
+            return (await bridgeClient.keepsChatInOpenSolutionAsync()) === true;
+        } catch (e) {
+            console.error("onSolutionChanged: the host did not say whether the chat stays; the chat is kept.", e);
+            return true;
+        }
+    }
 
-        while (appSelectors.isBusy(appStore.getState().status) && Date.now() < deadline) {
+    /**
+     * Waits until the page is free: a stopped answer gets 15 seconds, while connecting and loading a history take as
+     * long as they need, so a solution opened meanwhile is not missed.
+     */
+    async _waitUntilIdle() {
+        let deadline = Date.now() + 15000;
+
+        while (appSelectors.isBusy(appStore.getState().status)) {
+            const loading = [AppStatus.INITIALIZING, AppStatus.CONNECTING, AppStatus.CLEARING].includes(appStore.getState().status);
+
+            if (loading) deadline = Date.now() + 15000;
+            else if (Date.now() >= deadline) return;
+
             await new Promise(resolve => setTimeout(resolve, 50));
         }
     }
 
     /**
-     * Loads an old chat session from the history log and renders it. Mirrors performClearChat.
+     * Loads an old chat session from the history log and renders it. Mirrors performClearChat; when nothing is loaded
+     * the host keeps its history, so the chat that CLEARING took off the screen is drawn again before the input opens.
      */
     async performLoadSession(sessionId) {
         if (appSelectors.isBusy(appStore.getState().status)) {
@@ -411,35 +462,53 @@ class AppManager {
             error: null
         });
 
+        let failure = null;
+
         try {
             const session = await appDataService.getChatSessionByIdAsync(sessionId);
 
-            this._resetContextMetrics();
-
-            appStore.setState({
-                status: AppStatus.IDLE,
-                roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
-                accumulatedText: "", accumulatedThoughtText: "",
-                error: null
-            });
-
             if (session && session.hasSession && Array.isArray(session.messages) && session.messages.length > 0) {
+                this._resetContextMetrics();
+
+                appStore.setState({
+                    status: AppStatus.IDLE,
+                    roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0,
+                    accumulatedText: "", accumulatedThoughtText: "",
+                    error: null
+                });
+
                 await this.onHistoryLoaded.emit(session.messages);
                 return { success: true };
             }
-
-            return { success: false, error: new Error('Session has no messages') };
         } catch (error) {
             console.error("Load session failed:", error);
-            appStore.setState({
-                status: AppStatus.ERROR,
-                error: "Failed to load chat session",
-                stoppedByUser: false,
-                accumulatedText: "", accumulatedThoughtText: "",
-                roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0
-            });
-            return { success: false, error };
+            failure = error;
         }
+
+        if (appStore.getState().status !== AppStatus.CLEARING) {
+            appStore.setState({ status: AppStatus.CLEARING, error: null });
+        }
+
+        const current = await this.loadCurrentHistory();
+        const shown = current !== null;
+
+        appStore.setState({
+            status: failure || !shown ? AppStatus.ERROR : AppStatus.IDLE,
+            error: failure ? "Failed to load chat session" : shown ? null : "The current chat could not be shown again",
+            stoppedByUser: false,
+            accumulatedText: "", accumulatedThoughtText: "",
+            roundTokens: 0, lastAnswerTokens: 0, tokenSpeed: 0
+        });
+
+        if (shown && current.length > 0) {
+            try {
+                await this.onHistoryLoaded.emit(current);
+            } catch (error) {
+                console.error("Drawing the current history again failed:", error);
+            }
+        }
+
+        return { success: false, error: failure || new Error('Session has no messages') };
     }
 
     async getInstructions() {
