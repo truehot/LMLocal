@@ -30,6 +30,9 @@ namespace LMLocal.Infrastructure.LlmApi
         /// </summary>
         Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null);
 
+        /// <summary>Models list of an explicit connection taken as given: an empty address is an error, an empty key sends no key and the profiles of the chat are not asked for headers.</summary>
+        Task<string> ListModelsForScriptsAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null);
+
         /// <summary>
         /// Sends a chat request and returns the parsed completion without the wire format.
         /// </summary>
@@ -202,10 +205,23 @@ namespace LMLocal.Infrastructure.LlmApi
             return _toolQueueProvider.GetMainQueue()?.Definitions;
         }
 
-        public async Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null)
+        public Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null)
+        {
+            return ListModelsCoreAsync(endpoint, baseUrl, apiKey, cancellationToken, certificatePath, headers, useChatConnection: true);
+        }
+
+        public Task<string> ListModelsForScriptsAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
+        {
+            return ListModelsCoreAsync(endpoint, baseUrl, apiKey, cancellationToken, null, headers, useChatConnection: false);
+        }
+
+        private async Task<string> ListModelsCoreAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath, IReadOnlyDictionary<string, string> headers, bool useChatConnection)
         {
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
+                if (!useChatConnection)
+                    throw new InvalidOperationException("The base URL of the connection is empty.");
+
                 baseUrl = GetBaseUrl();
             }
             else
@@ -213,12 +229,12 @@ namespace LMLocal.Infrastructure.LlmApi
                 baseUrl = baseUrl.TrimEnd('/');
             }
 
-            if (string.IsNullOrEmpty(apiKey))
+            if (string.IsNullOrEmpty(apiKey) && useChatConnection)
                 apiKey = _settingsManager.Current?.ApiKey;
 
             string url = baseUrl + endpoint;
 
-            var rawHeaders = headers ?? await GetBaseUrlProviderHeadersAsync(baseUrl, apiKey, cancellationToken).ConfigureAwait(false);
+            var rawHeaders = headers ?? (useChatConnection ? await GetBaseUrlProviderHeadersAsync(baseUrl, apiKey, cancellationToken).ConfigureAwait(false) : null);
             var requestHeaders = BuildProviderHeaders(rawHeaders);
             requestHeaders = MergeHeaders(requestHeaders, ResolveListModelsHeaders(endpoint));
 
@@ -291,7 +307,7 @@ namespace LMLocal.Infrastructure.LlmApi
                 ResolveProviderType(provider?.ProviderType),
                 ResolveBaseUrl(provider?.BaseUrl),
                 ResolveApiKey(provider?.ApiKey),
-                null,
+                BuildExplicitHeaders(provider),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -374,7 +390,7 @@ namespace LMLocal.Infrastructure.LlmApi
                 ResolveProviderType(provider?.ProviderType),
                 ResolveBaseUrl(provider?.BaseUrl),
                 ResolveApiKey(provider?.ApiKey),
-                null,
+                BuildExplicitHeaders(provider),
                 cancellationToken);
         }
 
@@ -411,6 +427,14 @@ namespace LMLocal.Infrastructure.LlmApi
             }
 
             return GetBaseUrl();
+        }
+
+        /// <summary>Headers of an explicit connection; null when it has none.</summary>
+        private List<KeyValuePair<string, string>> BuildExplicitHeaders(ProviderContext provider)
+        {
+            return provider?.Headers == null || provider.Headers.Count == 0
+                ? null
+                : BuildProviderHeaders(provider.Headers);
         }
 
         private string ResolveApiKey(string explicitKey)

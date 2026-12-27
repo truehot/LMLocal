@@ -952,7 +952,7 @@ public class ProvidersTests : AppTestBase
 
         // A built-in provider has no profile: a new one is offered with the values from Settings.
         await Expect(dialog.Locator("#provider-form-view")).Not.ToHaveClassAsync("hidden");
-        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("LM Studio (local)");
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("LM Studio (localhost:1234)");
         await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("lmstudio");
         await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("http://localhost:1234");
         await Expect(dialog.Locator("[data-setting='customApiKey']")).ToHaveValueAsync("local-key");
@@ -963,13 +963,13 @@ public class ProvidersTests : AppTestBase
 
         var cards = dialog.Locator("#providers-list-container .provider-card");
         await Expect(cards).ToHaveCountAsync(1);
-        await Expect(cards.First.Locator(".provider-card-name")).ToHaveTextAsync("LM Studio (local)");
+        await Expect(cards.First.Locator(".provider-card-name")).ToHaveTextAsync("LM Studio (localhost:1234)");
         await Expect(cards.First.Locator(".provider-card-meta")).ToHaveTextAsync("http://localhost:1234");
     }
 
     [Test]
     [Category("Providers")]
-    public async Task AdjustActiveProvider_RemoteProvider_SuggestsCloudProfileName()
+    public async Task AdjustActiveProvider_KnownService_SuggestsItsName()
     {
         await GotoWithMockAsync("webview-mock.js");
         await Expect(Page.Locator("#conn-status"))
@@ -983,7 +983,7 @@ public class ProvidersTests : AppTestBase
 
         await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
 
-        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("OpenAI compatible (cloud)");
+        await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync("OpenAI");
         await Expect(dialog.Locator("[data-setting='providerType']")).ToHaveValueAsync("openai");
         await Expect(dialog.Locator("[data-setting='customBaseUrl']")).ToHaveValueAsync("https://api.openai.com/v1");
     }
@@ -1010,9 +1010,9 @@ public class ProvidersTests : AppTestBase
 
     [Test]
     [Category("Providers")]
-    [TestCase("http://192.168.1.10:1234", "OpenAI compatible (local)")]
-    [TestCase("http://my-pc:8080", "OpenAI compatible (local)")]
-    [TestCase("https://ollama.com", "OpenAI compatible (cloud)")]
+    [TestCase("http://192.168.1.10:1234", "OpenAI compatible (192.168.1.10:1234)")]
+    [TestCase("http://my-pc:8080", "OpenAI compatible (my-pc:8080)")]
+    [TestCase("https://ollama.com", "Ollama Cloud")]
     [TestCase("api.openai.com/v1", "OpenAI compatible")]
     public async Task AdjustActiveProvider_SuggestsProfileNameFromBaseUrlHost(string baseUrl, string expectedName)
     {
@@ -1028,7 +1028,7 @@ public class ProvidersTests : AppTestBase
 
         await dialog.Locator("#provider-adjust-current-btn").ClickAsync();
 
-        // The suggested suffix follows the host; an unparsable URL leaves the name without a suffix.
+        // A known service gives its name, any other host goes in brackets; an unparsable URL leaves the type name alone.
         await Expect(dialog.Locator("[data-setting='name']")).ToHaveValueAsync(expectedName);
     }
 

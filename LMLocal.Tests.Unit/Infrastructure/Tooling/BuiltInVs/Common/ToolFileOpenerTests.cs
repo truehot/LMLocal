@@ -7,6 +7,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -21,7 +22,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         private const string SolutionDir = @"C:\sln";
 
         private Mock<ISettingsManager> _settings;
-        private Mock<IVsDependencies> _vs;
+        private TestWorkspaceContext _workspace;
         private Mock<IFileSystem> _fileSystem;
         private List<string> _opened;
         private ToolFileOpener _opener;
@@ -32,14 +33,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             _settings = new Mock<ISettingsManager>();
             _settings.Setup(s => s.Current).Returns(new AppSettings { OpenToolFilesInEditor = true });
 
-            _vs = new Mock<IVsDependencies>();
-            _vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
 
             _fileSystem = new Mock<IFileSystem>();
             _fileSystem.Setup(f => f.FileExists(It.IsAny<string>())).Returns(true);
 
             _opened = new List<string>();
-            _opener = new ToolFileOpener(_settings.Object, _vs.Object, new PathResolver(), _fileSystem.Object,
+            _opener = new ToolFileOpener(_settings.Object, _workspace, new PathResolver(), _fileSystem.Object,
                 path => { _opened.Add(path); return Task.CompletedTask; });
         }
 
@@ -137,7 +137,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         [Test]
         public async Task NoSolution_DoesNotOpen()
         {
-            _vs.Setup(v => v.GetSolutionDirectory()).Returns((string)null);
+            _workspace.Set(WorkspaceInfo.None);
 
             await _opener.TryOpenEditedFileAsync("replace_file_lines", new ReplaceLinesResponse { Success = true, FilePath = "A.cs" });
 
@@ -147,7 +147,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
         [Test]
         public void OpenFailure_IsSwallowed()
         {
-            var opener = new ToolFileOpener(_settings.Object, _vs.Object, new PathResolver(), _fileSystem.Object,
+            var opener = new ToolFileOpener(_settings.Object, _workspace, new PathResolver(), _fileSystem.Object,
                 path => throw new InvalidOperationException("VS refused"));
 
             Assert.DoesNotThrowAsync(() => opener.TryOpenEditedFileAsync(

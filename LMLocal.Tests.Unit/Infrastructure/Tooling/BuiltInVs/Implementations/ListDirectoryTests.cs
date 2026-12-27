@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -24,11 +25,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _solutionDir = Path.Combine(_root, "Solution");
             Directory.CreateDirectory(_solutionDir);
 
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(_solutionDir);
-
-            _tool = new ListDirectory(vsMock.Object, new PathResolver(), new DefaultFileSystem());
+            _tool = new ListDirectory(TestWorkspaceContext.ForSolution(_solutionDir), new PathResolver(), new DefaultFileSystem());
         }
 
         [TearDown]
@@ -93,7 +90,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var response = await _tool.ExecuteAsync(Parameters(Path.Combine(_root, "Outside"))) as ListDirectory.DirectoryContentsResponse;
 
             Assert.That(response.Success, Is.False);
-            Assert.That(response.ErrorMessage, Does.Contain("outside the solution directory"));
+            Assert.That(response.ErrorMessage, Does.Contain("outside the workspace root"));
         }
     }
 }

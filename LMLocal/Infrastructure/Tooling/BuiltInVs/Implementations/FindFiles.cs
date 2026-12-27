@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -10,7 +11,6 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
-using Microsoft.VisualStudio.Shell;
 using Newtonsoft.Json;
 using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
@@ -22,7 +22,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class FindFiles : IFindFiles
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IVsSolutionFilesScanner _solutionFilesScanner;
         private readonly ISearchResultCache _searchCache;
         private const int DefaultPageSize = 50;
@@ -35,15 +35,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>file_name that matches every file; used when only extension_filter/project_filter is passed.</summary>
         internal const string ListAllFilesName = ".";
 
+        private const string FolderListingTruncatedNote = "The open folder listing stopped at its file limit, so not all files were examined; files may be missing from the result.";
+
         public string ToolName => "find_files";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         public FindFiles(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IVsSolutionFilesScanner solutionFilesScanner,
             ISearchResultCache searchCache)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _solutionFilesScanner = solutionFilesScanner ?? throw new ArgumentNullException(nameof(solutionFilesScanner));
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
         }
@@ -53,7 +57,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Use this tool only when the user asks to find or locate a file by file name, path, or file-name pattern. Several names: pass them all in 'file_names' in ONE call, not one call per name. Do not use it for requests to search for text or content inside files. Finds files by name in files that belong to the currently loaded Visual Studio solution. It does not search arbitrary files located in the solution directory or its subdirectories unless those files are included in the solution. The name is matched against the full file name including extension, not just the name stem. A pattern with '/' or '\\' also checks folders: the part after the last separator is matched against the file name as described here, and the parts before it must be the folders right above the file, e.g. 'Core/Models/User.cs' or 'Models/*Config.cs'; to list the files of a folder, use project_filter. Matching is case-insensitive substring matching unless '*' wildcards are used to constrain the match by position: 'Program*' matches names starting with 'Program', '*Service' matches names ending with 'Service', and 'Chat*Service' matches names starting with 'Chat' and ending with 'Service'. Therefore, a pattern without '*' such as 'ChatLogSerializer' can still match 'ChatLogSerializer.cs'. Use this tool to locate files when you know part of the name. It can also be used as a fallback/cross-check when searching for where a type is declared: in this codebase's C# convention, a type is usually declared in a file with a matching name (e.g. class ChatLogSerializer → ChatLogSerializer.cs), so searching '<TypeName>*' here can be a useful fallback or cross-check when a content search was inconclusive. Does not search file contents — use search_file_content for that. With 'file_names' each name is matched on its own and the response has 'terms', one block per name (file_name, results, total_files, note, next_page_token); to continue one block, call again with that 'file_name' and its 'page_token'. Results are paginated: default max_results is 50 (max 500); the response includes 'next_page_token' when more results exist. The search returns at most 1500 matching files in total; when this limit is reached, the response 'note' says the list is incomplete, and you should narrow it with file_name, extension_filter and/or project_filter. Independent: several calls can go in one response.",
+                Description = "Use this tool only when the user asks to find or locate a file by file name, path, or file-name pattern. Several names: pass them all in 'file_names' in ONE call, not one call per name. Do not use it for requests to search for text or content inside files. " +
+                              "Finds files by name in the files of the open workspace (solution): the files of the projects when a solution is open, and all files of the folder when a folder is open. " +
+                              "The name is matched against the full file name including extension, not just the name stem. A pattern with '/' or '\\' also checks folders: the part after the last separator is matched against the file name as described here, and the parts before it must be the folders right above the file, e.g. 'Core/Models/User.cs' or 'Models/*Config.cs'; to list the files of a folder, use project_filter. Matching is case-insensitive substring matching unless '*' wildcards are used to constrain the match by position: 'Program*' matches names starting with 'Program', '*Service' matches names ending with 'Service', and 'Chat*Service' matches names starting with 'Chat' and ending with 'Service'. Therefore, a pattern without '*' such as 'ChatLogSerializer' can still match 'ChatLogSerializer.cs'. Use this tool to locate files when you know part of the name. It can also be used as a fallback/cross-check when searching for where a type is declared: in this codebase's C# convention, a type is usually declared in a file with a matching name (e.g. class ChatLogSerializer → ChatLogSerializer.cs), so searching '<TypeName>*' here can be a useful fallback or cross-check when a content search was inconclusive. Does not search file contents — use search_file_content for that. With 'file_names' each name is matched on its own and the response has 'terms', one block per name (file_name, results, total_files, note, next_page_token); to continue one block, call again with that 'file_name' and its 'page_token'. Results are paginated: default max_results is 50 (max 500); the response includes 'next_page_token' when more results exist. The search returns at most 1500 matching files in total; when this limit is reached, the response 'note' says the list is incomplete, and you should narrow it with file_name, extension_filter and/or project_filter. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -75,10 +81,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             try
             {
-                if (!_vsDependencies.IsSolutionOpen)
-                    return ErrorResponse("No solution is currently open.");
+                int cacheVersion = _searchCache.Version;
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return ErrorResponse(WorkspaceMessages.NothingOpen);
 
                 var selection = PageSelection.From(parameters);
                 if (selection.Error != null)
@@ -114,8 +121,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 for (int i = 0; i < names.Count; i++)
                 {
                     string cacheKey = BuildCacheKey(names[i], request.FileExtension, request.ProjectFilter);
-                    if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<FileSearchResult> cached))
-                        pages[i] = BuildPageResponse(cached.AllResults, selection.Offset(pageSize, cached.AllResults?.Count ?? 0), pageSize, cached.Note, _searchCache.GetId(cacheKey), selection.Warning);
+                    if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<FileSearchResult> cached))
+                        pages[i] = BuildPageResponse(cached.AllResults, selection.Offset(pageSize, cached.AllResults?.Count ?? 0), pageSize, cached.Note, _searchCache.GetId(cacheKey, cacheVersion), selection.Warning);
                     else
                         uncached.Add(i);
                 }
@@ -123,8 +130,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (uncached.Count > 0)
                 {
                     // One listing for every uncached name: the hierarchy walk is the expensive part, and each name only filters the same files.
-                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-
                     var filters = uncached
                         .Select(i => new EnumerateSolutionFilesFilter
                         {
@@ -137,12 +142,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         })
                         .ToList();
 
-                    var listings = await _solutionFilesScanner.EnumerateSolutionFilesAsync(filters, cancellationToken);
+                    var listings = await _solutionFilesScanner.EnumerateWorkspaceFilesAsync(workspace, filters, cancellationToken).ConfigureAwait(false);
 
                     for (int k = 0; k < uncached.Count; k++)
                     {
                         int i = uncached[k];
-                        pages[i] = BuildPageForName(names[i], listings[k], request, pageSize, selection, solutionDir);
+                        pages[i] = BuildPageForName(names[i], listings[k].Files, listings[k].IsTruncated, request, pageSize, selection, cacheVersion);
                     }
                 }
 
@@ -162,13 +167,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         /// <summary>Trims the listing of one name to the scan limit, caches it under that name and builds the page of the request.</summary>
-        internal FileSearchResultsResponse BuildPageForName(string name, IList<string> matching, FindRequest request, int pageSize, PageSelection selection, string solutionDir)
+        internal FileSearchResultsResponse BuildPageForName(string name, IReadOnlyList<string> matching, bool listingTruncated, FindRequest request, int pageSize, PageSelection selection, int cacheVersion)
         {
             var matchingFiles = matching.ToList();
             bool limitReached = TrimToLimit(matchingFiles, MaxFilesToScan);
             string note = limitReached
                 ? $"The search was limited: the limit of {MaxFilesToScan} matching files was reached, so more files match than are listed and the list is incomplete. Narrow the search with file_name, extension_filter and/or project_filter."
                 : BuildFolderPatternNote(name, matchingFiles.Count);
+            if (listingTruncated)
+                note = string.IsNullOrEmpty(note) ? FolderListingTruncatedNote : note + " " + FolderListingTruncatedNote;
             if (limitReached)
                 InternalLogger.Warn($"{ToolName}: limit of {MaxFilesToScan} files reached for '{name}'.");
 
@@ -180,8 +187,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Subject = name
             };
             string cacheKey = BuildCacheKey(name, request.FileExtension, request.ProjectFilter);
-            _searchCache.Set(cacheKey, solutionDir, cacheEntry);
-            return BuildPageResponse(cacheEntry.AllResults, selection.Offset(pageSize, cacheEntry.AllResults.Count), pageSize, cacheEntry.Note, _searchCache.GetId(cacheKey), selection.Warning);
+            _searchCache.Set(cacheKey, cacheVersion, cacheEntry);
+            return BuildPageResponse(cacheEntry.AllResults, selection.Offset(pageSize, cacheEntry.AllResults.Count), pageSize, cacheEntry.Note, _searchCache.GetId(cacheKey, cacheVersion), selection.Warning);
         }
 
         /// <summary>

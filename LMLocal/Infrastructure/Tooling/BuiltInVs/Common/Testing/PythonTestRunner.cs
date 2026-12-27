@@ -387,10 +387,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
             if (string.IsNullOrEmpty(startDirectory) || !Directory.Exists(startDirectory))
                 return startDirectory;
 
-            string current = Path.GetFullPath(startDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string current = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(startDirectory));
             string solutionRoot = string.IsNullOrEmpty(solutionDirectory)
                 ? null
-                : Path.GetFullPath(solutionDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                : DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(solutionDirectory));
             bool reachedSolutionRoot = false;
 
             while (!string.IsNullOrEmpty(current))

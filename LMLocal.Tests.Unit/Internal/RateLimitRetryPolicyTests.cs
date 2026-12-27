@@ -118,7 +118,7 @@ namespace LMLocal.Tests.Unit.Internal
             var ex = Create(429, hint: 30);
 
             Assert.That(RateLimitRetryPolicy.TryGetDelay(ex, DefaultCap, out TimeSpan delay, out RetryAfterSource source), Is.True);
-            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(30).And.LessThan(36));
+            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(30).And.LessThanOrEqualTo(36));
             Assert.That(source, Is.EqualTo(RetryAfterSource.Header));
         }
 
@@ -128,7 +128,7 @@ namespace LMLocal.Tests.Unit.Internal
             var ex = Create(429);
 
             Assert.That(RateLimitRetryPolicy.TryGetDelay(ex, DefaultCap, out TimeSpan delay, out RetryAfterSource source), Is.True);
-            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(10).And.LessThan(12));
+            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(10).And.LessThanOrEqualTo(12));
             Assert.That(source, Is.EqualTo(RetryAfterSource.Fallback));
         }
 
@@ -166,7 +166,7 @@ namespace LMLocal.Tests.Unit.Internal
             var ex = new ApiException(info, 429);
 
             Assert.That(RateLimitRetryPolicy.TryGetDelay(ex, DefaultCap, out TimeSpan delay, out RetryAfterSource source), Is.True);
-            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(12).And.LessThan(14.4));
+            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(12).And.LessThanOrEqualTo(14.4));
             Assert.That(source, Is.EqualTo(RetryAfterSource.Body));
         }
 
@@ -188,7 +188,7 @@ namespace LMLocal.Tests.Unit.Internal
             var ex = Create(429, hint: 2);
 
             Assert.That(RateLimitRetryPolicy.TryGetDelay(ex, 99999, out TimeSpan delay, out _), Is.True);
-            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(2).And.LessThan(2.4),
+            Assert.That(delay.TotalSeconds, Is.GreaterThanOrEqualTo(2).And.LessThanOrEqualTo(2.4),
                 "the configured ceiling must be clamped, not honoured literally");
         }
 

@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -353,11 +354,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                     "",
                     "window.lmInit();"));
 
-                var vs = new Mock<IVsDependencies>();
-                vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-                vs.Setup(v => v.GetSolutionDirectory()).Returns(root);
+                var workspace = TestWorkspaceContext.ForSolution(root);
                 var fileSystem = new DefaultFileSystem();
-                var tool = new GetSymbolInfoJs(vs.Object, new PathResolver(), Mock.Of<IVsSolutionFilesScanner>(), new SearchResultCache(), fileSystem, new JsConfigResolver(fileSystem));
+                var tool = new GetSymbolInfoJs(workspace, new PathResolver(), Mock.Of<IVsSolutionFilesScanner>(), new SearchResultCache(), fileSystem, new JsConfigResolver(fileSystem));
 
                 var result = await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "lmInit", ["file_path"] = "app.js" });
 

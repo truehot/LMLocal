@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.Design;
 using EnvDTE;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSession;
 using LMLocal.Core.Common;
 using Microsoft.VisualStudio.Shell;
@@ -21,14 +22,17 @@ namespace LMLocal.Commands
 
         private readonly AsyncPackage _package;
         private readonly ISessionManager _sessionManager;
+        private readonly IWorkspaceContext _workspace;
 
         private SendActiveFilesCommand(
             AsyncPackage package,
             OleMenuCommandService commandService,
-            ISessionManager sessionManager)
+            ISessionManager sessionManager,
+            IWorkspaceContext workspace)
         {
             _package = package ?? throw new ArgumentNullException(nameof(package));
             _sessionManager = sessionManager;
+            _workspace = workspace;
 
             var menuCommandID = new CommandID(CommandSet, CommandId);
 
@@ -38,13 +42,13 @@ namespace LMLocal.Commands
             commandService.AddCommand(menuItem);
         }
 
-        public static async Task InitializeAsync(AsyncPackage package, ISessionManager sessionManager)
+        public static async Task InitializeAsync(AsyncPackage package, ISessionManager sessionManager, IWorkspaceContext workspace)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(package.DisposalToken);
 
             if (await package.GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commandService)
             {
-                new SendActiveFilesCommand(package, commandService, sessionManager);
+                new SendActiveFilesCommand(package, commandService, sessionManager, workspace);
             }
         }
 
@@ -63,16 +67,16 @@ namespace LMLocal.Commands
         /// <summary>
         /// True when at least one document is on screen, has a path and is not filtered out as junk.
         /// </summary>
-        private static bool HasVisibleDocuments()
+        private bool HasVisibleDocuments()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            return CollectVisibleDocuments(out _).Count > 0;
+            return CollectVisibleDocuments(_workspace?.Current.RootDirectory, out _).Count > 0;
         }
 
         /// <summary>
         /// Single source of truth for "All Active Files": open documents whose path is currently visible on screen, that have a path and that are not filtered out as junk.
         /// </summary>
-        private static List<OpenDocumentsPromptBuilder.DocumentItem> CollectVisibleDocuments(out int skippedCount)
+        private static List<OpenDocumentsPromptBuilder.DocumentItem> CollectVisibleDocuments(string rootDirectory, out int skippedCount)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -108,7 +112,7 @@ namespace LMLocal.Commands
                     if (!visiblePaths.Contains(filePath))
                         continue;
 
-                    if (string.IsNullOrEmpty(filePath) || SourceFileFilter.ShouldExclude(filePath))
+                    if (string.IsNullOrEmpty(filePath) || SourceFileFilter.ShouldExclude(filePath, rootDirectory))
                     {
                         skippedCount++;
                         continue;
@@ -132,11 +136,12 @@ namespace LMLocal.Commands
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
-            List<OpenDocumentsPromptBuilder.DocumentItem> items = CollectVisibleDocuments(out int skipped);
+            string rootDirectory = _workspace?.Current.RootDirectory;
+            List<OpenDocumentsPromptBuilder.DocumentItem> items = CollectVisibleDocuments(rootDirectory, out int skipped);
 
             InternalLogger.Info($"{LogPrefix}: {items.Count} visible document(s) collected, {skipped} skipped.");
 
-            string markdownText = OpenDocumentsPromptBuilder.Build(items);
+            string markdownText = OpenDocumentsPromptBuilder.Build(items, rootDirectory);
 
             if (string.IsNullOrWhiteSpace(markdownText))
             {

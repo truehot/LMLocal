@@ -271,6 +271,35 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public void Reference_LlmExample_CompilesAndIsAllowed()
+        {
+            string help = ScriptApiHelp.Get(ScriptApiHelp.LlmSection, ScriptsConfigFile.CreateDefault());
+            Assert.That(help, Does.Contain(ScriptApiHelp.LlmCsvExample));
+            Assert.That(help, Does.Contain("switched off"), "a turned-off setting is reported by the section");
+
+            ScriptCompilationResult compilation = new ScriptCompiler().Compile(ScriptApiHelp.LlmCsvExample);
+            Assert.That(compilation.Success, Is.True, string.Join("\n", (compilation.Errors ?? new ScriptDiagnostic[0]).Select(d => d.Line + ": " + d.Message)));
+            Assert.That(new ScriptAllowListChecker().Check(compilation), Is.Empty);
+        }
+
+        [Test]
+        public void Reference_LlmSection_NamesTheConfiguredModelAndTheCallLimit()
+        {
+            var config = ScriptsConfigFile.CreateDefault();
+            config.EnableModelCalls = true;
+            config.Model = new ScriptsModelConfig { ProviderType = "lmstudio", BaseUrl = "http://localhost:1234", ModelId = "gemma4" };
+            config.ModelToolAccess = ScriptsModelToolAccess.Read;
+            config.MaxModelCalls = 25;
+
+            string help = ScriptApiHelp.Get(ScriptApiHelp.LlmSection, config);
+
+            Assert.That(help, Does.Contain("gemma4"));
+            Assert.That(help, Does.Not.Contain("http://localhost:1234"), "the chat model does not learn the address of the script model");
+            Assert.That(help, Does.Contain("at most 25"));
+            Assert.That(help, Does.Contain("Read only"));
+        }
+
+        [Test]
         public void Reference_JsonDepth_MatchesTheHost()
         {
             Assert.That(ScriptApiHelp.JsonMaxDepth, Is.EqualTo(Json.MaxDepth));

@@ -132,6 +132,15 @@ namespace LMLocal.Tests.Unit.Commands
         }
 
         [Test]
+        public void ShouldExclude_WithRoot_KeepsAProjectUnderAnExcludedFolder()
+        {
+            const string root = @"D:\packages\App";
+
+            Assert.That(SendToLMFromSolutionExplorerCommand.ShouldExclude(@"D:\packages\App\src\a.cs", root), Is.False);
+            Assert.That(SendToLMFromSolutionExplorerCommand.ShouldExclude(@"D:\packages\App\bin\a.cs", root), Is.True);
+        }
+
+        [Test]
         public void ShouldExclude_ReturnsFalse_ForEmptyPath()
         {
             bool result = SendToLMFromSolutionExplorerCommand.ShouldExclude("");

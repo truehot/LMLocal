@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using Microsoft.VisualStudio.Shell;
 
 namespace LMLocal.Infrastructure.WebView.Controllers
@@ -23,11 +23,11 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private const uint FosPathMustExist = 0x00000800;
         private const uint SigdnFileSystemPath = 0x80058000;
 
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
 
-        public NativeFolderPicker(IVsDependencies vsDependencies = null)
+        public NativeFolderPicker(IWorkspaceContext workspace = null)
         {
-            _vsDependencies = vsDependencies;
+            _workspace = workspace;
         }
 
         public async Task<string> PickFolderAsync(string currentPath)
@@ -48,20 +48,23 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             }
         }
 
-        /// <summary>The current path when it exists, else its nearest existing parent, else the solution or the local application data folder.</summary>
+        /// <summary>The current path when it exists, else its nearest existing parent, else the workspace root or the local application data folder.</summary>
         private string ResolveInitialFolder(string currentPath)
         {
             string path = (currentPath ?? string.Empty).Trim().Trim('"');
+
+            var workspace = _workspace?.Current;
+            string root = workspace != null && workspace.IsOpen ? workspace.RootDirectory : null;
 
             if (path.Length > 0)
             {
                 if (Directory.Exists(path))
                     return path;
 
-                if (!Path.IsPathRooted(path) && _vsDependencies != null && _vsDependencies.IsSolutionOpen &&
-                    Directory.Exists(Path.Combine(_vsDependencies.GetSolutionDirectory(), path)))
+                if (!Path.IsPathRooted(path) && !string.IsNullOrEmpty(root) &&
+                    Directory.Exists(Path.Combine(root, path)))
                 {
-                    return Path.Combine(_vsDependencies.GetSolutionDirectory(), path);
+                    return Path.Combine(root, path);
                 }
 
                 for (string parent = SafeGetDirectoryName(path); parent != null; parent = SafeGetDirectoryName(parent))
@@ -71,8 +74,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 }
             }
 
-            if (_vsDependencies != null && _vsDependencies.IsSolutionOpen)
-                return _vsDependencies.GetSolutionDirectory();
+            if (!string.IsNullOrEmpty(root))
+                return root;
 
             return System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
         }

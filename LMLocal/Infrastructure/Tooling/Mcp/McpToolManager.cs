@@ -26,11 +26,14 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
         private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
 
+        /// <summary>Permission that hides a tool from the model; matched without case, as "allow" is.</summary>
+        private const string DisablePermission = "disable";
+
         private readonly ConcurrentDictionary<string, McpToolInfo> _mcpToolsCache =
             new ConcurrentDictionary<string, McpToolInfo>(StringComparer.OrdinalIgnoreCase);
 
         private readonly ConcurrentDictionary<string, McpServerStatus> _serverStatuses =
-            new ConcurrentDictionary<string, McpServerStatus>(StringComparer.OrdinalIgnoreCase);
+            new ConcurrentDictionary<string, McpServerStatus>(StringComparer.Ordinal);
 
         private readonly ConcurrentDictionary<string, McpServerConfig> _activeServers =
             new ConcurrentDictionary<string, McpServerConfig>(StringComparer.OrdinalIgnoreCase);
@@ -74,8 +77,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 if (serversConfig?.Servers == null || serversConfig.Servers.Count == 0)
                     return;
 
-                var connectTasks = serversConfig.Servers
-                    .Where(serverEntry => !serverEntry.Value.Disabled)
+                var connectTasks = SelectServersToConnect(serversConfig)
                     .Select(serverEntry => ConnectAndCacheToolsAsync(serverEntry.Key, serverEntry.Value, cancellationToken))
                     .ToList();
 
@@ -84,6 +86,23 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             finally
             {
                 _lock.Release();
+            }
+        }
+
+        /// <summary>Enabled servers; of names that differ only in case the first in the file connects, because clients and tools are kept without case.</summary>
+        private IEnumerable<KeyValuePair<string, McpServerConfig>> SelectServersToConnect(McpClientConfig serversConfig)
+        {
+            var conflicts = new HashSet<string>(serversConfig.FindConflictingServerNames(), StringComparer.Ordinal);
+
+            foreach (KeyValuePair<string, McpServerConfig> server in serversConfig.Servers)
+            {
+                if (server.Value.Disabled)
+                    continue;
+
+                if (!conflicts.Contains(server.Key))
+                    yield return server;
+                else
+                    SetErrorStatus(server.Key, server.Value, McpToolNames.NameCaseConflictMessage);
             }
         }
 
@@ -160,6 +179,57 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             throw new ArgumentException($"MCP tool '{toolName}' not found in cache", nameof(toolName));
         }
 
+        public bool TryGetTool(string toolName, out McpDynamicTool tool)
+        {
+            tool = null;
+
+            if (string.IsNullOrWhiteSpace(toolName))
+                return false;
+
+            if (!_mcpToolsCache.TryGetValue(toolName, out McpToolInfo toolInfo))
+                return false;
+
+            tool = toolInfo.Tool;
+            return true;
+        }
+
+        public IReadOnlyList<McpDynamicTool> FindByFormerName(string formerName)
+        {
+            var tools = new List<McpDynamicTool>();
+
+            if (string.IsNullOrWhiteSpace(formerName))
+                return tools.AsReadOnly();
+
+            foreach (McpToolInfo toolInfo in _mcpToolsCache.Values)
+            {
+                if (string.Equals(toolInfo.Tool.ServerToolName, formerName, StringComparison.OrdinalIgnoreCase))
+                    tools.Add(toolInfo.Tool);
+            }
+
+            if (tools.Count == 0)
+            {
+                foreach (McpToolInfo toolInfo in _mcpToolsCache.Values)
+                {
+                    if (WasModelName(toolInfo, formerName))
+                        tools.Add(toolInfo.Tool);
+                }
+            }
+
+            tools.Sort((left, right) => string.Compare(left.ToolName, right.ToolName, StringComparison.OrdinalIgnoreCase));
+
+            return tools.AsReadOnly();
+        }
+
+        /// <summary>A model name the tool has or had with and without the hash a tool differing only in case adds; matched with case.</summary>
+        private static bool WasModelName(McpToolInfo toolInfo, string name)
+        {
+            string server = toolInfo.ServerName;
+            string tool = toolInfo.Tool.ServerToolName;
+
+            return string.Equals(McpToolNames.Build(server, tool, false), name, StringComparison.Ordinal)
+                || string.Equals(McpToolNames.Build(server, tool, true), name, StringComparison.Ordinal);
+        }
+
         public IReadOnlyList<McpServerStatus> GetServerStatuses()
         {
             return _serverStatuses.Values.ToList().AsReadOnly();
@@ -193,14 +263,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 var validationError = serverConfig.Validate();
                 if (!string.IsNullOrEmpty(validationError))
                 {
-                    _serverStatuses[serverName] = new McpServerStatus
-                    {
-                        ServerName = serverName,
-                        Status = "error",
-                        TransportType = serverConfig.ResolveTransportType(),
-                        ToolCount = 0,
-                        ErrorMessage = validationError
-                    };
+                    SetErrorStatus(serverName, serverConfig, validationError);
                     return;
                 }
 
@@ -216,16 +279,20 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 int toolCount = 0;
                 var serverPermissions = serverConfig.Permissions ?? new Dictionary<string, string>();
 
+                HashSet<string> sharedNames = McpToolNames.FindNamesDifferingInCase(tools.Select(t => t.Name));
+
                 foreach (var tool in tools)
                 {
-                    if (serverPermissions.TryGetValue(tool.Name, out var permission) && permission == "disable")
+                    if (serverPermissions.TryGetValue(tool.Name, out var permission) && string.Equals(permission, DisablePermission, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
+                    string modelName = McpToolNames.Build(serverName, tool.Name, sharedNames.Contains(tool.Name));
+
                     var definition = new ToolDefinition
                     {
-                        Name = tool.Name,
+                        Name = modelName,
                         Description = tool.Description,
                         Parameters = ConvertInputSchemaToToolParameters(tool.InputSchema)
                     };
@@ -233,10 +300,11 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                     var dynamicTool = new McpDynamicTool(
                         serverName,
                         definition,
+                        tool.Name,
                         async (parameters, ct) => await client.CallToolAsync(tool.Name, parameters, ct)
                     );
 
-                    _mcpToolsCache[tool.Name] = new McpToolInfo
+                    _mcpToolsCache[modelName] = new McpToolInfo
                     {
                         Tool = dynamicTool,
                         ServerName = serverName,
@@ -265,15 +333,23 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             {
                 await CleanupFailedServerAsync(serverName, client).ConfigureAwait(false);
 
-                _serverStatuses[serverName] = new McpServerStatus
-                {
-                    ServerName = serverName,
-                    Status = "error",
-                    TransportType = serverConfig.ResolveTransportType(),
-                    ToolCount = 0,
-                    ErrorMessage = ex.Message
-                };
+                SetErrorStatus(serverName, serverConfig, ex.Message);
             }
+        }
+
+        /// <summary>Keeps why a server is not connected; the MCP dialog shows it.</summary>
+        private void SetErrorStatus(string serverName, McpServerConfig serverConfig, string message)
+        {
+            InternalLogger.Warn($"MCP server '{serverName}' is not connected: {message}");
+
+            _serverStatuses[serverName] = new McpServerStatus
+            {
+                ServerName = serverName,
+                Status = McpServerStatus.Error,
+                TransportType = serverConfig.ResolveTransportType(),
+                ToolCount = 0,
+                ErrorMessage = message
+            };
         }
 
         private async Task CleanupFailedServerAsync(string serverName, IMcpClient client)
@@ -297,20 +373,34 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             }
         }
 
+        /// <summary>The name a connected server is kept under, found in any case; statuses keep the case, so the stored name is needed.</summary>
+        private string FindActiveServerName(string serverName)
+        {
+            foreach (string activeName in _activeServers.Keys)
+            {
+                if (string.Equals(activeName, serverName, StringComparison.OrdinalIgnoreCase))
+                    return activeName;
+            }
+
+            return serverName;
+        }
+
         private async Task DisconnectServerAsync(string serverName)
         {
             try
             {
-                if (_activeClients.TryRemove(serverName, out var client))
+                string activeName = FindActiveServerName(serverName);
+
+                if (_activeClients.TryRemove(activeName, out var client))
                 {
                     await CloseClientSafelyAsync(client).ConfigureAwait(false);
                 }
 
-                _activeServers.TryRemove(serverName, out _);
-                _serverStatuses.TryRemove(serverName, out _);
+                _activeServers.TryRemove(activeName, out _);
+                _serverStatuses.TryRemove(activeName, out _);
 
                 var toolsToRemove = _mcpToolsCache
-                    .Where(kvp => kvp.Value.ServerName == serverName)
+                    .Where(kvp => kvp.Value.ServerName == activeName)
                     .Select(kvp => kvp.Key)
                     .ToList();
 

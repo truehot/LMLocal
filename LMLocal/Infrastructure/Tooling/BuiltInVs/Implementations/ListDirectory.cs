@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
@@ -20,7 +21,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class ListDirectory : IListDirectory
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IToolPathResolver _toolPathResolver;
         private readonly IFileSystem _fileSystem;
@@ -30,9 +31,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "list_directory";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public ListDirectory(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public ListDirectory(IWorkspaceContext workspace, IPathResolver pathResolver, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
@@ -43,13 +46,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Lists files and subdirectories within a given path. Generated and dependency directories (bin, obj, node_modules, .git, etc.) are automatically excluded from results. Returns up to 200 entries; if has_more_results is true, the directory has more entries not shown. Only works inside the solution directory — paths outside the solution are rejected. Use '.' for the solution root. Independent: several calls can go in one response.",
+                Description = "Lists files and subdirectories within a given path. Generated and dependency directories (bin, obj, node_modules, .git, etc.) are automatically excluded from results. Returns up to 200 entries; if has_more_results is true, the directory has more entries not shown. Only works inside the workspace (solution) root — paths outside the workspace (solution) are rejected. Use '.' for the workspace (solution) root. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
                     Properties = new Dictionary<string, ToolDetails>
                     {
-                        { "directory_path", new ToolDetails { Type = "string", Description = "Path to list (relative to solution root or absolute). Use '.' for solution root." } }
+                        { "directory_path", new ToolDetails { Type = "string", Description = "Path to list (relative to the workspace (solution) root or absolute). Use '.' for the workspace (solution) root." } }
                     },
                     Required = new List<string> { "directory_path" }
                 }
@@ -64,10 +67,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (error != null)
                     return Error(error, directoryPath);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.", directoryPath);
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen, directoryPath);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     directoryPath, "directory_path", ToolPathKind.Folder, true, solutionDir, cancellationToken).ConfigureAwait(false);

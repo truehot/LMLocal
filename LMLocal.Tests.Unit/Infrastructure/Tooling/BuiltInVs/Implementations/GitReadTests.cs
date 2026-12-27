@@ -8,6 +8,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Git;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -16,20 +17,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     [TestFixture]
     public class GitReadTests
     {
-        private Mock<IVsDependencies> _vs;
+        private TestWorkspaceContext _workspace;
         private FakeGitProcessRunner _runner;
         private GitRead _tool;
 
         [SetUp]
         public void SetUp()
         {
-            _vs = new Mock<IVsDependencies>();
-            _vs.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vs.Setup(v => v.GetSolutionDirectory()).Returns(GitTestContext.SolutionDir);
+            _workspace = TestWorkspaceContext.ForSolution(GitTestContext.SolutionDir);
 
             _runner = GitTestContext.CreateRunner();
             var locator = new GitExecutableLocator(typeof(GitReadTests).Assembly.Location, new Version(2, 53, 0));
-            _tool = new GitRead(_vs.Object, new PathResolver(), _runner, locator);
+            _tool = new GitRead(_workspace, new PathResolver(), _runner, locator);
         }
 
         [Test]
@@ -72,13 +71,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task ExecuteAsync_NoSolutionOpen_ReturnsFailure()
         {
-            _vs.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
 
             var response = (GitReadResponse)await _tool.ExecuteAsync(
                 new Dictionary<string, object> { ["operation"] = "status" });
 
             Assert.That(response.Success, Is.False);
-            Assert.That(response.ErrorMessage, Does.Contain("No solution"));
+            Assert.That(response.ErrorMessage, Is.EqualTo(WorkspaceMessages.NothingOpen));
         }
 
         [Test]
@@ -134,7 +133,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task ExecuteAsync_WhenGitIsTooOld_ReturnsFailureWithoutRunningGit()
         {
             var locator = new GitExecutableLocator(typeof(GitReadTests).Assembly.Location, new Version(2, 20, 1));
-            var tool = new GitRead(_vs.Object, new PathResolver(), _runner, locator);
+            var tool = new GitRead(_workspace, new PathResolver(), _runner, locator);
 
             var response = (GitReadResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["operation"] = "status" });
 

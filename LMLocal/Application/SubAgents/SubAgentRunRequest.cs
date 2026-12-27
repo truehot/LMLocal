@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LMLocal.Application.Tool;
+using LMLocal.Application.Usage;
 
 namespace LMLocal.Application.SubAgents
 {
@@ -14,6 +15,9 @@ namespace LMLocal.Application.SubAgents
         public string ProviderType { get; set; }
         public string BaseUrl { get; set; }
         public string ApiKey { get; set; }
+
+        /// <summary>Extra request headers of the provider connection; null when the connection has none.</summary>
+        public IReadOnlyDictionary<string, string> Headers { get; set; }
         public string Model { get; set; }
         public string System { get; set; }
         public double? Temperature { get; set; }
@@ -61,6 +65,15 @@ namespace LMLocal.Application.SubAgents
         /// </summary>
         public SubAgentRunCancellationOwner Cancellation { get; set; }
 
+        /// <summary>Folder the run log is written to; null writes to SubAgentsLogs.</summary>
+        public string LogsFolder { get; set; }
+
+        /// <summary>True when the settings of the chat model must not be applied to this run, as for the model of C# scripts.</summary>
+        public bool SkipModelProfile { get; set; }
+
+        /// <summary>Accumulator owned by the caller: the run adds its tokens to it and writes no Usage record of its own.</summary>
+        internal UsageAccumulator Usage { get; set; }
+
         /// <summary>
         /// Copy of the request, so the caller can run the same settings again (a retry) or with another prompt
         /// without touching the request stored in the pipeline run.
@@ -84,6 +97,10 @@ namespace LMLocal.Application.SubAgents
                 AllowedTools = AllowedTools,
                 ExcludedAgentNames = ExcludedAgentNames,
                 Progress = Progress,
+                Headers = Headers,
+                LogsFolder = LogsFolder,
+                SkipModelProfile = SkipModelProfile,
+                Usage = Usage,
                 ParentSessionId = ParentSessionId,
                 RequestId = RequestId,
                 Origin = Origin,

@@ -17,6 +17,8 @@ public class ToolApprovalTests : AppTestBase
 
     private static readonly string[] Decisions = ["once", "session", "always", "deny"];
 
+    private static readonly string[] CommandDecisions = ["once", "session", "deny"];
+
     /// <summary>
     /// Sends a prompt and waits for the card. <paramref name="hostResult"/> is a JS literal: true, false or 'throw'.
     /// </summary>
@@ -26,17 +28,22 @@ public class ToolApprovalTests : AppTestBase
         int hostDelayMs = 0,
         string? argumentsJson = null,
         string? code = null,
-        string? codeNote = null)
+        string? codeNote = null,
+        string? toolName = null,
+        bool exactCallOnly = false)
     {
         var setup = $"window.__approvalDisplay = '{display}'; " +
                     $"window.__approvalHostResult = {hostResult}; " +
-                    $"window.__approvalHostDelayMs = {hostDelayMs};";
+                    $"window.__approvalHostDelayMs = {hostDelayMs}; " +
+                    $"window.__approvalExactCallOnly = {(exactCallOnly ? "true" : "false")};";
         if (argumentsJson != null)
             setup += $" window.__approvalArguments = {JsonSerializer.Serialize(argumentsJson)};";
         if (code != null)
             setup += $" window.__approvalCode = {JsonSerializer.Serialize(code)};";
         if (codeNote != null)
             setup += $" window.__approvalCodeNote = {JsonSerializer.Serialize(codeNote)};";
+        if (toolName != null)
+            setup += $" window.__approvalToolName = {JsonSerializer.Serialize(toolName)};";
 
         await Page.AddInitScriptAsync(setup);
         await GotoWithMockAsync("webview-mock-tool-approval.js");
@@ -90,6 +97,54 @@ public class ToolApprovalTests : AppTestBase
         var decisions = await card.Locator("[data-decision]").EvaluateAllAsync<string[]>(
             "els => els.map(el => el.getAttribute('data-decision'))");
         Assert.That(decisions, Is.EqualTo(Decisions));
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task CommandCard_OffersThreeButtonsWithTheCommandTooltip()
+    {
+        await StartApprovalAsync(
+            argumentsJson: "{\"program\":\"npm\",\"args\":[\"test\"]}",
+            code: "npm test",
+            codeNote: "Folder: D:\\Work\\MyApp",
+            toolName: "run_command",
+            exactCallOnly: true);
+
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-title")).ToHaveTextAsync("Run this command?");
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-command")).ToHaveTextAsync("npm test");
+        await Expect(Page.Locator($"{CardSelector} .tool-approval-code-note")).ToHaveTextAsync("Folder: D:\\Work\\MyApp");
+
+        var decisions = await Page.Locator($"{CardSelector} [data-decision]").EvaluateAllAsync<string[]>(
+            "els => els.map(el => el.getAttribute('data-decision'))");
+        Assert.That(decisions, Is.EqualTo(CommandDecisions), "a command card has no permanent permission");
+
+        await Expect(Button("once")).ToHaveTextAsync("Allow once");
+        await Expect(Button("session")).ToHaveTextAsync("Allow for this session");
+        await Expect(Button("deny")).ToHaveTextAsync("Deny");
+        await Expect(Button("session")).ToHaveAttributeAsync("title", "Run this exact command in this folder without asking again in this chat.");
+    }
+
+    [Test]
+    [Category("ToolApproval")]
+    public async Task CommandCard_SessionAnswerReachesTheHost()
+    {
+        await StartApprovalAsync(
+            argumentsJson: "{\"program\":\"npm\",\"args\":[\"test\"]}",
+            code: "npm test",
+            codeNote: "Folder: D:\\Work\\MyApp",
+            toolName: "run_command",
+            exactCallOnly: true);
+
+        await Button("session").ClickAsync();
+
+        await Expect(Page.Locator(CardSelector)).ToHaveCountAsync(0, new() { Timeout = 3000 });
+
+        var answer = await Page.EvaluateAsync<JsonElement>("() => window.__approvalCalls[0]");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(answer.GetProperty("callId").GetString(), Is.EqualTo(CallId));
+            Assert.That(answer.GetProperty("decision").GetString(), Is.EqualTo("session"));
+        }
     }
 
     [Test]

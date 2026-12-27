@@ -20,11 +20,11 @@ namespace LMLocal.Application.SubAgents.ReadRefs
 
             int recorded = 0;
 
-            if (result is GetSymbolInfo.SymbolInfoResponse cs && cs.Success)
+            if (result is SymbolInfoResponse cs && cs.Success)
             {
                 recorded += RecordDefinitions(ledger, cs.Definitions);
 
-                foreach (var reference in cs.References ?? new System.Collections.Generic.List<GetSymbolInfo.ReferenceItem>())
+                foreach (var reference in cs.References ?? new System.Collections.Generic.List<ReferenceItem>())
                 {
                     if (reference == null || string.IsNullOrEmpty(reference.FilePath))
                         continue;
@@ -32,7 +32,7 @@ namespace LMLocal.Application.SubAgents.ReadRefs
                     recorded++;
                 }
             }
-            else if (result is GetSymbolInfo.SymbolInfoMultiResponse multi && multi.Symbols != null)
+            else if (result is SymbolInfoMultiResponse multi && multi.Symbols != null)
             {
                 foreach (var block in multi.Symbols)
                 {
@@ -64,10 +64,10 @@ namespace LMLocal.Application.SubAgents.ReadRefs
         }
 
         /// <summary>Declaration lines whose text the tool returned; a definition without text is not recorded (there is nothing to expand it to).</summary>
-        private static int RecordDefinitions(SearchLedger ledger, System.Collections.Generic.IEnumerable<GetSymbolInfo.DefinitionItem> definitions)
+        private static int RecordDefinitions(SearchLedger ledger, System.Collections.Generic.IEnumerable<DefinitionItem> definitions)
         {
             int recorded = 0;
-            foreach (var definition in definitions ?? System.Linq.Enumerable.Empty<GetSymbolInfo.DefinitionItem>())
+            foreach (var definition in definitions ?? System.Linq.Enumerable.Empty<DefinitionItem>())
             {
                 if (definition == null || string.IsNullOrEmpty(definition.FilePath) || string.IsNullOrEmpty(definition.LineText))
                     continue;

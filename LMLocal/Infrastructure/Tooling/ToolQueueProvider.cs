@@ -21,12 +21,14 @@ namespace LMLocal.Infrastructure.Tooling
         private readonly IMcpToolManager _mcpToolManager;
         private readonly ISubAgentsCatalog _subAgentsCatalog;
         private readonly ISubAgentsParallelPolicy _parallelPolicy;
+        private readonly IWorkspaceContext _workspace;
 
         private const string ParallelHint = "Safe to call several times in parallel.";
 
         private readonly object _lock = new object();
         private SubAgentsConfig _cachedConfig;
         private string _cachedModeKey;
+        private IReadOnlyList<ToolDefinition> _cachedMcp;
         private ToolQueue _cachedMainQueue;
 
         private const string TaskParam = "task";
@@ -37,21 +39,28 @@ namespace LMLocal.Infrastructure.Tooling
             IBuiltInVsToolProvider builtInTools,
             IMcpToolManager mcpToolManager,
             ISubAgentsCatalog subAgentsCatalog,
-            ISubAgentsParallelPolicy parallelPolicy)
+            ISubAgentsParallelPolicy parallelPolicy,
+            IWorkspaceContext workspace)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _builtInTools = builtInTools ?? throw new ArgumentNullException(nameof(builtInTools));
             _mcpToolManager = mcpToolManager ?? throw new ArgumentNullException(nameof(mcpToolManager));
             _subAgentsCatalog = subAgentsCatalog ?? throw new ArgumentNullException(nameof(subAgentsCatalog));
             _parallelPolicy = parallelPolicy ?? throw new ArgumentNullException(nameof(parallelPolicy));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
         }
 
+        /// <summary>
+        /// The queue is cached per workspace kind; one built while the workspace was changing is returned but not cached. MCP tools are
+        /// compared by definition, because a server may change a description or parameters and keep the name.
+        /// </summary>
         public ToolQueue GetMainQueue()
         {
             var settings = _settingsManager.Current;
             if (settings == null)
                 return ToolQueue.Main(new List<ToolDefinition>());
 
+            var workspaceKind = _workspace.Current.Kind;
             var enableAiTools = settings.EnableAiTools;
             var enableSubAgents = settings.EnableSubAgents;
             var allowWrite = settings.EnableAiWriteTools;
@@ -64,16 +73,17 @@ namespace LMLocal.Infrastructure.Tooling
                 config = _subAgentsCatalog.TryGetSnapshot();
 
             var modeKey = string.Join("|",
+                workspaceKind.ToString(),
                 enableAiTools ? "T" : "F",
                 enableSubAgents ? "T" : "F",
                 allowWrite ? "T" : "F",
-                BuildNamesKey(builtIn),
-                BuildNamesKey(mcp));
+                BuildNamesKey(builtIn));
 
             lock (_lock)
             {
                 if (_cachedMainQueue != null &&
                     ReferenceEquals(_cachedConfig, config) &&
+                    HasSameDefinitions(_cachedMcp, mcp) &&
                     string.Equals(_cachedModeKey, modeKey, StringComparison.Ordinal))
                 {
                     return _cachedMainQueue;
@@ -97,10 +107,14 @@ namespace LMLocal.Infrastructure.Tooling
 
             var queue = ToolQueue.Main(definitions);
 
+            if (_workspace.Current.Kind != workspaceKind)
+                return queue;
+
             lock (_lock)
             {
                 _cachedConfig = config;
                 _cachedModeKey = modeKey;
+                _cachedMcp = mcp;
                 _cachedMainQueue = queue;
             }
 
@@ -188,13 +202,18 @@ namespace LMLocal.Infrastructure.Tooling
         }
 
         /// <summary>
-        /// True when the agent is visible in the current mode: no tools at all, or every resolvable allowed built-in tool is available.
+        /// True when the agent is visible in the current mode: no resolvable tools at all, at least one allowed built-in tool works here,
+        /// and every allowed built-in tool that works here is available (a tool the user switched off or the write mode hid still hides the agent).
+        /// A tool that only does not work in the current workspace is left out of the agent's queue instead.
         /// </summary>
         private bool IsAgentVisible(SubAgentDefinition agent, HashSet<string> availableNames)
         {
             var allowed = agent.AllowedTools;
             if (allowed == null || allowed.Count == 0)
                 return true;
+
+            int known = 0;
+            int supported = 0;
 
             foreach (var name in allowed)
             {
@@ -206,11 +225,18 @@ namespace LMLocal.Infrastructure.Tooling
                 if (!_builtInTools.ToolExists(trimmed))
                     continue;
 
+                known++;
+
+                if (!_builtInTools.IsSupportedInWorkspace(trimmed))
+                    continue;
+
+                supported++;
+
                 if (!availableNames.Contains(trimmed))
                     return false;
             }
 
-            return true;
+            return known == 0 || supported > 0;
         }
 
         /// <summary>
@@ -377,6 +403,13 @@ namespace LMLocal.Infrastructure.Tooling
                     Required = new List<string> { TaskParam }
                 }
             };
+        }
+
+        private static bool HasSameDefinitions(IReadOnlyList<ToolDefinition> cached, IReadOnlyList<ToolDefinition> current)
+        {
+            return cached != null
+                && cached.Count == current.Count
+                && !cached.Where((definition, i) => !ReferenceEquals(definition, current[i])).Any();
         }
 
         private static string BuildNamesKey(IReadOnlyList<ToolDefinition> tools)

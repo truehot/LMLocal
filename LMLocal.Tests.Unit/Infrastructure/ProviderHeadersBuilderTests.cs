@@ -214,6 +214,73 @@ namespace LMLocal.Tests.Unit.Infrastructure
         }
 
         [Test]
+        public void FindActiveProvider_AnotherProfileWithTheSameConnection_TheIdWins()
+        {
+            var config = CreateConfig(
+                new CustomProvider { Id = 6, ProviderType = "openai", CustomBaseUrl = "https://api.example.com", CustomApiKey = "key" },
+                new CustomProvider { Id = 7, ProviderType = "openai", CustomBaseUrl = "https://api.example.com", CustomApiKey = "key" });
+            var settings = new AppSettings
+            {
+                Provider = "openai",
+                ProviderId = 7,
+                LmStudioBaseUrl = "https://api.example.com",
+                ApiKey = "key"
+            };
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config, settings);
+
+            Assert.That(provider, Is.Not.Null);
+            Assert.That(provider.Id, Is.EqualTo(7));
+        }
+
+        [Test]
+        public void FindActiveProvider_ProfileEditedAfterItWasChosen_IsStillFoundById()
+        {
+            var config = CreateConfig(
+                new CustomProvider { Id = 6, ProviderType = "openai", CustomBaseUrl = "https://old.example.com", CustomApiKey = "old-key" },
+                new CustomProvider { Id = 7, ProviderType = "openai", CustomBaseUrl = "https://new.example.com", CustomApiKey = "new-key" });
+            var settings = new AppSettings
+            {
+                Provider = "openai",
+                ProviderId = 7,
+                LmStudioBaseUrl = "https://old.example.com",
+                ApiKey = "old-key"
+            };
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config, settings);
+
+            Assert.That(provider, Is.Not.Null);
+            Assert.That(provider.Id, Is.EqualTo(7), "the ID wins over another profile with the saved URL and key");
+        }
+
+        [Test]
+        public void FindActiveProvider_BuiltInOfAnotherTypeWithTheSameId_IsNotConfused()
+        {
+            var config = CreateConfig(
+                new CustomProvider { Id = 1, ProviderType = "openai", ProviderName = "Own", CustomBaseUrl = "https://api.example.com" });
+            config.DefaultProviders.Add(new CustomProvider { Id = 1, ProviderType = "ollama", ProviderName = "Ollama", CustomBaseUrl = "http://localhost:11434" });
+
+            var own = ProviderHeadersBuilder.FindActiveProvider(config, new AppSettings { Provider = "OpenAI", ProviderId = 1, LmStudioBaseUrl = "https://api.example.com" });
+            var builtIn = ProviderHeadersBuilder.FindActiveProvider(config, new AppSettings { Provider = "ollama", ProviderId = 1, LmStudioBaseUrl = "http://localhost:11434" });
+
+            Assert.That(own?.ProviderName, Is.EqualTo("Own"));
+            Assert.That(builtIn?.ProviderName, Is.EqualTo("Ollama"));
+        }
+
+        [Test]
+        public void FindActiveProvider_BuiltInWithoutUrl_IsFoundWhenNoOwnProfileSharesItsId()
+        {
+            var config = CreateConfig(
+                new CustomProvider { Id = 7, ProviderType = "openai", ProviderName = "Own", CustomBaseUrl = "https://api.example.com" });
+            config.DefaultProviders.Add(new CustomProvider { Id = 3, ProviderType = "openai", ProviderName = "OpenAI compatible", CustomBaseUrl = "" });
+            var settings = new AppSettings { Provider = "openai", ProviderId = 3, LmStudioBaseUrl = "https://typed.example.com" };
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config, settings);
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("OpenAI compatible"));
+        }
+
+        [Test]
         public void FindActiveProvider_NoMatchingProfile_ReturnsNull()
         {
             var config = CreateConfig(new CustomProvider { Id = 7, ProviderType = "openai", CustomBaseUrl = "https://other.example.com" });
@@ -227,6 +294,103 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
             Assert.That(ProviderHeadersBuilder.FindActiveProvider(null, new AppSettings()), Is.Null);
             Assert.That(ProviderHeadersBuilder.FindActiveProvider(CreateConfig(), null), Is.Null);
+        }
+
+        // =========================================================================
+        // FindActiveProvider — built-in and own profile with the same type and id
+        // =========================================================================
+
+        [Test]
+        public void FindActiveProvider_OwnAndBuiltInWithTheSamePair_UsesTheOwnAddress()
+        {
+            var config = CreateCollidingOpenAiConfig();
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "openai", ProviderId = 3, LmStudioBaseUrl = "https://own.example.com", ApiKey = "own-key" });
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("Own"));
+        }
+
+        [Test]
+        public void FindActiveProvider_OwnAndBuiltInWithTheSamePair_AnotherAddressUsesTheBuiltIn()
+        {
+            var config = CreateCollidingOpenAiConfig();
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "openai", ProviderId = 3, LmStudioBaseUrl = "https://typed.example.com", ApiKey = "typed-key" });
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("OpenAI compatible"));
+            Assert.That(provider.Headers, Is.Null, "the headers of the own profile must not be sent to another address");
+        }
+
+        [Test]
+        public void FindActiveProvider_OwnAndBuiltInWithTheSamePair_NoAddressUsesTheOwnProfile()
+        {
+            var config = CreateCollidingOpenAiConfig();
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "openai", ProviderId = 3, LmStudioBaseUrl = "", ApiKey = "" });
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("Own"));
+        }
+
+        [Test]
+        public void FindActiveProvider_TwoProfilesWithAFilledAddress_TheAddressPicksTheOne()
+        {
+            var config = CreateCollidingOllamaConfig();
+
+            var own = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "ollama", ProviderId = 1, LmStudioBaseUrl = "http://ollama.example.com/" });
+            var builtIn = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "ollama", ProviderId = 1, LmStudioBaseUrl = "http://localhost:11434" });
+
+            Assert.That(own?.ProviderName, Is.EqualTo("Own Ollama"));
+            Assert.That(builtIn?.ProviderName, Is.EqualTo("Ollama"));
+        }
+
+        [Test]
+        public void FindActiveProvider_TwoProfilesWithAFilledAddress_NoAddressUsesTheBuiltIn()
+        {
+            var config = CreateCollidingOllamaConfig();
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "ollama", ProviderId = 1, LmStudioBaseUrl = null });
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("Ollama"));
+        }
+
+        [Test]
+        public void FindActiveProvider_SameAddressWithAnotherKeyInTheProfile_StillUsesThatProfile()
+        {
+            var config = CreateCollidingOpenAiConfig();
+            config.Providers[0].CustomApiKey = "new-key";
+
+            var provider = ProviderHeadersBuilder.FindActiveProvider(config,
+                new AppSettings { Provider = "openai", ProviderId = 3, LmStudioBaseUrl = "https://own.example.com", ApiKey = "old-key" });
+
+            Assert.That(provider?.ProviderName, Is.EqualTo("Own"));
+        }
+
+        private static ProvidersConfigFile CreateCollidingOpenAiConfig()
+        {
+            var config = CreateConfig(new CustomProvider
+            {
+                Id = 3,
+                ProviderType = "openai",
+                ProviderName = "Own",
+                CustomBaseUrl = "https://own.example.com",
+                CustomApiKey = "own-key",
+                Headers = new Dictionary<string, string> { ["X-Team"] = "backend" }
+            });
+            config.DefaultProviders.Add(new CustomProvider { Id = 3, ProviderType = "openai", ProviderName = "OpenAI compatible", CustomBaseUrl = "" });
+            return config;
+        }
+
+        private static ProvidersConfigFile CreateCollidingOllamaConfig()
+        {
+            var config = CreateConfig(new CustomProvider { Id = 1, ProviderType = "ollama", ProviderName = "Own Ollama", CustomBaseUrl = "http://ollama.example.com" });
+            config.DefaultProviders.Add(new CustomProvider { Id = 1, ProviderType = "ollama", ProviderName = "Ollama", CustomBaseUrl = "http://localhost:11434" });
+            return config;
         }
 
         // =========================================================================

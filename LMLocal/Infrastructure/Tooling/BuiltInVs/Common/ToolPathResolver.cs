@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
@@ -284,7 +285,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (string.IsNullOrEmpty(normalized))
                 return ToolPathResult.Failed(prefix + $"Parameter '{parameterName}' is empty.");
             if (string.IsNullOrEmpty(solutionDir))
-                return ToolPathResult.Failed(prefix + "The solution directory is unknown.");
+                return ToolPathResult.Failed(prefix + "The workspace root is unknown.");
 
             if (!_pathResolver.TryResolveFilePath(normalized, solutionDir, out string absolute) || string.IsNullOrEmpty(absolute))
                 return ToolPathResult.Failed(prefix + BuildInvalidPathError(parameterName, normalized, "it cannot be turned into an absolute path"));
@@ -316,7 +317,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                     if (_fileSystem.FileExists(absolute))
                         return ToolPathResult.Failed(prefix + $"Folder not found: '{normalized}'. It is a file.");
                     if (_fileSystem.DirectoryExists(absolute))
-                        return Succeeded(absolute.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), solutionDir, ToolPathKind.Folder);
+                        return Succeeded(DirectoryPath.TrimTrailingSeparators(absolute), solutionDir, ToolPathKind.Folder);
 
                     return await MissingFolderAsync(normalized, solutionDir, allowReplacement, cancellationToken, prefix).ConfigureAwait(false);
 
@@ -364,7 +365,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (items.Count == 0)
                 return ToolPathResult.Failed($"Parameter '{parameterName}' is empty.");
             if (string.IsNullOrEmpty(solutionDir))
-                return ToolPathResult.Failed("The solution directory is unknown.");
+                return ToolPathResult.Failed("The workspace root is unknown.");
 
             var files = new List<string>();
             var directories = new List<string>();
@@ -407,7 +408,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (string.IsNullOrEmpty(normalized))
                 return ToolPathResult.Failed($"Parameter '{parameterName}' is empty.");
             if (string.IsNullOrEmpty(solutionDir))
-                return ToolPathResult.Failed("The solution directory is unknown.");
+                return ToolPathResult.Failed("The workspace root is unknown.");
 
             int? line = null;
             string pathPart = normalized;
@@ -431,7 +432,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
                 if (isDirectory)
                 {
-                    absolute = absolute.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    absolute = DirectoryPath.TrimTrailingSeparators(absolute);
                     return new ToolPathResult { AbsolutePath = absolute, RelativePath = Relative(absolute, solutionDir), IsFolder = true, Scope = SearchScope.ForFolders(new[] { absolute }) };
                 }
             }
@@ -442,7 +443,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 IReadOnlyList<string> projectDirectories = await findProjectDirectoriesAsync(pathPart).ConfigureAwait(false) ?? new string[0];
                 var inside = projectDirectories
                     .Where(d => !string.IsNullOrEmpty(d))
-                    .Select(d => d.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                    .Select(DirectoryPath.TrimTrailingSeparators)
                     .Where(d => _fileSystem.DirectoryExists(d) && _pathResolver.IsPathInsideDirectory(d, solutionDir))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
@@ -472,7 +473,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             var (_, folderCandidates) = await _scopeLookup.FindFoldersByTailAsync(pathPart, solutionDir, cancellationToken).ConfigureAwait(false);
             if (allowReplacement && folderCandidates.Count == 1 && TryResolveInside(folderCandidates[0], solutionDir, true, out string uniqueFolder))
             {
-                uniqueFolder = uniqueFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                uniqueFolder = DirectoryPath.TrimTrailingSeparators(uniqueFolder);
                 return new ToolPathResult
                 {
                     AbsolutePath = uniqueFolder,
@@ -654,10 +655,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             return $"Invalid path in '{parameterName}': '{shownPath}' ({reason}).";
         }
 
-        /// <summary>Error for a path that resolves outside the open solution.</summary>
+        /// <summary>Error for a path that resolves outside the open workspace.</summary>
         public static string BuildOutsideError(string shownPath, string solutionDir, string absolutePath)
         {
-            return $"Path '{shownPath}' is outside the solution directory '{solutionDir}' (resolves to '{absolutePath}').";
+            return $"Path '{shownPath}' is outside the workspace root '{solutionDir}' (resolves to '{absolutePath}').";
         }
     }
 }

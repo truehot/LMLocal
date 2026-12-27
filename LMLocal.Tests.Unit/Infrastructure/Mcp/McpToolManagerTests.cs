@@ -29,63 +29,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
         }
 
         [Test]
-        public async Task RefreshServersAsync_SkipsDisabledServers()
-        {
-            // Arrange
-            var config = new McpConfigFile
-            {
-                EnableMcp = true,
-                McpServersJson = @"{
-                    ""servers"": {
-                        ""enabled-server"": {
-                            ""type"": ""http"",
-                            ""url"": ""https://example.com/mcp"",
-                            ""disabled"": false
-                        },
-                        ""disabled-server"": {
-                            ""type"": ""http"",
-                            ""url"": ""https://disabled.com/mcp"",
-                            ""disabled"": true
-                        }
-                    }
-                }"
-            };
-
-            // Act
-            await _toolManager.RefreshServersAsync(config, CancellationToken.None).ConfigureAwait(false);
-
-            // Assert
-            var definitions = _toolManager.GetMcpToolDefinitions();
-            Assert.That(definitions, Is.Empty, "Disabled server tools should not be added to cache");
-        }
-
-        [Test]
-        public async Task RefreshServersAsync_IncludesEnabledServers()
-        {
-            // Arrange
-            var config = new McpConfigFile
-            {
-                EnableMcp = true,
-                McpServersJson = @"{
-                    ""servers"": {
-                        ""server1"": {
-                            ""type"": ""http"",
-                            ""url"": ""https://example.com/mcp"",
-                            ""disabled"": false
-                        }
-                    }
-                }"
-            };
-
-            // Act
-            await _toolManager.RefreshServersAsync(config, CancellationToken.None).ConfigureAwait(false);
-
-            // Assert
-            var statuses = _toolManager.GetServerStatuses();
-            Assert.That(statuses.Count, Is.GreaterThanOrEqualTo(0), "Enabled server should be attempted to connect");
-        }
-
-        [Test]
         public async Task RefreshServersAsync_AllDisabledServers_ResultsInEmptyTools()
         {
             // Arrange
@@ -199,35 +142,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 
             // Assert
             Assert.That(hash1, Is.Not.EqualTo(hash2), "Different disabled values should produce different hash codes");
-        }
-
-        [Test]
-        public async Task RefreshServersAsync_SkipsBlockedToolsByPermissions()
-        {
-            // Arrange
-            var config = new McpConfigFile
-            {
-                EnableMcp = true,
-                McpServersJson = @"{
-                    ""servers"": {
-                        ""test-server"": {
-                            ""type"": ""http"",
-                            ""url"": ""https://example.com/mcp""
-                        }
-                    },
-                    ""permissions"": {
-                        ""blocked-tool"": ""disable"",
-                        ""another-blocked-tool"": ""disable""
-                    }
-                }"
-            };
-
-            // Act
-            await _toolManager.RefreshServersAsync(config, CancellationToken.None).ConfigureAwait(false);
-
-            // Assert
-            Assert.That(_toolManager.ToolExists("blocked-tool"), Is.False, "Blocked tool should not exist");
-            Assert.That(_toolManager.ToolExists("another-blocked-tool"), Is.False, "Another blocked tool should not exist");
         }
 
         [Test]

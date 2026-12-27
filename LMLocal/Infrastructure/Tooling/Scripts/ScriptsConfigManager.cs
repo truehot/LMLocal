@@ -6,11 +6,12 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Security;
 
 namespace LMLocal.Infrastructure.Tooling.Scripts
 {
     /// <summary>
-    /// Access to <c>scripts.json</c>: the enable switch, the approval mode and the limits of a script run.
+    /// Access to <c>scripts.json</c>: the enable switch, the approval mode, the limits of a script run and the model its calls may use.
     /// </summary>
     internal interface IScriptsConfigManager
     {
@@ -36,15 +37,17 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
         string ChatFolder { get; }
     }
 
-    internal sealed class ScriptsConfigManager : IScriptsConfigManager
+    internal sealed class ScriptsConfigManager : IScriptsConfigManager, IApiKeyFile
     {
         private readonly string _filePath;
         private readonly string _chatFolder;
         private readonly IFileSystem _fileSystem;
         private readonly SemaphoreSlim _fileLock = new SemaphoreSlim(1, 1);
+        private readonly ApiKeyFileLock _keyFileLock;
+        private readonly string _settingsFilePath;
         private volatile ScriptsConfigFile _current;
 
-        public ScriptsConfigManager(IFileSystem fileSystem, ISettingsManager settingsManager)
+        public ScriptsConfigManager(IFileSystem fileSystem, ISettingsManager settingsManager, ApiKeyFileLock keyFileLock = null, string settingsFilePath = null)
         {
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             if (settingsManager == null)
@@ -59,6 +62,10 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             _fileSystem.ValidateFilePath(filePath);
             _fileSystem.EnsureDirectoryExistsForFile(filePath);
             _filePath = filePath;
+            _keyFileLock = keyFileLock;
+            _settingsFilePath = string.IsNullOrWhiteSpace(settingsFilePath)
+                ? ApiKeyFileLock.ResolveSettingsFilePath(settingsManager)
+                : settingsFilePath;
         }
 
         /// <summary>Path of <c>scripts.json</c>.</summary>
@@ -106,16 +113,7 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             if (problem != null)
                 throw new InvalidOperationException(problem);
 
-            await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, config.ToJsonIndented(), cancellationToken, content => content.FromJson<ScriptsConfigFile>()).ConfigureAwait(false);
-                _current = config;
-            }
-            finally
-            {
-                _fileLock.Release();
-            }
+            await SaveLockedAsync(() => Task.FromResult(config), cancellationToken).ConfigureAwait(false);
         }
 
         public Task SetApprovalModeAsync(string mode, CancellationToken cancellationToken = default)
@@ -128,25 +126,94 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             return ChangeAsync(config => config.EnableScripts = enabled, cancellationToken);
         }
 
-        /// <summary>
-        /// Reads the file, changes one value and writes it back under the same lock, so a save of the dialog that runs at the
-        /// same time cannot overwrite the value with the snapshot it read before.
-        /// </summary>
-        private async Task ChangeAsync(Action<ScriptsConfigFile> change, CancellationToken cancellationToken)
+        /// <summary>Raw text of <c>scripts.json</c>, or null when the file does not exist.</summary>
+        public async Task<string> ReadRawAsync(CancellationToken cancellationToken = default)
+        {
+            if (!_fileSystem.FileExists(_filePath))
+                return null;
+
+            return await _fileSystem.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>Rewrites the API keys of <c>scripts.json</c>: the key of the script model is encrypted or decrypted like the keys of the other files.</summary>
+        public async Task<bool> RewriteKeysAsync(bool protect, CancellationToken cancellationToken = default)
         {
             await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                ScriptsConfigFile config = await ReadAsync(cancellationToken).ConfigureAwait(false);
-                change(config);
+                string raw = await ReadRawAsync(cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(raw))
+                    return true;
 
-                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, config.ToJsonIndented(), cancellationToken, content => content.FromJson<ScriptsConfigFile>()).ConfigureAwait(false);
-                _current = config;
+                if (!ApiKeyProtection.IsValidJson(raw))
+                {
+                    InternalLogger.Error("scripts.json is not valid JSON; its API keys are left as they are.");
+                    return false;
+                }
+
+                string rewritten = protect ? ApiKeyProtection.ProtectJson(raw) : ApiKeyProtection.UnprotectJson(raw);
+                if (string.Equals(rewritten, raw, StringComparison.Ordinal))
+                    return true;
+
+                await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, rewritten, cancellationToken).ConfigureAwait(false);
+                return true;
             }
             finally
             {
                 _fileLock.Release();
             }
+        }
+
+        /// <summary>
+        /// Reads the file, changes one value and writes it back under the same lock, so a save of the dialog that runs at the
+        /// same time cannot overwrite the value with the snapshot it read before.
+        /// </summary>
+        private Task ChangeAsync(Action<ScriptsConfigFile> change, CancellationToken cancellationToken)
+        {
+            return SaveLockedAsync(
+                async () =>
+                {
+                    ScriptsConfigFile config = await ReadAsync(cancellationToken).ConfigureAwait(false);
+                    change(config);
+                    return config;
+                },
+                cancellationToken);
+        }
+
+        /// <summary>Builds the config and writes it under both locks; the key lock comes first, because the key protection service holds it while it calls <see cref="RewriteKeysAsync"/>.</summary>
+        private async Task SaveLockedAsync(Func<Task<ScriptsConfigFile>> build, CancellationToken cancellationToken)
+        {
+            FileStream keyLock = null;
+            bool lockTaken = false;
+            try
+            {
+                if (_keyFileLock != null)
+                    keyLock = await _keyFileLock.AcquireAsync(cancellationToken).ConfigureAwait(false);
+
+                await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                lockTaken = true;
+
+                ScriptsConfigFile config = await build().ConfigureAwait(false);
+                await WriteCoreAsync(config, cancellationToken).ConfigureAwait(false);
+                _current = config;
+            }
+            finally
+            {
+                if (lockTaken)
+                    _fileLock.Release();
+
+                keyLock?.Dispose();
+            }
+        }
+
+        /// <summary>Writes the file; the model key is encrypted when the settings ask for it.</summary>
+        private async Task WriteCoreAsync(ScriptsConfigFile config, CancellationToken cancellationToken)
+        {
+            string json = config.ToJsonIndented();
+            if (await ApiKeyProtection.ResolveWriteModeAsync(_fileSystem, _settingsFilePath, cancellationToken).ConfigureAwait(false))
+                json = ApiKeyProtection.ProtectJson(json);
+
+            await ConfigFileWriter.WriteAllTextAsync(_fileSystem, _filePath, json, cancellationToken, content => content.FromJson<ScriptsConfigFile>()).ConfigureAwait(false);
         }
 
         private async Task<ScriptsConfigFile> ReadAsync(CancellationToken cancellationToken)
@@ -185,13 +252,13 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             }
         }
 
-        /// <summary>The file as written, without the folders a hand edit could have pointed at the keys of <c>LMLocalChat</c>.</summary>
+        /// <summary>The file as written, with the model key decrypted and without the folders a hand edit could have pointed at the keys of <c>LMLocalChat</c>.</summary>
         private ScriptsConfigFile Parse(string content)
         {
             if (string.IsNullOrWhiteSpace(content))
                 return ScriptsConfigFile.CreateDefault();
 
-            ScriptsConfigFile config = content.FromJson<ScriptsConfigFile>();
+            ScriptsConfigFile config = ApiKeyProtection.UnprotectJson(content).FromJson<ScriptsConfigFile>();
             if (config == null)
                 return ScriptsConfigFile.CreateDefault();
 

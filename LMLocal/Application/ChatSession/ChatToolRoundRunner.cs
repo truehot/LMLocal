@@ -237,7 +237,7 @@ namespace LMLocal.Application.ChatSession
             // time the tool itself is allowed to run.
             else if (await RequestApprovalAsync(uiCallId, toolCall, preflight, onMessage, ct).ConfigureAwait(false))
             {
-                toolResult = await ExecuteApprovedToolAsync(toolCall, uiCallId, onMessage, ct, usageContext).ConfigureAwait(false);
+                toolResult = await ExecuteApprovedToolAsync(ApplyApprovedArguments(toolCall, preflight), uiCallId, onMessage, ct, usageContext).ConfigureAwait(false);
             }
             else
             {
@@ -267,9 +267,26 @@ namespace LMLocal.Application.ChatSession
 
         private Task<bool> RequestApprovalAsync(string uiCallId, ToolCallRecord toolCall, ToolPreflightResult preflight, Func<SessionMessage, Task> onMessage, CancellationToken ct)
         {
-            return preflight?.Code == null
+            return preflight == null
                 ? _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, onMessage, ct)
-                : _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, preflight.Code, preflight.CodeNote, onMessage, ct);
+                : _approvalService.RequestAsync(uiCallId, toolCall.FunctionName, toolCall.ArgumentsJson, preflight, onMessage, ct);
+        }
+
+        /// <summary>The call as the card showed it; the recorded call keeps the arguments the model sent.</summary>
+        private static ToolCallRecord ApplyApprovedArguments(ToolCallRecord toolCall, ToolPreflightResult preflight)
+        {
+            if (preflight?.ApprovedArgumentsJson == null)
+                return toolCall;
+
+            return new ToolCallRecord
+            {
+                Index = toolCall.Index,
+                CallId = toolCall.CallId,
+                FunctionName = toolCall.FunctionName,
+                ArgumentsJson = preflight.ApprovedArgumentsJson,
+                IsInvalid = toolCall.IsInvalid,
+                ExtraContentJson = toolCall.ExtraContentJson
+            };
         }
 
         /// <summary>
@@ -293,10 +310,10 @@ namespace LMLocal.Application.ChatSession
 
                 if (toolCts.IsCancellationRequested && !ct.IsCancellationRequested && !toolResult.IsSuccess)
                 {
-                    var timeoutText = $"Tool '{toolCall.FunctionName}' timed out after {(int)toolTimeout.TotalSeconds} s.";
-                    toolResult.Error = timeoutText;
+                    string timeoutText = $"timed out after {(int)toolTimeout.TotalSeconds} s.";
+                    toolResult.Error = $"Tool '{toolCall.FunctionName}' {timeoutText}";
                     toolResult.Result = null;
-                    toolResult.UserMessage = timeoutText;
+                    toolResult.UserMessage = $"Tool {_toolManager.GetToolLabel(toolCall.FunctionName)} {timeoutText}";
                 }
 
                 return toolResult;

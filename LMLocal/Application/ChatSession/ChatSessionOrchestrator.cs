@@ -60,7 +60,7 @@ namespace LMLocal.Application.ChatSession
         private const int MAX_CONTEXT_OVERFLOW_RETRIES = 2;
 
         /// <summary>Answer to a prompt sent while the chat on screen was not started in the open solution.</summary>
-        private const string ChatOfAnotherSolutionText = "This chat was not started in the open solution. Your prompt was not sent.";
+        private const string ChatOfAnotherSolutionText = "This chat was not started in the open solution or folder. Your prompt was not sent.";
 
         private delegate Task<ChatSessionState> StateHandler(
             ChatSessionOrchestrator instance,

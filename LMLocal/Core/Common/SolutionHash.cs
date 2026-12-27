@@ -13,7 +13,7 @@ namespace LMLocal.Core.Common
         internal const int FolderNameLength = 16;
 
         /// <summary>
-        /// Lowercase hex SHA-256 of the solution folder; empty when the folder is unknown, so callers never build a folder name out of nothing.
+        /// Lowercase hex SHA-256 of the solution folder without its trailing separator; empty when the folder is unknown, so callers never build a folder name out of nothing.
         /// </summary>
         internal static string Compute(string solutionDirectory)
         {
@@ -22,7 +22,7 @@ namespace LMLocal.Core.Common
 
             using (var sha = SHA256.Create())
             {
-                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(solutionDirectory));
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(solutionDirectory.TrimEnd('\\')));
                 return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }
         }

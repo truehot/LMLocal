@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
@@ -14,8 +15,6 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
-using Microsoft.VisualStudio.Shell;
-using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
@@ -30,7 +29,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class GetSymbolInfoJs : IGetSymbolInfoJs
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IVsSolutionFilesScanner _solutionFilesScanner;
         private readonly ISearchResultCache _searchCache;
@@ -51,13 +50,21 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private const int MaxChainParses = 50;
         private const int MaxConfigRoots = 100;
 
+        private const string FolderListingTruncatedNote = "The open folder listing stopped at its file limit, so not all files were examined; some symbols or references may be missing. Pass file_path to check a specific file.";
+
+        private const string FilesLimitNote = "The search was limited: only the first 1500 files of the workspace were scanned, so definitions or references in the rest of the workspace may be missing. Pass file_path to check a specific file.";
+
+        private const string CandidateLimitNote = "The search was limited: only the first 200 files that contain the symbol were parsed, so definitions or references in other files may be missing. Pass file_path to check a specific file.";
+
         private static readonly string[] DefaultExtensions = { ".js", ".mjs", ".cjs" };
 
         public string ToolName => "get_symbol_info_js";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         public GetSymbolInfoJs(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IVsSolutionFilesScanner solutionFilesScanner,
             ISearchResultCache searchCache,
@@ -66,7 +73,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IMissingFileHint missingFileHint = null,
             IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _solutionFilesScanner = solutionFilesScanner ?? throw new ArgumentNullException(nameof(solutionFilesScanner));
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
@@ -81,14 +88,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Retrieves navigation information for a JavaScript symbol: direct declarations (file, line, column, declaration type), calls/references (file, line, line text, context), the definition chain (forward through imports) and importers (backward references). Results are grouped by file. Supports only .js, .mjs, .cjs. Use when the symbol is known. Symbol_name must be at least 3 characters. References limited to 5000, paginated by page size (default 50). Lines are 1-indexed. An empty definitions array does not establish that the symbol has no definition. When definitions is empty but definition_chain contains files, those files identify locations that may contain the definition and should be inspected to resolve the definition. Independent: several calls can go in one response.",
+                Description = "Retrieves navigation information for a JavaScript symbol: direct declarations (file, line, column, declaration type), calls/references (file, line, line text, context), the definition chain (forward through imports) and importers (backward references). Results are grouped by file. Supports only .js, .mjs, .cjs. Without 'file_path', scans the files of the open workspace (solution): the files of the projects when a solution is open, and all files of the folder when a folder is open. Use when the symbol is known. Symbol_name must be at least 3 characters. References limited to 5000, paginated by page size (default 50). Lines are 1-indexed. An empty definitions array does not establish that the symbol has no definition. When definitions is empty but definition_chain contains files, those files identify locations that may contain the definition and should be inspected to resolve the definition. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
                     Properties = new Dictionary<string, ToolDetails>
                     {
                         { "symbol_name", new ToolDetails { Type = "string", Description = "The name of the symbol to search for (case-insensitive). Minimum 3 characters." } },
-                        { "file_path", new ToolDetails { Type = "string", Description = "Limit search to a specific file (relative or absolute path). When set, only that file is scanned (real scope), no full-solution scan." } },
+                        { "file_path", new ToolDetails { Type = "string", Description = "Limit search to a specific file (relative or absolute path). When set, only that file is scanned (real scope), no full-workspace (solution) scan." } },
                         { "include_references", new ToolDetails { Type = "boolean", Description = "Whether to include calls/references. Default true." } },
                         { "max_references", new ToolDetails { Type = "integer", Description = "Number of references per page (page size). Default 50, max 200." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so symbol_name and file_path may be left out. Pass 'last' (together with the same symbol_name and file_path) to get the last page of references, 'first' for the first." } }
@@ -100,6 +107,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
+            int cacheVersion = _searchCache.Version;
+
             try
             {
                 var selection = PageSelection.From(parameters);
@@ -118,7 +127,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     if (selection.UseEntry)
                     {
                         int entryPageSize = ReadPageSize(parameters);
-                        return BuildResponse(entry, selection.Offset(entryPageSize, entry.References?.Count ?? 0), entryPageSize, selection.Id, null);
+                        return BuildResponse(entry, selection.Offset(entryPageSize, entry.References?.Count ?? 0), entryPageSize, selection.Id, CombineNotes(selection.Warning, found ? byId.Note : null));
                     }
                 }
 
@@ -127,10 +136,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!string.IsNullOrEmpty(error))
                     return Error(selection.WithPagingHint(error), symbolName);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.", symbolName);
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen, symbolName);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 string targetFilePath = null;
                 string pathNote = null;
@@ -145,22 +155,28 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     pathNote = resolved.Note;
                 }
 
-                string warning = string.IsNullOrEmpty(pathNote) ? selection.Warning : (string.IsNullOrEmpty(selection.Warning) ? pathNote : selection.Warning + " " + pathNote);
+                string warning = CombineNotes(selection.Warning, pathNote);
 
                 var filter = new EnumerateSolutionFilesFilter
                 {
                     ExtensionFilter = string.Join(",", DefaultExtensions),
                     ReturnRelative = false,
-                    Limit = MaxFilesToScan,
+                    Limit = MaxFilesToScan + 1,
                     IncludeProjects = true
                 };
 
                 List<string> allFiles = null;
+                bool filesLimitReached = false;
+                bool folderListingTruncated = false;
                 if (targetFilePath == null)
                 {
-                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-                    allFiles = (await _solutionFilesScanner.EnumerateSolutionFilesAsync(filter, cancellationToken)).ToList();
-                    await TaskScheduler.Default;
+                    var listings = await _solutionFilesScanner.EnumerateWorkspaceFilesAsync(workspace, new[] { filter }, cancellationToken).ConfigureAwait(false);
+                    allFiles = listings[0].Files.ToList();
+                    filesLimitReached = TrimToLimit(allFiles, MaxFilesToScan);
+                    if (filesLimitReached)
+                        InternalLogger.Warn($"{ToolName}: file limit of {MaxFilesToScan} reached for '{symbolName}'.");
+
+                    folderListingTruncated = listings[0].IsTruncated;
                 }
 
                 var roots = new List<string>();
@@ -189,28 +205,31 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 string configFilePath = config?.ConfigFilePath ?? "";
 
                 string cacheKey = BuildCacheKey(symbolName, filePathParam, includeReferences, configHash, configFilePath);
-                if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<JsSymbolInfoResponse> cached))
+                if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<JsSymbolInfoResponse> cached))
                 {
                     var cachedInfo = cached.AllResults.FirstOrDefault();
                     if (cachedInfo != null)
                     {
-                        return BuildResponse(cachedInfo, selection.Offset(pageSize, cachedInfo.References?.Count ?? 0), pageSize, _searchCache.GetId(cacheKey), warning);
+                        return BuildResponse(cachedInfo, selection.Offset(pageSize, cachedInfo.References?.Count ?? 0), pageSize, _searchCache.GetId(cacheKey, cacheVersion), CombineNotes(warning, cached.Note));
                     }
                 }
 
-                var fullResult = await ExecuteCoreAsync(symbolName, targetFilePath, includeReferences, solutionDir, config, allFiles, cancellationToken);
+                var (fullResult, candidateLimitReached) = await ExecuteCoreAsync(symbolName, targetFilePath, includeReferences, solutionDir, config, allFiles, workspace.Kind == WorkspaceKind.Folder, cancellationToken);
                 if (!fullResult.Success)
                     return fullResult;
+
+                string limitNote = BuildLimitNote(filesLimitReached, folderListingTruncated, candidateLimitReached);
 
                 var cacheEntry = new CachedToolResults<JsSymbolInfoResponse>
                 {
                     AllResults = new List<JsSymbolInfoResponse> { fullResult },
                     ItemsScanned = 1,
+                    Note = limitNote,
                     Subject = symbolName
                 };
-                _searchCache.Set(cacheKey, solutionDir, cacheEntry);
+                _searchCache.Set(cacheKey, cacheVersion, cacheEntry);
 
-                return BuildResponse(fullResult, selection.Offset(pageSize, fullResult.References?.Count ?? 0), pageSize, _searchCache.GetId(cacheKey), warning);
+                return BuildResponse(fullResult, selection.Offset(pageSize, fullResult.References?.Count ?? 0), pageSize, _searchCache.GetId(cacheKey, cacheVersion), CombineNotes(warning, limitNote));
             }
             catch (OperationCanceledException)
             {
@@ -227,6 +246,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private static int ReadPageSize(Dictionary<string, object> parameters)
         {
             return ToolParameter.GetClampedInt(parameters, "max_references", DefaultPageSize, 1, MaxPageSize);
+        }
+
+        /// <summary>Joins the note of the call with the stored note of the result set; a null or empty part adds nothing.</summary>
+        internal static string CombineNotes(string note, string addition)
+        {
+            if (string.IsNullOrEmpty(addition))
+                return note;
+            return string.IsNullOrEmpty(note) ? addition : note + " " + addition;
+        }
+
+        /// <summary>Note of a partial search: the workspace files, the walk of the open folder and the files parsed for the symbol each have their own limit.</summary>
+        internal static string BuildLimitNote(bool filesLimitReached, bool folderListingTruncated, bool candidateLimitReached)
+        {
+            string note = filesLimitReached ? FilesLimitNote : null;
+            note = CombineNotes(note, folderListingTruncated ? FolderListingTruncatedNote : null);
+            return CombineNotes(note, candidateLimitReached ? CandidateLimitNote : null);
         }
 
         private JsSymbolInfoResponse BuildResponse(JsSymbolInfoResponse fullResult, int skip, int pageSize, string cacheId, string warning)
@@ -320,17 +355,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return groups.Values.ToList();
         }
 
-        private async Task<JsSymbolInfoResponse> ExecuteCoreAsync(
+        internal async Task<(JsSymbolInfoResponse Response, bool CandidateLimitReached)> ExecuteCoreAsync(
             string symbolName,
             string targetFilePath,
             bool includeReferences,
             string solutionDir,
             JsConfig config,
             List<string> allFiles,
+            bool folderWorkspace,
             CancellationToken cancellationToken)
         {
             try
             {
+                bool candidateLimitReached = false;
                 var parseResults = new ConcurrentDictionary<string, JsFileParseResult>(StringComparer.OrdinalIgnoreCase);
 
                 var candidates = new List<ParseCandidate>();
@@ -344,11 +381,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 }
                 else if (allFiles != null)
                 {
-                    foreach (var filePath in allFiles)
+                    for (int i = 0; i < allFiles.Count; i++)
                     {
+                        string filePath = allFiles[i];
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        if (SourceFileFilter.ShouldExclude(filePath))
+                        if (folderWorkspace ? SourceFileFilter.IsExcludedFile(Path.GetFileName(filePath)) : SourceFileFilter.ShouldExclude(filePath, solutionDir))
                             continue;
 
                         string content = await ReadFileContentSafeAsync(filePath, cancellationToken);
@@ -363,6 +401,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             candidates.Add(new ParseCandidate { FilePath = filePath, Text = content });
                             if (candidates.Count >= MaxParseCandidates)
                             {
+                                candidateLimitReached = i < allFiles.Count - 1;
                                 InternalLogger.Warn($"GetSymbolInfoJs: candidate limit {MaxParseCandidates} reached for '{symbolName}', stopping scan.");
                                 break;
                             }
@@ -513,16 +552,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 response.Files = BuildFileGroups(allDefinitions, response.References, response.Importers);
 
-                return response;
+                return (response, candidateLimitReached);
             }
             catch (OperationCanceledException)
             {
-                return Error("Operation was cancelled.", symbolName);
+                return (Error("Operation was cancelled.", symbolName), false);
             }
             catch (Exception ex)
             {
                 InternalLogger.Error("GetSymbolInfoJs: ExecuteCoreAsync error", ex);
-                return Error(ex.Message, symbolName);
+                return (Error(ex.Message, symbolName), false);
             }
         }
 

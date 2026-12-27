@@ -72,9 +72,17 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 fileSystem ?? new DefaultFileSystem(),
                 _root,
                 FileLockManager.Shared,
-                () => solutionDirectory,
-                () => solutionPath,
+                () => WorkspaceOf(solutionDirectory, solutionPath),
                 () => vsKey);
+        }
+
+        /// <summary>The workspace of a test: a solution when both parts are given, a folder when only the directory is, and nothing when the directory is blank.</summary>
+        private static WorkspaceInfo WorkspaceOf(string directory, string path)
+        {
+            if (string.IsNullOrWhiteSpace(directory))
+                return WorkspaceInfo.None;
+
+            return string.IsNullOrWhiteSpace(path) ? WorkspaceInfo.Folder(directory) : WorkspaceInfo.Solution(directory, path);
         }
 
         private string[] SessionFiles()
@@ -317,6 +325,29 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(SessionFiles(), Is.EqualTo(new[] { path }), "a continued session stays in the folder of its first line");
             Assert.That(ReadSessionLines(path), Has.Length.EqualTo(3));
+        }
+
+        [Test]
+        public async Task SessionVersion_GrowsWithEveryOpenedChat_AlsoOnReturnToAnEarlierOne()
+        {
+            using (var service = CreateService())
+            {
+                await service.SaveLastMessageAsync(new ChatMessage("user", "hello"));
+                string sessionId = service.CurrentSessionId.ToString();
+                int first = service.SessionVersion;
+
+                await service.SaveLastMessageAsync(new ChatMessage("assistant", "hi"));
+                await service.LoadSessionByIdAsync(sessionId, continueSession: true);
+                Assert.That(service.SessionVersion, Is.EqualTo(first), "the same chat stays open");
+
+                await service.MarkNewSessionAsync();
+                int another = service.SessionVersion;
+                Assert.That(another, Is.GreaterThan(first), "a new chat was opened");
+
+                await service.LoadSessionByIdAsync(sessionId, continueSession: true);
+                Assert.That(service.CurrentSessionId.ToString(), Is.EqualTo(sessionId));
+                Assert.That(service.SessionVersion, Is.GreaterThan(another), "a return to the first chat counts as opening a chat");
+            }
         }
 
         [Test]
@@ -814,6 +845,62 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public string Path { get; set; }
         }
 
+        [Test]
+        public void CurrentSolution_TakesFolderAndFileFromOneSnapshot()
+        {
+            _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
+
+            int calls = 0;
+            var service = new ChatPersistenceService(
+                _settings.Object,
+                new DefaultFileSystem(),
+                _root,
+                FileLockManager.Shared,
+                () =>
+                {
+                    calls++;
+                    return calls == 1
+                        ? WorkspaceInfo.Solution(@"C:\Work\One", @"C:\Work\One\One.sln")
+                        : WorkspaceInfo.Folder(@"C:\Work\Two");
+                });
+
+            SolutionListing listing = service.CurrentSolution;
+
+            Assert.That(listing, Is.Not.Null);
+            Assert.That(listing.Path, Is.EqualTo(@"C:\Work\One\One.sln"), "the folder and the file belong to the same workspace");
+            Assert.That(calls, Is.EqualTo(1), "the workspace is read once for the whole listing");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task NewSession_WhenTheWorkspaceChangesOnEveryRead_TakesFolderAndSolutionFromOneSnapshot(bool startWithMessages)
+        {
+            int calls = 0;
+
+            using (var service = new ChatPersistenceService(
+                _settings.Object,
+                new DefaultFileSystem(),
+                _root,
+                FileLockManager.Shared,
+                () => calls++ % 2 == 0
+                    ? WorkspaceInfo.Solution(SolutionDir, SolutionPath)
+                    : WorkspaceInfo.Solution(OtherSolutionDir, OtherSolutionPath)))
+            {
+                var message = new ChatMessage("user", "hello");
+
+                if (startWithMessages)
+                    await service.StartSessionWithMessagesAsync(new[] { message });
+                else
+                    await service.SaveLastMessageAsync(message);
+
+                string file = SessionFiles().Single();
+                string folder = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)));
+                string expectedPath = folder == SolutionHash.ComputeFolderName(SolutionDir) ? SolutionPath : OtherSolutionPath;
+
+                Assert.That((string)JObject.Parse(ReadSessionLines(file)[0])["solution"], Is.EqualTo(expectedPath));
+            }
+        }
+
         private ChatPersistenceService CreateServiceFor(SolutionSwitch solution, bool loggingEnabled = true, Func<string> vsKey = null, bool keepChat = false)
         {
             _settings.Setup(s => s.Current).Returns(new AppSettings
@@ -827,8 +914,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 new DefaultFileSystem(),
                 _root,
                 FileLockManager.Shared,
-                () => solution.Directory,
-                () => solution.Path,
+                () => WorkspaceOf(solution.Directory, solution.Path),
                 vsKey);
         }
 

@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections;
@@ -25,7 +26,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class InsertFileLines : IInsertFileLines
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -48,8 +49,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "insert_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         public InsertFileLines(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             ISnapshotManager snapshotManager,
             IFileSystem fileSystem,
@@ -57,7 +60,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IToolPathResolver toolPathResolver = null,
             IProjectReloader projectReloader = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -71,7 +74,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Inserts lines at a specific position in a file. Lines are 1-indexed: position=0 inserts before the first line, position=5 inserts after line 5. Pads the file with empty lines if position exceeds the current line count (at most 50; more is rejected with the real line count). The new_lines string can contain multiple lines separated by \\n or \\r\\n. Must not be empty. Fails if the file does not exist or is outside the solution directory. " +
+                Description = "Inserts lines at a specific position in a file. Lines are 1-indexed: position=0 inserts before the first line, position=5 inserts after line 5. Pads the file with empty lines if position exceeds the current line count (at most 50; more is rejected with the real line count). The new_lines string can contain multiple lines separated by \\n or \\r\\n. Must not be empty. Fails if the file does not exist or is outside the workspace root. " +
                               $"SEVERAL INSERTS: put them all in '{InsertsParameter}' in ONE call - up to {MaxInserts}, into one file or several files, in any order, all taken from the same read. Every position and expected_line refers to the file as read: the tool checks all inserts first, then sorts them bottom-up and writes each file once. A top-level insert (file_path, position, new_lines) sent together with '{InsertsParameter}' is applied as its first entry; an exact repeat of an insert is applied once. The answer then has one block per file in files[]; if a write fails after earlier files were written, those files stay written and the remaining files are marked not_attempted - report that partial result. Without a non-empty '{InsertsParameter}' the call is a single insert and the answer has the single shape. " +
                               "If expected_line is provided and the line at 'position' doesn't match, the tool searches nearby lines (±50, trailing whitespace ignored, then after character normalization: typographic spaces, quotes, dashes, and invisible characters such as zero-width, soft hyphen, bidi marks, control characters and noncharacters ignored) and applies a single match there (auto_corrected=true, plus matched_with_normalization=true for the second pass); expected_line is checked even when position is past the end of the file. " +
                               $"SEVERAL INSERTS IN ONE FILE WITHOUT '{InsertsParameter}': send them in ONE turn, ordered bottom-up (LARGEST position first), all taken from the same read; calls run in the order sent, and an insert never shifts the lines above it. success=false means nothing was inserted; error_message says why, and candidates list the positions when expected_line matches several places. Only then re-read the file and retry; after a successful insert you do not need to re-read it. " +
@@ -139,10 +142,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (error != null)
                     return Error(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
@@ -238,7 +242,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 response.Note = ProjectWriteGuard.Append(
                     resolution.Note,
-                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false));
+                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, workspace.Kind, cancellationToken).ConfigureAwait(false));
 
                 return response;
             }
@@ -297,10 +301,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (error != null)
                     return BatchError(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return BatchError("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return BatchError(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 var groups = new List<FileGroup>();
                 var byPath = new Dictionary<string, FileGroup>(StringComparer.OrdinalIgnoreCase);
@@ -354,7 +359,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         continue;
                     }
 
-                    InsertFileResult fileResult = await WriteGroupAsync(group, cancellationToken).ConfigureAwait(false);
+                    InsertFileResult fileResult = await WriteGroupAsync(group, workspace.Kind, cancellationToken).ConfigureAwait(false);
                     files.Add(fileResult);
 
                     if (!fileResult.Written)
@@ -502,7 +507,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// Writes one prepared file: one snapshot, one write, one syntax check of the final text and one project note.
         /// Never throws, so a failure after earlier writes still returns a truthful answer.
         /// </summary>
-        private async Task<InsertFileResult> WriteGroupAsync(FileGroup group, CancellationToken cancellationToken)
+        private async Task<InsertFileResult> WriteGroupAsync(FileGroup group, WorkspaceKind workspaceKind, CancellationToken cancellationToken)
         {
             // The snapshot only reads the file: when it fails, the file is still as it was.
             try
@@ -548,7 +553,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 result.Note = ProjectWriteGuard.Append(
                     result.Note,
-                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, group.AbsolutePath, cancellationToken).ConfigureAwait(false));
+                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, group.AbsolutePath, workspaceKind, cancellationToken).ConfigureAwait(false));
             }
             catch (Exception ex)
             {

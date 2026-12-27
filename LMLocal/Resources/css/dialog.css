@@ -40,6 +40,39 @@
     #confirm-dialog .checkbox-container .settings-description {
         display: block;
     }
+/* ====== Save profile dialog styles ====== */
+#save-profile-dialog {
+    width: 420px;
+    max-width: 95vw;
+}
+
+    #save-profile-dialog .settings-group {
+        margin-bottom: 16px;
+    }
+
+        #save-profile-dialog .settings-group:last-child {
+            margin-bottom: 0;
+        }
+
+    #save-profile-dialog .settings-description {
+        margin-bottom: 6px;
+    }
+
+    #save-profile-dialog #save-profile-name {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        background: var(--input-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        color: var(--text-color);
+    }
+
+        #save-profile-dialog #save-profile-name:focus {
+            border-color: var(--accent-color);
+            outline: none;
+        }
+
 /* ====== Setting dialog styles ====== */
 
 #settings-dialog {

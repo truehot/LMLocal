@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
@@ -7,8 +8,11 @@ using LMLocal.Core.Models;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Infrastructure.Tooling.Mcp;
 using LMLocal.Infrastructure.Tooling.Mcp.Abstractions;
+using LMLocal.Infrastructure.Tooling.Mcp.Models;
 using LMLocal.Infrastructure.WebView.Models;
 using LMLocal.Models;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.WebView.Controllers
 {
@@ -17,8 +21,10 @@ namespace LMLocal.Infrastructure.WebView.Controllers
     /// </summary>
     public interface IMcpController
     {
+        /// <summary>The stored configuration with <c>ConnectionErrors</c>, a line for each server that is not connected.</summary>
         Task<string> GetMcpConfigAsync();
-        Task<bool> UpdateMcpConfigAsync(string newMcpConfigJson);
+        /// <summary>Saves the configuration and reconnects. Returns JSON <c>{ success: bool, error?: string }</c>, so the dialog can show why a save was refused.</summary>
+        Task<string> UpdateMcpConfigAsync(string newMcpConfigJson);
         Task<string> TestMcpConnectionAsync(string payload);
     }
 
@@ -41,7 +47,15 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             try
             {
                 var config = await _mcpConfigManager.GetAsync().ConfigureAwait(false);
-                return config?.ToJson() ?? "{}";
+                if (config == null)
+                    return "{}";
+
+                JObject result = JObject.Parse(config.ToJson());
+                result["ConnectionErrors"] = new JArray(_mcpToolManager.GetServerStatuses()
+                    .Where(status => status.Status == McpServerStatus.Error)
+                    .OrderBy(status => status.ServerName, StringComparer.Ordinal)
+                    .Select(status => $"{status.ServerName}: {status.ErrorMessage}"));
+                return result.ToString(Formatting.None);
             }
             catch (Exception ex)
             {
@@ -50,19 +64,14 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             }
         }
 
-        public async Task<bool> UpdateMcpConfigAsync(string newMcpConfigJson)
+        public async Task<string> UpdateMcpConfigAsync(string newMcpConfigJson)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(newMcpConfigJson))
-                {
-                    return false;
-                }
-
-                var config = newMcpConfigJson.FromJson<McpConfigFile>();
+                var config = string.IsNullOrWhiteSpace(newMcpConfigJson) ? null : newMcpConfigJson.FromJson<McpConfigFile>();
                 if (config == null)
                 {
-                    return false;
+                    return new { success = false, error = "The configuration is empty." }.ToJson();
                 }
 
                 await _mcpConfigManager.UpdateAsync(config).ConfigureAwait(false);
@@ -78,12 +87,12 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                     InternalLogger.Warn("Failed to refresh MCP servers after config update", ex);
                 }
 
-                return true;
+                return new { success = true }.ToJson();
             }
             catch (Exception ex)
             {
                 InternalLogger.Error("UpdateMcpConfigAsync failed", ex);
-                return false;
+                return new { success = false, error = ex.Message }.ToJson();
             }
         }
 
@@ -114,12 +123,21 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 }
 
                 var requestTimeout = _settingsManager.RequestTimeoutSeconds;
+                HashSet<string> conflictingServers = new HashSet<string>(serversConfig.FindConflictingServerNames(), StringComparer.Ordinal);
 
                 foreach (var serverEntry in serversConfig.Servers)
                 {
                     var serverName = serverEntry.Key;
                     var serverConfig = serverEntry.Value;
                     var result = new McpServerTestResult { ServerName = serverName };
+
+                    if (conflictingServers.Contains(serverName))
+                    {
+                        result.Error = McpToolNames.NameCaseConflictMessage;
+                        response.HasErrors = true;
+                        response.Servers.Add(result);
+                        continue;
+                    }
 
                     try
                     {
@@ -128,12 +146,14 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                             var tools = await _mcpToolManager.TestConnectionAsync(serverConfig, cts.Token)
                                 .ConfigureAwait(false);
 
+                            HashSet<string> sharedNames = McpToolNames.FindNamesDifferingInCase(tools.Select(t => t.Name));
                             result.Tools = new List<DiscoveredTool>();
                             foreach (var t in tools)
                             {
                                 result.Tools.Add(new DiscoveredTool
                                 {
                                     Name = t.Name,
+                                    ModelName = McpToolNames.Build(serverName, t.Name, sharedNames.Contains(t.Name)),
                                     Description = t.Description
                                 });
                             }

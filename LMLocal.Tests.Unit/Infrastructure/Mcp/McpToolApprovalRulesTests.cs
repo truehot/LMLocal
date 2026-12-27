@@ -11,11 +11,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
 {
     /// <summary>
     /// What the rules say about a tool call: which server and canonical tool the call belongs to, and which permission the
-    /// configuration already carries.
+    /// configuration already carries. The model calls the tool by its prefixed name, the permission stays under the server's.
     /// </summary>
     [TestFixture]
     public class McpToolApprovalRulesTests
     {
+        private const string CreateIssue = "mcp__github__create_issue";
+
         private Mock<IMcpToolManager> _toolManager;
         private Mock<IMcpConfigManager> _configManager;
         private McpToolApprovalRules _rules;
@@ -33,12 +35,17 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             _rules = new McpToolApprovalRules(_toolManager.Object, _configManager.Object);
         }
 
-        private void HasTool(string canonicalName, string serverName = "github")
+        private void HasTool(string serverToolName, string serverName = "github")
         {
+            string modelName = McpToolNames.Build(serverName, serverToolName);
             _toolManager.Setup(m => m.ToolExists(It.IsAny<string>())).Returns(true);
             _toolManager
                 .Setup(m => m.GetTool(It.IsAny<string>()))
-                .Returns(new McpDynamicTool(serverName, new ToolDefinition { Name = canonicalName }, (parameters, token) => Task.FromResult<object>(null)));
+                .Returns(new McpDynamicTool(
+                    serverName,
+                    new ToolDefinition { Name = modelName },
+                    serverToolName,
+                    (parameters, token) => Task.FromResult<object>(null)));
         }
 
         private void ConfigWithPermission(string permission, string mode = ToolApprovalModes.Ask)
@@ -65,15 +72,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
         }
 
         [Test]
-        public async Task McpTool_IsApprovedWithItsServerAndMode()
+        public async Task McpTool_IsApprovedWithItsServerAndItsOwnName()
         {
             HasTool("create_issue");
 
-            var requirement = await _rules.GetRequirementAsync("create_issue");
+            var requirement = await _rules.GetRequirementAsync(CreateIssue);
 
             Assert.That(requirement.Required, Is.True);
             Assert.That(requirement.ServerName, Is.EqualTo("github"));
-            Assert.That(requirement.ToolName, Is.EqualTo("create_issue"));
+            Assert.That(requirement.ToolName, Is.EqualTo("create_issue"), "the card, the journal and the permissions use the server's name");
             Assert.That(requirement.Mode, Is.EqualTo(ToolApprovalModes.Ask));
             Assert.That(requirement.AllowedByConfig, Is.False);
         }
@@ -84,7 +91,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             HasTool("create_issue");
             ConfigWithPermission("allow");
 
-            var requirement = await _rules.GetRequirementAsync("create_issue");
+            var requirement = await _rules.GetRequirementAsync(CreateIssue);
 
             Assert.That(requirement.AllowedByConfig, Is.True);
         }
@@ -95,18 +102,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             HasTool("create_issue");
             ConfigWithPermission("disable");
 
-            var requirement = await _rules.GetRequirementAsync("create_issue");
+            var requirement = await _rules.GetRequirementAsync(CreateIssue);
 
             Assert.That(requirement.AllowedByConfig, Is.False);
         }
 
         [Test]
-        public async Task ToolNameInAnotherCase_IsLookedUpByItsCanonicalName()
+        public async Task ModelNameInAnotherCase_IsLookedUpByItsCanonicalName()
         {
             HasTool("create_issue");
             ConfigWithPermission("allow");
 
-            var requirement = await _rules.GetRequirementAsync("Create_Issue");
+            var requirement = await _rules.GetRequirementAsync("MCP__GITHUB__CREATE_ISSUE");
 
             Assert.That(requirement.ToolName, Is.EqualTo("create_issue"));
             Assert.That(requirement.AllowedByConfig, Is.True, "the permission keys of the file are the canonical names");
@@ -117,9 +124,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
         {
             HasTool("create_issue");
 
-            await _rules.GetRequirementAsync("create_issue");
+            await _rules.GetRequirementAsync(CreateIssue);
             ConfigWithPermission("allow", ToolApprovalModes.Allow);
-            var second = await _rules.GetRequirementAsync("create_issue");
+            var second = await _rules.GetRequirementAsync(CreateIssue);
 
             Assert.That(second.AllowedByConfig, Is.True, "a permission written by a card applies to the next call");
             Assert.That(second.Mode, Is.EqualTo(ToolApprovalModes.Allow));
@@ -134,7 +141,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
                 .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new McpConfigFile { EnableMcp = true, McpApprovalMode = ToolApprovalModes.Ask, McpServersJson = "{broken" });
 
-            var requirement = await _rules.GetRequirementAsync("create_issue");
+            var requirement = await _rules.GetRequirementAsync(CreateIssue);
 
             Assert.That(requirement.Required, Is.True);
             Assert.That(requirement.AllowedByConfig, Is.False);
@@ -143,7 +150,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
         [Test]
         public async Task SetAlwaysAllow_WritesTheAllowPermission()
         {
-            await _rules.SetAlwaysAllowAsync("github", "create_issue");
+            await _rules.SetAlwaysAllowAsync(new ToolApprovalRequirement { ServerName = "github", ToolName = "create_issue" });
 
             _configManager.Verify(
                 c => c.SetToolPermissionAsync("github", "create_issue", McpToolApprovalRules.AllowPermission, It.IsAny<CancellationToken>()),

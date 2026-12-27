@@ -1,6 +1,7 @@
 import { UIText } from '@app/constants/app.globals.js';
 import { createCallback } from '@app/lib/callback.js';
 import { populateProviderSelect } from '@app/lib/populate-provider.select.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 import { AsyncGuard } from '@app/lib/async.guard.js';
 import { escapeHtml } from '@app/lib/escape.js';
 import { formatBytes, formatTokens, formatPrice } from '@app/lib/formatting.js';
@@ -308,8 +309,18 @@ export class ModelSelectorDialog {
 
             if (!this.el || !this._guard.isCurrent(generation)) return;
 
+            if (result?.cancelled) {
+                select.value = previousValue;
+                this.previousProviderValue = previousValue;
+                await this._loadModels(false);
+                return;
+            }
+
             if (result?.success !== false) {
                 await this._loadModels(false);
+                if (result?.profileSaved) {
+                    await this._refreshProviders();
+                }
             } else {
                 select.value = previousValue;
                 this.previousProviderValue = previousValue;
@@ -325,6 +336,50 @@ export class ModelSelectorDialog {
             if (this.el) {
                 this._setControlsEnabled(true);
             }
+        }
+    }
+
+    // Fills the provider list and selects the active provider.
+    async _refreshProviders() {
+        if (!this.el) return;
+        try {
+            const providersResult = await this.onLoadProviders.emitResult();
+            if (!this.el) return;
+            if (providersResult?.success) {
+                const data = providersResult.data || {};
+
+                const activeProfile = providerResolver.find([...(data.defaultProviders || []), ...(data.providers || [])], {
+                    type: data.Provider,
+                    id: data.ProviderId,
+                    baseUrl: data.LmStudioBaseUrl,
+                    apiKey: data.ApiKey
+                });
+
+                const isActiveProvider = (p) => {
+                    if (!p) return false;
+                    if (data.ProviderId != null) return p === activeProfile;
+
+                    const type = (data.Provider || '').toLowerCase();
+                    if ((p.providerType || '').toLowerCase() !== type) return false;
+
+                    return (p.customBaseUrl || '') === (data.LmStudioBaseUrl || '')
+                        && (!p.customApiKey || p.customApiKey === (data.ApiKey || ''));
+                };
+
+                const allProviders = {
+                    defaultProviders: (data.defaultProviders || []).filter(p => p.customBaseUrl || isActiveProvider(p)),
+                    providers: (data.providers || []).filter(p => p.customBaseUrl || isActiveProvider(p)),
+                };
+
+                this.previousProviderValue = populateProviderSelect(
+                    this.el.providerSelect,
+                    allProviders,
+                    data,
+                    { showRemovedProvider: true }
+                );
+            }
+        } catch (err) {
+            console.error('Failed to load providers for model dialog:', err);
         }
     }
 
@@ -443,36 +498,7 @@ export class ModelSelectorDialog {
 
         this.el.dialog.showModal();
 
-        try {
-            const providersResult = await this.onLoadProviders.emitResult();
-            if (!this.el) return resultPromise;
-            if (providersResult?.success) {
-                const data = providersResult.data || {};
-
-                const isActiveProvider = (p) => {
-                    if (!p) return false;
-                    const type = (data.Provider || '').toLowerCase();
-                    if ((p.providerType || '').toLowerCase() !== type) return false;
-                    if (data.ProviderId != null) return String(p.id) === String(data.ProviderId);
-
-                    return (p.customBaseUrl || '') === (data.LmStudioBaseUrl || '')
-                        && (!p.customApiKey || p.customApiKey === (data.ApiKey || ''));
-                };
-
-                const allProviders = {
-                    defaultProviders: (data.defaultProviders || []).filter(p => p.customBaseUrl || isActiveProvider(p)),
-                    providers: (data.providers || []).filter(p => p.customBaseUrl || isActiveProvider(p)),
-                };
-                this.previousProviderValue = populateProviderSelect(
-                    this.el.providerSelect,
-                    allProviders,
-                    data,
-                    { showRemovedProvider: true }
-                );
-            }
-        } catch (err) {
-            console.error('Failed to load providers for model dialog:', err);
-        }
+        await this._refreshProviders();
 
         if (!this.el) return resultPromise;
 

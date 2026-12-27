@@ -9,12 +9,14 @@ using System.Threading.Tasks;
 using EnvDTE;
 using EnvDTE80;
 using LMLocal.Core.Common;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
+using LMLocal.Infrastructure.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
@@ -26,9 +28,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     internal class BuildSolution : IBuildSolution, IBuiltInToolAppliedTimeout
     {
         private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPythonExecutableLocator _pythonLocator;
         private readonly IToolProcessRunner _pythonRunner;
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
+
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
 
         public string ToolName => "build_solution";
 
@@ -77,10 +82,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public BuildSolution(
             IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPythonExecutableLocator pythonLocator = null,
             IToolProcessRunner pythonRunner = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pythonLocator = pythonLocator ?? PythonExecutableLocator.Shared;
             _pythonRunner = pythonRunner ?? new ToolProcessRunner();
         }
@@ -93,10 +100,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             // A sub-second budget still waits one second: a zero delay would drop the wait entirely.
             int timeoutSeconds = Math.Max(1, ToolTimeoutPolicy.ToWholeSeconds(appliedTimeout));
 
+            var workspace = _workspace.Current;
+            if (!workspace.IsOpen)
+                return ErrorResponse(WorkspaceMessages.NothingOpen);
+
+            string solutionDirectory = workspace.RootDirectory;
+
+            string projectName = null;
+            if (parameters != null && parameters.TryGetValue("project_name", out var v) && v != null)
+                projectName = Convert.ToString(v);
+
+            string trimmedProjectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim().Trim('"');
+
+            if (workspace.Kind == WorkspaceKind.Folder)
+                return await BuildFolderAsync(trimmedProjectName, workspace, timeoutSeconds, appliedTimeout, cancellationToken).ConfigureAwait(false);
+
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
-            if (!_vsDependencies.IsSolutionOpen)
-                return ErrorResponse("No solution is open.");
+            if (!ReferenceEquals(workspace, _workspace.Current))
+                return ErrorResponse(WorkspaceMessages.ChangedDuringCall);
 
             var dte = _vsDependencies.GetDTE();
             if (dte == null)
@@ -104,13 +126,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             string solutionPath = dte.Solution.FullName;
             string solutionName = Path.GetFileNameWithoutExtension(solutionPath);
-            string solutionDirectory = _vsDependencies.GetSolutionDirectory();
 
-            string projectName = null;
-            if (parameters != null && parameters.TryGetValue("project_name", out var v) && v != null)
-                projectName = Convert.ToString(v);
-
-            string trimmedProjectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim().Trim('"');
             bool maybePython = ShouldCheckPythonTargets(dte, trimmedProjectName, solutionDirectory, solutionPath, out List<SolutionProjectSnapshot> matchedProjects, out List<SolutionProjectSnapshot> solutionProjects);
             if (maybePython)
             {
@@ -150,7 +166,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             string selectedProjectName = null;
             if (!string.IsNullOrWhiteSpace(projectName))
             {
-                var matches = ProjectFinder.FindByNameOrPath(dte.Solution, projectName, _vsDependencies.GetSolutionDirectory());
+                var matches = ProjectFinder.FindByNameOrPath(dte.Solution, projectName, workspace.RootDirectory);
                 if (matches.Count == 0)
                     return ErrorResponse($"Project '{projectName}' not found in the open solution.", solutionName, solutionPath);
                 if (matches.Count > 1)
@@ -194,6 +210,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 buildEvents.OnBuildDone -= buildDoneHandler;
                 tcs.TrySetResult(true);
             }
+
+            bool buildSucceeded;
+            string tailOutput = null;
 
             buildEvents.OnBuildDone += buildDoneHandler;
             buildEvents.OnBuildProjConfigDone += projectDoneHandler;
@@ -245,68 +264,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                     await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
-                    bool buildSucceeded = dte.Solution.SolutionBuild.LastBuildInfo == 0;
-
-                    var messages = new List<BuildMessage>();
-                    string errorDetail = null;
-
+                    buildSucceeded = dte.Solution.SolutionBuild.LastBuildInfo == 0;
                     if (!buildSucceeded)
-                    {
-                        string tailOutput = await StabilizeBuildOutputAsync(dte, cancellationToken);
-
-                        List<string> failedProjects;
-                        lock (failedProjectsLock)
-                            failedProjects = failedProjectsSeen.ToList();
-
-                        int totalErrors = 0;
-
-                        if (!string.IsNullOrEmpty(tailOutput))
-                        {
-                            messages = await Task.Run(
-                                () => OrderByFailedProjects(ParseBuildOutput(tailOutput), failedProjects, solutionDirectory),
-                                cancellationToken);
-
-                            totalErrors = messages.Count;
-                            if (messages.Count > MaxReportedErrors)
-                                messages.RemoveRange(MaxReportedErrors, messages.Count - MaxReportedErrors);
-                        }
-
-                        errorDetail = FailureSummary(failedProjects, messages.Count, totalErrors);
-
-                        if (messages.Count == 0)
-                        {
-                            if (!string.IsNullOrEmpty(tailOutput))
-                            {
-                                var lines = tailOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                                int start = Math.Max(0, lines.Length - ErrorDetailTailLineCount);
-                                var tail = new string[Math.Min(ErrorDetailTailLineCount, lines.Length)];
-                                Array.Copy(lines, start, tail, 0, tail.Length);
-                                errorDetail += " Last output lines:\n" + string.Join(Environment.NewLine, tail);
-                            }
-                            else
-                            {
-                                errorDetail += " No build output available.";
-                            }
-                        }
-                        else
-                        {
-                            errorDetail += " See messages for details.";
-                        }
-                    }
-
-                    return new BuildSolutionResponse
-                    {
-                        Success = buildSucceeded,
-                        SolutionName = solutionName,
-                        SolutionPath = solutionPath,
-                        ProjectName = selectedProjectName,
-                        ProjectUniqueName = projectUniqueName,
-                        Configuration = buildConfiguration.SolutionConfigurationKey,
-                        ProjectConfiguration = buildConfiguration.ProjectConfigurationName,
-                        TimeoutSecondsApplied = timeoutSeconds,
-                        Messages = messages,
-                        ErrorMessage = errorDetail
-                    };
+                        tailOutput = await StabilizeBuildOutputAsync(dte, cancellationToken);
                 }
             }
             catch (OperationCanceledException)
@@ -322,6 +282,76 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 buildEvents.OnBuildDone -= buildDoneHandler;
                 buildEvents.OnBuildProjConfigDone -= projectDoneHandler;
             }
+
+            await TaskScheduler.Default;
+
+            var messages = new List<BuildMessage>();
+            string errorDetail = null;
+            if (!buildSucceeded)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return ErrorResponse("Build was cancelled.", solutionName, solutionPath);
+
+                List<string> failedProjects;
+                lock (failedProjectsLock)
+                    failedProjects = failedProjectsSeen.ToList();
+
+                try
+                {
+                    messages = DescribeFailure(tailOutput, failedProjects, solutionDirectory, out errorDetail);
+                }
+                catch (Exception ex)
+                {
+                    return ErrorResponse($"Build failed: {ex.Message}", solutionName, solutionPath);
+                }
+            }
+
+            return new BuildSolutionResponse
+            {
+                Success = buildSucceeded,
+                SolutionName = solutionName,
+                SolutionPath = solutionPath,
+                ProjectName = selectedProjectName,
+                ProjectUniqueName = projectUniqueName,
+                Configuration = buildConfiguration.SolutionConfigurationKey,
+                ProjectConfiguration = buildConfiguration.ProjectConfigurationName,
+                TimeoutSecondsApplied = timeoutSeconds,
+                Messages = messages,
+                ErrorMessage = errorDetail
+            };
+        }
+
+        /// <summary>Errors of a failed build, limited to <see cref="MaxReportedErrors"/>, and the summary text; the last output lines replace the errors when none was recognized.</summary>
+        internal static List<BuildMessage> DescribeFailure(string tailOutput, List<string> failedProjects, string solutionDirectory, out string errorDetail)
+        {
+            var messages = new List<BuildMessage>();
+            int totalErrors = 0;
+
+            if (!string.IsNullOrEmpty(tailOutput))
+            {
+                messages = OrderByFailedProjects(ParseBuildOutput(tailOutput), failedProjects, solutionDirectory);
+                totalErrors = messages.Count;
+                if (messages.Count > MaxReportedErrors)
+                    messages.RemoveRange(MaxReportedErrors, messages.Count - MaxReportedErrors);
+            }
+
+            errorDetail = FailureSummary(failedProjects, messages.Count, totalErrors);
+            if (messages.Count > 0)
+            {
+                errorDetail += " See messages for details.";
+            }
+            else if (string.IsNullOrEmpty(tailOutput))
+            {
+                errorDetail += " No build output available.";
+            }
+            else
+            {
+                var lines = tailOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                int start = Math.Max(0, lines.Length - ErrorDetailTailLineCount);
+                errorDetail += " Last output lines:\n" + string.Join(Environment.NewLine, lines, start, lines.Length - start);
+            }
+
+            return messages;
         }
 
         /// <summary>Snapshot of a DTE project collected on the UI thread so routing can run on a background thread.</summary>
@@ -480,7 +510,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (absolutePath != null && Directory.Exists(absolutePath) && IsInsideSolution(absolutePath, solutionDirectory) &&
                 (HasPythonProjectMarkers(absolutePath) || HasPythonSourceFiles(absolutePath)))
             {
-                string label = Path.GetFileName(absolutePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string label = DirectoryPath.GetName(absolutePath);
                 resolution.Targets.Add(new PythonBuildTarget(absolutePath, null, label));
             }
 
@@ -587,11 +617,57 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             if (HasPythonProjectMarkers(solutionDirectory) || HasPythonSourceFiles(solutionDirectory))
             {
-                string label = Path.GetFileName(solutionDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string label = DirectoryPath.GetName(solutionDirectory);
                 resolution.Targets.Add(new PythonBuildTarget(solutionDirectory, null, label));
             }
 
             return resolution;
+        }
+
+        /// <summary>Build of an open folder: only Python targets are checked, .NET and C++ builds need an open solution.</summary>
+        private async Task<object> BuildFolderAsync(
+            string trimmedProjectName,
+            WorkspaceInfo workspace,
+            int timeoutSeconds,
+            TimeSpan appliedTimeout,
+            CancellationToken cancellationToken)
+        {
+            string folderDirectory = workspace.RootDirectory;
+            string folderName = DirectoryPath.GetName(folderDirectory);
+
+            await TaskScheduler.Default;
+
+            PythonTargetResolution resolution = string.IsNullOrEmpty(trimmedProjectName)
+                ? ResolvePythonTargetsOfOpenedFolder(folderDirectory)
+                : ResolvePythonTargetsForProject(trimmedProjectName, folderDirectory, null);
+
+            if (resolution.Error != null || resolution.Targets.Count == 0)
+                return ErrorResponse(DescribeMissingFolderTarget(trimmedProjectName), folderName, folderDirectory);
+
+            try
+            {
+                return await RunPythonCheckAsync(
+                    resolution.Targets, folderName, folderDirectory, folderDirectory, timeoutSeconds, appliedTimeout, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return ErrorResponse("Build was cancelled.", folderName, folderDirectory);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Error("BuildSolution: Python check failed unexpectedly", ex);
+                return ErrorResponse($"Python check failed: {ex.Message}", folderName, folderDirectory);
+            }
+        }
+
+        /// <summary>Why nothing was built in an open folder: only the folder itself is checked by default, so a nested project must be named by its path.</summary>
+        internal static string DescribeMissingFolderTarget(string projectName)
+        {
+            string reason = string.IsNullOrEmpty(projectName)
+                ? "No Python project was found in the root of the open folder; subfolders were not checked."
+                : $"'{projectName}' is not a Python project of the open folder.";
+
+            return reason + " In an open folder only Python projects can be built: pass the path of the project folder or project file, relative to the open folder, in 'project_name'. Open the solution to build .NET or C++ projects.";
         }
 
         private async Task<object> RunPythonCheckAsync(
@@ -792,6 +868,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             try
             {
+                // Plain TrimEnd: the prefix check below adds the separator back, for a drive root too.
                 string solution = Path.GetFullPath(solutionDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 string candidate = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -1357,7 +1434,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. A C/C++ project (.vcxproj) is built by MSBuild like a .NET one, and the compiler and linker diagnostics (MSVC, Clang, GCC, lld-link) are reported with file/line/column details. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. Fails if no solution is open, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
+                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. A C/C++ project (.vcxproj) is built by MSBuild like a .NET one, and the compiler and linker diagnostics (MSVC, Clang, GCC, lld-link) are reported with file/line/column details. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. In an open folder only a Python project can be built: the root folder is checked, and the path of a nested project folder or project file is passed in 'project_name'. Fails if nothing is open in Visual Studio, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -1366,7 +1443,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["project_name"] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its project file (.csproj, .vbproj, .fsproj, .vcxproj, .pyproj) or Python folder (relative to the solution or absolute). Omit it to build the whole solution."
+                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its project file (.csproj, .vbproj, .fsproj, .vcxproj, .pyproj) or Python folder (relative to the workspace (solution) root or absolute). Omit it to build the whole solution; in an open folder the root folder is checked for a Python project."
                         }
                     },
                     Required = new List<string>()

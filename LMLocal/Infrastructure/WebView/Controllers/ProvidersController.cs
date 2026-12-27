@@ -36,6 +36,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 {
                     DefaultProviders = config.DefaultProviders,
                     Providers = config.Providers,
+                    LastId = config.LastId,
                     ProviderTypes = ProviderResolver.GetProviderTypes()
                 };
                 return response.ToJson();

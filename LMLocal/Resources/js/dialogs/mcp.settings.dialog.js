@@ -1,6 +1,13 @@
 ﻿import { Icons } from '@app/constants/app.globals.js';
 import { createCallback } from '@app/lib/callback.js';
 
+/** Parses the server list the way the extension does: comments and trailing commas are allowed. Blanks replace them, so error positions stay right. */
+function parseServersJson(text) {
+    const withoutComments = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+        match => match[0] === '"' ? match : match.replace(/[^\r\n]/g, ' '));
+    return JSON.parse(withoutComments.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, match => match === ',' ? ' ' : match));
+}
+
 export class McpSettingsDialog {
     constructor() {
         this.onLoad = createCallback();
@@ -89,7 +96,7 @@ export class McpSettingsDialog {
             confirmBtn.disabled = true;
             statusMessage.textContent = logText;
             statusMessage.style.display = logText ? 'block' : 'none';
-        } else if (type === 'success') {
+        } else {
             confirmBtn.disabled = false;
             statusMessage.textContent = logText;
             statusMessage.style.display = logText ? 'block' : 'none';
@@ -113,7 +120,7 @@ export class McpSettingsDialog {
                     const serverPermissions = serversConfig?.[serverName]?.permissions || {};
                     const disabledTools = new Set();
                     Object.entries(serverPermissions).forEach(([toolName, permission]) => {
-                        if (permission === 'disable') {
+                        if (String(permission).toLowerCase() === 'disable') {
                             disabledTools.add(toolName);
                         }
                     });
@@ -133,7 +140,7 @@ export class McpSettingsDialog {
                                 tag.textContent = `🛠️ ${tool.name || tool}`;
                             }
 
-                            tag.title = tool.description || '';
+                            tag.title = [tool.modelName && `Name for the model: ${tool.modelName}`, tool.description].filter(Boolean).join('\n');
                             block.appendChild(tag);
                         });
                     }
@@ -169,10 +176,12 @@ export class McpSettingsDialog {
         if (iconSlot) iconSlot.innerHTML = `${Icons.LINK} Discover Tools`;
 
 
+        let connectionErrors = [];
         try {
 
             const result = await this.onLoad.emitResult();
             const settings = result.success ? result.data : null;
+            connectionErrors = settings?.ConnectionErrors || [];
 
             if (settings) {
 
@@ -198,6 +207,8 @@ export class McpSettingsDialog {
 
         this._checkboxHandler = (e) => {
             configContainer.style.display = e.target.checked ? 'block' : 'none';
+            this._updateStatus('reset');
+            confirmBtn.disabled = e.target.checked && this.el.jsonErrorContainer.style.display === 'block';
         };
 
         this._textareaInputHandler = () => {
@@ -214,7 +225,7 @@ export class McpSettingsDialog {
                 return;
             }
             try {
-                JSON.parse(value);
+                parseServersJson(value);
                 this._updateStatus('reset');
                 jsonErrorContainer.style.display = 'none';
                 jsonErrorStatusContainer.textContent = '';
@@ -240,7 +251,7 @@ export class McpSettingsDialog {
 
             let serversConfig = null;
             try {
-                serversConfig = JSON.parse(configText);
+                serversConfig = parseServersJson(configText);
                 jsonErrorContainer.style.display = 'none';
                 jsonErrorStatusContainer.textContent = '';
                 jsonErrorStatusContainer.style.display = 'none';
@@ -333,6 +344,12 @@ export class McpSettingsDialog {
 
         this._attachEvents();
 
+        this.el.jsonErrorContainer.style.display = 'none';
+        this._updateStatus('reset');
+        if (connectionErrors.length > 0) {
+            this._updateStatus('warning', '⚠️ Not connected', connectionErrors.join('\n'));
+        }
+
         return new Promise((resolve) => {
             dialog.showModal();
 
@@ -375,6 +392,7 @@ export class McpSettingsDialog {
                         confirmBtn.innerHTML = originalConfirmHtml;
 
                         if (result.error) {
+                            configContainer.style.display = 'block';
                             this._updateStatus('error', '❌ Save Failed', result.error);
                         }
                     }

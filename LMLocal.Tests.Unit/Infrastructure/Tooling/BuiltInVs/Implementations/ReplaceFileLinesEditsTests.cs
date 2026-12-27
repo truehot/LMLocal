@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -30,7 +31,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISnapshotManager> _snapshotMock;
         private Mock<ISyntaxCheckerFactory> _syntaxFactoryMock;
-        private Mock<IVsDependencies> _vsMock;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<IProjectReloader> _projectReloaderMock;
         private ReplaceFileLines _tool;
@@ -39,9 +40,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [SetUp]
         public void SetUp()
         {
-            _vsMock = new Mock<IVsDependencies>();
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
 
             _pathResolverMock = new Mock<IPathResolver>();
             string resolvedPath = AbsolutePath;
@@ -63,14 +62,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _projectReloaderMock = new Mock<IProjectReloader>();
             _syntaxFactoryMock.Setup(f => f.GetChecker(It.IsAny<string>())).Returns((ISyntaxChecker)null);
 
-            _tool = new ReplaceFileLines(_vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object, _fileSystemMock.Object, _syntaxFactoryMock.Object);
+            _tool = new ReplaceFileLines(_workspace, _pathResolverMock.Object, _snapshotMock.Object, _fileSystemMock.Object, _syntaxFactoryMock.Object);
         }
 
         /// <summary>The same tool with a project reloader, which only the project-file tests need.</summary>
         private ReplaceFileLines ToolWithProjectReloader()
         {
             return new ReplaceFileLines(
-                _vsMock.Object, _pathResolverMock.Object, _snapshotMock.Object,
+                _workspace, _pathResolverMock.Object, _snapshotMock.Object,
                 _fileSystemMock.Object, _syntaxFactoryMock.Object, null, _projectReloaderMock.Object);
         }
 

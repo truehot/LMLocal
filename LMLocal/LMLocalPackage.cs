@@ -79,7 +79,7 @@ namespace LMLocal
             ChatInjectionService.Initialize(this);
             ReviewWindowService.Initialize(this);
             //load dependencies for solution
-            var vsDependencies = ServiceConfiguration.GetService<IVsDependencies>();
+            var vsDependencies = ServiceConfiguration.GetService<VsDependencies>();
             await vsDependencies.InitializeAsync();
 
             var snapshotSolutionEvents = ServiceConfiguration.GetService<ISnapshotSolutionEvents>();
@@ -98,13 +98,14 @@ namespace LMLocal
             // Commands get their dependencies from the composition root: no command resolves services itself.
             var sessionManager = ServiceConfiguration.GetService<ISessionManager>();
             var instructionsManager = ServiceConfiguration.GetService<IInstructionsManager>();
+            var workspaceContext = ServiceConfiguration.GetService<IWorkspaceContext>();
 
             await ShowMainWindow.InitializeAsync(this);
             await MainWindowCommand.InitializeAsync(this);
             await SendToLMFromEditorCommand.InitializeAsync(this, sessionManager);
-            await SendAllOpenFilesCommand.InitializeAsync(this, sessionManager);
-            await SendActiveFilesCommand.InitializeAsync(this, sessionManager);
-            await SendToLMFromSolutionExplorerCommand.InitializeAsync(this, sessionManager);
+            await SendAllOpenFilesCommand.InitializeAsync(this, sessionManager, workspaceContext);
+            await SendActiveFilesCommand.InitializeAsync(this, sessionManager, workspaceContext);
+            await SendToLMFromSolutionExplorerCommand.InitializeAsync(this, sessionManager, workspaceContext);
             await BaseCodeCommand.InitializeAsync<ReviewCommand>(this, sessionManager, instructionsManager);
             await BaseCodeCommand.InitializeAsync<BugFixCommand>(this, sessionManager, instructionsManager);
             await BaseCodeCommand.InitializeAsync<AddUnitTestsCommand>(this, sessionManager, instructionsManager);

@@ -14,7 +14,7 @@ import { AppStatus } from '@app/store/app.status.js';
  */
 function normalizeInstructionsDoc(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return { selectedTabId: null, tabs: [] };
+        return { selectedTabId: null, tabs: [], lastId: 0 };
     }
 
     const tabs = Array.isArray(raw.tabs) ? raw.tabs : [];
@@ -28,7 +28,7 @@ function normalizeInstructionsDoc(raw) {
         if (firstEnabled) selectedTabId = firstEnabled.id;
     }
 
-    return { selectedTabId, tabs };
+    return { selectedTabId, tabs, lastId: raw.lastId ?? 0 };
 }
 
 /**
@@ -333,6 +333,10 @@ class AppDataService {
 
     async listScriptsAsync(folder) {
         return await bridgeClient.listScriptsAsync(folder);
+    }
+
+    async listScriptsModelsAsync(payload) {
+        return await bridgeClient.listScriptsModelsAsync(payload);
     }
 
     async getProvidersAsync() {

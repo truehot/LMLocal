@@ -7,6 +7,8 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Core.Models;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -15,7 +17,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     [TestFixture]
     public class DeleteFileTests
     {
-        private Mock<IVsDependencies> _vsMock;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<ISnapshotManager> _snapshotMock;
         private Mock<IFileSystem> _fileSystemMock;
@@ -28,13 +30,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [SetUp]
         public void SetUp()
         {
-            _vsMock = new Mock<IVsDependencies>();
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
             _pathResolverMock = new Mock<IPathResolver>();
             _snapshotMock = new Mock<ISnapshotManager>();
             _fileSystemMock = new Mock<IFileSystem>();
 
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
             string resolvedPath = AbsolutePath;
             _pathResolverMock
@@ -51,7 +51,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _fileSystemMock.Setup(f => f.ValidateFilePath(AbsolutePath));
 
             _tool = new DeleteFile(
-                _vsMock.Object, _pathResolverMock.Object,
+                _workspace, _pathResolverMock.Object,
                 _snapshotMock.Object, _fileSystemMock.Object);
         }
 
@@ -84,13 +84,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task ExecuteAsync_SolutionNotOpen_ReturnsError()
         {
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
 
             var result = await _tool.ExecuteAsync(CreateParams());
 
             var resp = result as DeleteFileResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Is.EqualTo("No solution is currently open."));
+            Assert.That(resp.ErrorMessage, Is.EqualTo(WorkspaceMessages.NothingOpen));
         }
 
         [Test]
@@ -116,7 +116,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var resp = result as DeleteFileResponse;
             Assert.That(resp.Success, Is.False);
-            Assert.That(resp.ErrorMessage, Does.Contain("outside the solution directory"));
+            Assert.That(resp.ErrorMessage, Does.Contain("outside the workspace root"));
         }
 
         [Test]

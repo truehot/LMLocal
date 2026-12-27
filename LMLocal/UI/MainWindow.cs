@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Windows.Input;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Infrastructure.DependencyInjection;
+using LMLocal.Infrastructure.VisualStudio;
 using LMLocal.Infrastructure.WebView.Initialization;
 using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.Shell;
@@ -17,6 +18,7 @@ namespace LMLocal
     public class MainWindow : ToolWindowPane
     {
         private readonly MainWindowControl _control;
+        private readonly VsShortcutForwarder _shortcutForwarder = new VsShortcutForwarder();
 
         public static readonly Guid ImagesGuid = new Guid("2c0b0238-d41a-467b-ac92-d8e0f7af00b7");
 
@@ -46,6 +48,8 @@ namespace LMLocal
 
         private void OnControlPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             // Handle Home, End, Left, Right arrow keys (optionally with Shift/Ctrl)
             if (e.Key == Key.Home || e.Key == Key.End || e.Key == Key.Left || e.Key == Key.Right)
             {
@@ -55,7 +59,15 @@ namespace LMLocal
 
                 _control?.SendKeyToWebView(keyCode, shift, ctrl);
                 e.Handled = true;
+                return;
             }
+
+            ModifierKeys modifiers = Keyboard.Modifiers;
+            if (ChatKeyRouting.BelongsToChat(e.Key, modifiers, Keyboard.IsKeyDown(Key.RightAlt)))
+                return;
+
+            e.Handled = _shortcutForwarder.TryForward(e.Key, modifiers)
+                || ChatKeyRouting.IsUnwantedBrowserKey(e.Key, modifiers);
         }
 
         /// <summary>

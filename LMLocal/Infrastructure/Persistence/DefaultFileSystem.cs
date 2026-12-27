@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -88,6 +89,9 @@ namespace LMLocal.Infrastructure.Persistence
         public string Name { get; set; }
         public string FullPath { get; set; }
         public bool IsDirectory { get; set; }
+
+        /// <summary>True for a symbolic link or junction; a recursive walk must skip it to avoid a loop. A OneDrive folder is not a link.</summary>
+        public bool IsLink { get; set; }
     }
 
     internal class DefaultFileSystem : IFileSystem
@@ -436,7 +440,7 @@ namespace LMLocal.Infrastructure.Persistence
                         return result;
 
                     foreach (var dir in dirInfo.EnumerateDirectories()
-                        .Where(d => excludedDirectoryNames == null || !excludedDirectoryNames.Contains(d.Name))
+                        .Where(d => !IsExcludedDirectory(d, excludedDirectoryNames))
                         .OrderBy(d => d.Name))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -444,7 +448,8 @@ namespace LMLocal.Infrastructure.Persistence
                         {
                             Name = dir.Name,
                             FullPath = dir.FullName,
-                            IsDirectory = true
+                            IsDirectory = true,
+                            IsLink = IsLink(dir)
                         });
                     }
 
@@ -475,5 +480,115 @@ namespace LMLocal.Infrastructure.Persistence
                 return result;
             }, cancellationToken);
         }
+
+        /// <summary>A directory named in the excluded set is skipped, except packages: it is skipped only when it is a NuGet cache, so source code of a folder named packages stays visible.</summary>
+        private static bool IsExcludedDirectory(DirectoryInfo directory, HashSet<string> excludedDirectoryNames)
+        {
+            if (excludedDirectoryNames == null || !excludedDirectoryNames.Contains(directory.Name))
+                return false;
+
+            if (string.Equals(directory.Name, "packages", StringComparison.OrdinalIgnoreCase))
+                return IsNuGetPackageCache(directory);
+
+            return true;
+        }
+
+        /// <summary>True when the folder holds NuGet package files (*.nupkg) at most two levels below it.</summary>
+        private static bool IsNuGetPackageCache(DirectoryInfo packages)
+        {
+            try
+            {
+                if (HasPackageFile(packages))
+                    return true;
+
+                foreach (DirectoryInfo child in packages.EnumerateDirectories())
+                {
+                    if (HasPackageFile(child))
+                        return true;
+
+                    foreach (DirectoryInfo grandChild in child.EnumerateDirectories())
+                    {
+                        if (HasPackageFile(grandChild))
+                            return true;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            return false;
+        }
+
+        private static bool HasPackageFile(DirectoryInfo directory)
+        {
+            try
+            {
+                return directory.EnumerateFiles("*.nupkg", SearchOption.TopDirectoryOnly).Any();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>The attribute alone is not enough: folders synchronized by OneDrive carry it too, so the reparse tag decides.</summary>
+        private static bool IsLink(DirectoryInfo directory)
+        {
+            try
+            {
+                if ((directory.Attributes & FileAttributes.ReparsePoint) == 0)
+                    return false;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+
+            IntPtr handle = FindFirstFileW(directory.FullName, out WIN32_FIND_DATA data);
+            if (handle == InvalidHandle)
+                return true;
+
+            FindClose(handle);
+            return IsLinkTag(data.dwReserved0);
+        }
+
+        /// <summary>True when the reparse tag stands for another path (symbolic link, junction): the name surrogate bit of the tag.</summary>
+        internal static bool IsLinkTag(uint reparseTag)
+        {
+            const uint NameSurrogateBit = 0x20000000;
+            return (reparseTag & NameSurrogateBit) != 0;
+        }
+
+        private static readonly IntPtr InvalidHandle = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WIN32_FIND_DATA
+        {
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+
+            /// <summary>Reparse tag when the entry is a reparse point.</summary>
+            public uint dwReserved0;
+            public uint dwReserved1;
+
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string cFileName;
+
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+            public string cAlternateFileName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr FindFirstFileW(string lpFileName, out WIN32_FIND_DATA lpFindFileData);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool FindClose(IntPtr hFindFile);
     }
 }

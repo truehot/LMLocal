@@ -48,6 +48,27 @@ namespace LMLocal.Tests.Unit.Core.Common
             Assert.That(SourceFileFilter.ShouldExclude(@"C:\sol\src\Program.cs"), Is.False);
         }
 
+        [Test]
+        public void ShouldExcludePath_WithRoot_ChecksOnlyThePartBelowTheRoot()
+        {
+            Assert.That(SourceFileFilter.ShouldExcludePath(@"D:\packages\App\src\Program.cs", @"D:\packages\App"), Is.False,
+                "the project itself lives under an excluded name, its own files are kept");
+            Assert.That(SourceFileFilter.ShouldExcludePath(@"D:\packages\App\bin\Program.cs", @"D:\packages\App"), Is.True,
+                "an excluded folder inside the root is still excluded");
+            Assert.That(SourceFileFilter.ShouldExcludePath(@"D:\packages\Other\Program.cs", @"D:\packages\App"), Is.True,
+                "a path outside the root is checked as a whole");
+            Assert.That(SourceFileFilter.ShouldExcludePath(@"D:\build\App\src\Program.cs", @"D:\build\App\"), Is.False,
+                "a trailing separator of the root is ignored");
+        }
+
+        [Test]
+        public void ShouldExclude_WithRoot_KeepsTheFileNameRule()
+        {
+            Assert.That(SourceFileFilter.ShouldExclude(@"D:\packages\App\src\Program.cs", @"D:\packages\App"), Is.False);
+            Assert.That(SourceFileFilter.ShouldExclude(@"D:\packages\App\src\logo.png", @"D:\packages\App"), Is.True);
+            Assert.That(SourceFileFilter.ShouldExclude(@"D:\packages\App\bin\Program.cs", @"D:\packages\App"), Is.True);
+        }
+
         [TestCase("app.ipch", true)]
         [TestCase("app.iobj", true)]
         [TestCase("app.ipdb", true)]

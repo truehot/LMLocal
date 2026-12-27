@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -87,9 +88,18 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
 
             try
             {
-                var serversConfig = config.GetServersConfig();
+                // With MCP off no server is connected, so a bad list must not stop the user from switching it off.
+                var serversConfig = config.EnableMcp ? config.GetServersConfig() : null;
                 if (serversConfig?.Servers != null)
                 {
+                    IReadOnlyList<string> conflicts = serversConfig.FindConflictingServerNames();
+                    if (conflicts.Count > 0)
+                    {
+                        throw new InvalidOperationException(
+                            $"Server name '{conflicts[0]}' differs from another one only in letter case. Rename one of them."
+                        );
+                    }
+
                     foreach (var kvp in serversConfig.Servers)
                     {
                         var validationError = kvp.Value.Validate();
@@ -189,11 +199,13 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
 
         /// <summary>
         /// The server list with one tool permission set, or null when the server is not in it. Every other value of the list
-        /// is kept as it was, so the write touches one key of one server. The formatting of the list is preserved.
+        /// is kept as it was, so the write touches one key of one server; the key is matched with case, because a server may
+        /// have tools that differ only in case. Of servers that differ only in case, Property takes the exact name first.
+        /// The formatting of the list is preserved.
         /// </summary>
         private static string WithToolPermission(string serversJson, string serverName, string toolName, string permission)
         {
-            JObject servers = JObject.Parse(serversJson);
+            JObject servers = ParseServerList(serversJson);
 
             JObject serverMap = (servers.Property("mcpServers", StringComparison.OrdinalIgnoreCase)?.Value as JObject)
                 ?? (servers.Property("servers", StringComparison.OrdinalIgnoreCase)?.Value as JObject);
@@ -207,16 +219,26 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
                 server["permissions"] = permissions;
             }
 
-            JProperty existing = permissions.Property(toolName, StringComparison.OrdinalIgnoreCase);
-
-            if (existing != null)
-                existing.Value = permission;
-            else
-                permissions[toolName] = permission;
+            permissions[toolName] = permission;
 
             Formatting formatting = serversJson.IndexOf('\n') >= 0 ? Formatting.Indented : Formatting.None;
 
             return servers.ToString(formatting);
+        }
+
+        /// <summary>Reads the list like JObject.Parse, comments included, except that a string shaped like a date stays the same string.</summary>
+        private static JObject ParseServerList(string serversJson)
+        {
+            using (var reader = new JsonTextReader(new StringReader(serversJson)) { DateParseHandling = DateParseHandling.None })
+            {
+                JObject servers = JObject.Load(reader);
+
+                while (reader.Read())
+                {
+                }
+
+                return servers;
+            }
         }
     }
 }

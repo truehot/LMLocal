@@ -5,6 +5,8 @@ const ACTIVITY_EDITING = 'Editing';
 const ACTIVITY_BUILDING = 'Building';
 const ACTIVITY_TESTING = 'Testing';
 const ACTIVITY_PLANNING = 'Planning';
+const ACTIVITY_COMMAND = 'Running a command';
+const ACTIVITY_SCRIPT = 'Running a script';
 
 /** Built-in tools and the activity they perform. SubAgents, pipelines and MCP tools are not listed: they are dynamic. */
 const TOOL_ACTIVITIES = new Map([
@@ -15,6 +17,7 @@ const TOOL_ACTIVITIES = new Map([
     ['get_symbol_info', ACTIVITY_READING],
     ['get_symbol_info_js', ACTIVITY_READING],
     ['inspect_type', ACTIVITY_READING],
+    ['get_workspace_overview', ACTIVITY_READING],
     ['get_solution_overview', ACTIVITY_READING],
     ['get_active_document', ACTIVITY_READING],
     ['search_solution_knowledge', ACTIVITY_READING],
@@ -31,11 +34,16 @@ const TOOL_ACTIVITIES = new Map([
 
     ['build_solution', ACTIVITY_BUILDING],
     ['run_tests', ACTIVITY_TESTING],
-    ['todo_write', ACTIVITY_PLANNING]
+    ['todo_write', ACTIVITY_PLANNING],
+    ['run_command', ACTIVITY_COMMAND],
+    ['csharp_script', ACTIVITY_SCRIPT]
 ]);
 
 /** Processing text of a SubAgent: `ToolRouter.GetProcessingMessage` renders it as `Running {DisplayName}...`. */
 const SUB_AGENT_MESSAGE = /^Running\s+(.+?)\.\.\.$/;
+
+/** Processing text of an MCP tool: `ToolRouter.GetProcessingMessage` names it the way its server does. */
+const MCP_TOOL_MESSAGE = /^Executing tool '(.+)' \(.+\)\.\.\.$/;
 
 /** Separator of a pipeline progress message, e.g. `[1/2 collect] explorer · find_files`. */
 const STEP_SEPARATOR = ' · ';
@@ -64,7 +72,10 @@ export function describeToolCall(toolName, message) {
     const agent = subAgentNameFromMessage(message);
     if (agent) return { kind: 'agent', label: agent };
 
-    return { kind: 'other', label: name ? `Using ${name}` : null };
+    const mcpTool = typeof message === 'string' ? MCP_TOOL_MESSAGE.exec(message.trim())?.[1] : null;
+    const label = mcpTool || name;
+
+    return { kind: 'other', label: label ? `Using ${label}` : null };
 }
 
 /** Tool name of a SubAgent step: its `FunctionName`, else the last ` · ` segment of a pipeline message. */

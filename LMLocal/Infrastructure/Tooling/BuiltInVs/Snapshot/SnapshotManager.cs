@@ -5,7 +5,9 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
+using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure;
@@ -16,6 +18,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
     internal interface ISnapshotManager
     {
         event Func<IReadOnlyList<SnapshotFileChange>, Task> SnapshotChangedAsync;
+
+        /// <summary>Brings the loaded manifest to the current workspace: loads the one of that workspace, or clears the state when nothing is open; always announces the current list of changes.</summary>
         Task LoadSnapshotAsync(CancellationToken cancellationToken = default);
         Task<IReadOnlyList<string>> GetChangedFilesAsync(CancellationToken cancellationToken = default);
         Task<IReadOnlyList<SnapshotFileChange>> GetChangedFilesWithStatusAsync(CancellationToken cancellationToken = default);
@@ -24,26 +28,29 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
         Task RollbackFilesAsync(IEnumerable<string> relativePaths, CancellationToken cancellationToken = default);
         Task CommitAllAsync(CancellationToken cancellationToken = default);
         Task CommitFilesAsync(IEnumerable<string> relativePaths, CancellationToken cancellationToken = default);
-        Task<string> GetSnapshotFilePathAsync(string relativePath, CancellationToken cancellationToken = default);
+        /// <summary>Both sides of one changed file, always of the same workspace; null when it is not a pending change of the open workspace.</summary>
+        Task<SnapshotFilePaths> GetFilePathsAsync(string relativePath, CancellationToken cancellationToken = default);
         string GetCurrentFilePath(string relativePath);
         string GetTmpDirectoryPath();
         Task BeginBatchAsync(CancellationToken cancellationToken = default);
         Task EndBatchAsync(CancellationToken cancellationToken = default);
         Task CancelBatchAsync(CancellationToken cancellationToken = default);
         bool IsBatchActive { get; }
-        Task ResetAsync(CancellationToken ct = default);
     }
 
     internal sealed class SnapshotManager : ISnapshotManager, IDisposable
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly ISnapshotPathsFactory _pathsFactory;
         private readonly IFileLockManager _lockManager;
+        private readonly ISearchResultCache _searchCache;
 
         private readonly AsyncLock _lock = new AsyncLock();
 
+        // The workspace the loaded manifest belongs to: the manifest of another workspace is never written or cleared as the current one.
+        private WorkspaceInfo _manifestWorkspace;
         private SnapshotPaths _paths;
         private SnapshotManifestInfo _manifest;
         private bool _manifestDirty;
@@ -56,109 +63,110 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
         public event Func<IReadOnlyList<SnapshotFileChange>, Task> SnapshotChangedAsync;
 
         public SnapshotManager(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IFileSystem fileSystem,
             ISnapshotPathsFactory pathsFactory,
-            IFileLockManager lockManager)
+            IFileLockManager lockManager,
+            ISearchResultCache searchCache)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _pathsFactory = pathsFactory ?? throw new ArgumentNullException(nameof(pathsFactory));
             _lockManager = lockManager ?? throw new ArgumentNullException(nameof(lockManager));
+            _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
         }
 
-        public async Task LoadSnapshotAsync(CancellationToken ct)
+        public async Task LoadSnapshotAsync(CancellationToken ct = default)
         {
-            IReadOnlyList<SnapshotFileChange> filesToNotify = null;
+            IReadOnlyList<SnapshotFileChange> filesToNotify;
 
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
-                if (_manifest != null)
-                    return;
-
-                if (!_vsDependencies.IsSolutionOpen)
-                    return;
-
-                var paths = _pathsFactory.Create();
-                if (paths == null)
-                    return;
-
-                EnsureDirectories(paths);
-
-                SnapshotManifestInfo manifest = null;
-
-                if (_fileSystem.FileExists(paths.ManifestPath))
-                {
-                    try
-                    {
-                        manifest = await LoadManifestFromDiskAsync(paths.ManifestPath, ct).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is JsonException || ex is InvalidDataException)
-                    {
-                        InternalLogger.Error("Failed to parse snapshot manifest. Archiving corrupted data.", ex);
-                        ArchiveCorrupted(paths.SnapshotDir);
-                        paths = _pathsFactory.Create();
-                        if (paths == null) return;
-                        EnsureDirectories(paths);
-                    }
-                }
-
-                if (manifest == null)
-                {
-                    manifest = CreateNewManifest();
-                    _manifestDirty = true;
-                    await SaveManifestAsync(paths.ManifestPath, manifest, ct).ConfigureAwait(false);
-                    _manifestDirty = false;
-                }
-
-                _paths = paths;
-                _manifest = manifest;
-                _manifestDirty = false;
-
-                foreach (var entry in manifest.Files)
-                {
-                    string status;
-                    if (entry.ExistedAtSnapshot)
-                    {
-                        string absPath = Path.Combine(manifest.SolutionRoot, entry.RelativePath);
-                        status = _fileSystem.FileExists(absPath) ? "modified" : "deleted";
-                    }
-                    else
-                    {
-                        status = "created";
-                    }
-
-                    _pendingChanges[entry.RelativePath] = new SnapshotFileChange
-                    {
-                        RelativePath = entry.RelativePath,
-                        Status = status
-                    };
-                }
+                await SwitchToCurrentWorkspaceAsync(ct).ConfigureAwait(false);
 
                 filesToNotify = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(filesToNotify);
+            NotifyChanged(filesToNotify);
         }
 
-        public async Task ResetAsync(CancellationToken ct = default)
+        /// <summary>Saves the unwritten changes of the previous workspace and loads the current one; false when its manifest is already loaded. The caller holds the lock.</summary>
+        private async Task<bool> SwitchToCurrentWorkspaceAsync(CancellationToken ct)
         {
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
+            var workspace = _workspace.Current;
+
+            if (_manifest != null && ReferenceEquals(_manifestWorkspace, workspace))
+                return false;
+
+            if (_manifest != null)
+                await SaveManifestIfDirtyAsync(ct).ConfigureAwait(false);
+
+            ClearState();
+
+            if (!workspace.IsOpen)
+                return true;
+
+            var paths = _pathsFactory.Create(workspace);
+            if (paths == null)
+                return true;
+
+            EnsureDirectories(paths);
+
+            SnapshotManifestInfo manifest = null;
+
+            if (_fileSystem.FileExists(paths.ManifestPath))
             {
-                _pendingChanges.Clear();
-                _batchPaths.Clear();
-                _isBatching = false;
-                _manifest = null;
-                _paths = null;
-                _manifestDirty = false;
+                try
+                {
+                    manifest = await LoadManifestFromDiskAsync(paths.ManifestPath, ct).ConfigureAwait(false);
+
+                    // The manifest is found by the hash of this root; an old one may still hold a drive root as "D:", the current folder of that drive.
+                    manifest.SolutionRoot = workspace.RootDirectory;
+                }
+                catch (Exception ex) when (ex is JsonException || ex is InvalidDataException)
+                {
+                    InternalLogger.Error("Failed to parse snapshot manifest. Archiving corrupted data.", ex);
+                    ArchiveCorrupted(paths.SnapshotDir);
+                    paths = _pathsFactory.Create(workspace);
+                    if (paths == null)
+                        return true;
+                    EnsureDirectories(paths);
+                }
             }
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(Array.Empty<SnapshotFileChange>());
+
+            if (manifest == null)
+            {
+                manifest = CreateNewManifest(workspace);
+                await SaveManifestAsync(paths.ManifestPath, manifest, ct).ConfigureAwait(false);
+            }
+
+            _paths = paths;
+            _manifest = manifest;
+            _manifestWorkspace = workspace;
+
+            foreach (var entry in manifest.Files)
+            {
+                string status;
+                if (entry.ExistedAtSnapshot)
+                {
+                    string absPath = Path.Combine(manifest.SolutionRoot, entry.RelativePath);
+                    status = _fileSystem.FileExists(absPath) ? "modified" : "deleted";
+                }
+                else
+                {
+                    status = "created";
+                }
+
+                _pendingChanges[entry.RelativePath] = new SnapshotFileChange
+                {
+                    RelativePath = entry.RelativePath,
+                    Status = status
+                };
+            }
+
+            return true;
         }
 
         public async Task<IReadOnlyList<string>> GetChangedFilesAsync(CancellationToken ct = default)
@@ -178,14 +186,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             }
         }
 
-        public async Task<string> GetSnapshotFilePathAsync(string relativePath, CancellationToken ct = default)
+        public async Task<SnapshotFilePaths> GetFilePathsAsync(string relativePath, CancellationToken ct = default)
         {
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
                 if (string.IsNullOrEmpty(relativePath) || _paths == null || _manifest == null)
                     return null;
 
-                if (!IsValidRelativePath(relativePath))
+                if (!ReferenceEquals(_manifestWorkspace, _workspace.Current))
+                    return null;
+
+                if (!IsValidRelativePath(relativePath, _manifest.SolutionRoot))
                     return null;
 
                 var entry = _manifest.Files.Find(f => string.Equals(f.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
@@ -193,19 +204,30 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                     return null;
 
                 string bakPath = _paths.GetBackupPath(entry.BackupId);
-                return _fileSystem.FileExists(bakPath) ? bakPath : null;
+                return new SnapshotFilePaths(
+                    _fileSystem.FileExists(bakPath) ? bakPath : null,
+                    ResolveExistingFile(relativePath, _manifest.SolutionRoot));
             }
         }
 
         public string GetCurrentFilePath(string relativePath)
         {
-            if (string.IsNullOrEmpty(relativePath) || !_vsDependencies.IsSolutionOpen)
+            if (string.IsNullOrEmpty(relativePath))
                 return null;
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
-            if (!_pathResolver.TryResolveFilePath(relativePath, solutionDir, out string absolutePath))
+            var workspace = _workspace.Current;
+            if (!workspace.IsOpen)
                 return null;
-            if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
+
+            return ResolveExistingFile(relativePath, workspace.RootDirectory);
+        }
+
+        /// <summary>The absolute path of an existing file under <paramref name="rootDirectory"/>, otherwise null.</summary>
+        private string ResolveExistingFile(string relativePath, string rootDirectory)
+        {
+            if (!_pathResolver.TryResolveFilePath(relativePath, rootDirectory, out string absolutePath))
+                return null;
+            if (!_pathResolver.IsPathInsideDirectory(absolutePath, rootDirectory))
                 return null;
             if (!_fileSystem.FileExists(absolutePath))
                 return null;
@@ -231,25 +253,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             }
         }
 
-        public async Task SnapshotFileAsync(string absolutePath, SnapshotChangeStatus changeStatus, CancellationToken ct)
+        public async Task SnapshotFileAsync(string absolutePath, SnapshotChangeStatus changeStatus, CancellationToken ct = default)
         {
-            if (!_isBatching)
-                throw new InvalidOperationException("Cannot perform snapshot while a batch is not active.");
-
-            if (_manifest == null)
-                await LoadSnapshotAsync(ct).ConfigureAwait(false);
-
-            IReadOnlyList<SnapshotFileChange> filesToNotify = null;
-
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
-                if (_paths == null || _manifest == null)
-                    return;
+                if (!_isBatching)
+                    throw new InvalidOperationException("Cannot perform snapshot while a batch is not active.");
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                if (_paths == null || _manifest == null || _manifestWorkspace == null || !ReferenceEquals(_manifestWorkspace, _workspace.Current))
+                    throw new InvalidOperationException($"Cannot snapshot '{absolutePath}': no snapshot manifest is loaded for the current workspace.");
+
+                string solutionDir = _manifest.SolutionRoot;
 
                 if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
-                    throw new InvalidOperationException($"File '{absolutePath}' is outside the solution directory.");
+                    throw new InvalidOperationException($"File '{absolutePath}' is outside the workspace directory.");
 
                 if (!_pathResolver.TryGetRelativePath(absolutePath, solutionDir, out string relativePath))
                     throw new InvalidOperationException($"Cannot compute relative path for '{absolutePath}'.");
@@ -317,87 +334,78 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                     Status = statusStr
                 };
 
-                if (_isBatching)
-                {
-                    _batchPaths.Add(relativePath);
-                }
-                else
-                {
-                    await SaveManifestIfDirtyAsync(ct).ConfigureAwait(false);
-                    filesToNotify = _pendingChanges.Values.ToList().AsReadOnly();
-                }
-            }
-
-            if (filesToNotify != null)
-            {
-                var handlers = SnapshotChangedAsync;
-                if (handlers != null)
-                    _ = handlers.Invoke(filesToNotify);
+                _batchPaths.Add(relativePath);
             }
         }
 
-        public async Task BeginBatchAsync(CancellationToken ct)
-        {
-            if (_manifest == null)
-                await LoadSnapshotAsync(ct).ConfigureAwait(false);
-
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
-            {
-                _batchPaths.Clear();
-                _isBatching = true;
-            }
-        }
-
-        public async Task EndBatchAsync(CancellationToken ct)
+        public async Task BeginBatchAsync(CancellationToken ct = default)
         {
             IReadOnlyList<SnapshotFileChange> filesToNotify = null;
 
+            // One lock for both: an accept or a rollback in between would drop the manifest and leave the batch without one.
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
-                if (_manifest == null || _paths == null)
-                    return;
+                if (await SwitchToCurrentWorkspaceAsync(ct).ConfigureAwait(false))
+                    filesToNotify = _pendingChanges.Values.ToList().AsReadOnly();
 
-                var toRemove = new List<SnapshotFileEntry>();
-                foreach (string relPath in _batchPaths)
+                _batchPaths.Clear();
+                _isBatching = true;
+            }
+
+            if (filesToNotify != null)
+                NotifyChanged(filesToNotify);
+        }
+
+        public async Task EndBatchAsync(CancellationToken ct = default)
+        {
+            IReadOnlyList<SnapshotFileChange> filesToNotify;
+
+            using (await _lock.LockAsync(ct).ConfigureAwait(false))
+            {
+                if (_manifest != null && _paths != null)
                 {
-                    var entry = _manifest.Files.Find(f => string.Equals(f.RelativePath, relPath, StringComparison.OrdinalIgnoreCase));
-                    if (entry == null) continue;
-
-                    string absolutePath = Path.Combine(_manifest.SolutionRoot, relPath);
-
-                    if (!entry.ExistedAtSnapshot && !_fileSystem.FileExists(absolutePath))
+                    var toRemove = new List<SnapshotFileEntry>();
+                    foreach (string relPath in _batchPaths)
                     {
-                        string bakPath = _paths.GetBackupPath(entry.BackupId);
-                        if (_fileSystem.FileExists(bakPath))
-                            _fileSystem.Delete(bakPath);
-                        toRemove.Add(entry);
-                        _pendingChanges.Remove(relPath);
-                        continue;
-                    }
+                        var entry = _manifest.Files.Find(f => string.Equals(f.RelativePath, relPath, StringComparison.OrdinalIgnoreCase));
+                        if (entry == null) continue;
 
-                    if (entry.ExistedAtSnapshot && _fileSystem.FileExists(absolutePath))
-                    {
-                        string bakPath = _paths.GetBackupPath(entry.BackupId);
-                        if (_fileSystem.FileExists(bakPath))
+                        string absolutePath = Path.Combine(_manifest.SolutionRoot, relPath);
+
+                        if (!entry.ExistedAtSnapshot && !_fileSystem.FileExists(absolutePath))
                         {
-                            var (Length, LastWriteTimeUtc) = _fileSystem.GetFileInfo(absolutePath);
-                            var bakFi = _fileSystem.GetFileInfo(bakPath);
-                            if (Length == bakFi.Length && LastWriteTimeUtc == bakFi.LastWriteTimeUtc)
-                            {
+                            string bakPath = _paths.GetBackupPath(entry.BackupId);
+                            if (_fileSystem.FileExists(bakPath))
                                 _fileSystem.Delete(bakPath);
-                                toRemove.Add(entry);
-                                _pendingChanges.Remove(relPath);
-                                continue;
+                            toRemove.Add(entry);
+                            _pendingChanges.Remove(relPath);
+                            continue;
+                        }
+
+                        if (entry.ExistedAtSnapshot && _fileSystem.FileExists(absolutePath))
+                        {
+                            string bakPath = _paths.GetBackupPath(entry.BackupId);
+                            if (_fileSystem.FileExists(bakPath))
+                            {
+                                var (Length, LastWriteTimeUtc) = _fileSystem.GetFileInfo(absolutePath);
+                                var bakFi = _fileSystem.GetFileInfo(bakPath);
+                                if (Length == bakFi.Length && LastWriteTimeUtc == bakFi.LastWriteTimeUtc)
+                                {
+                                    _fileSystem.Delete(bakPath);
+                                    toRemove.Add(entry);
+                                    _pendingChanges.Remove(relPath);
+                                    continue;
+                                }
                             }
                         }
                     }
+
+                    foreach (var entry in toRemove)
+                        _manifest.Files.Remove(entry);
+
+                    if (toRemove.Count > 0)
+                        _manifestDirty = true;
                 }
-
-                foreach (var entry in toRemove)
-                    _manifest.Files.Remove(entry);
-
-                if (toRemove.Count > 0)
-                    _manifestDirty = true;
 
                 _batchPaths.Clear();
                 _isBatching = false;
@@ -406,12 +414,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 filesToNotify = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            if (filesToNotify != null)
-            {
-                var handlers = SnapshotChangedAsync;
-                if (handlers != null)
-                    _ = handlers.Invoke(filesToNotify);
-            }
+            NotifyChanged(filesToNotify);
         }
 
         public async Task CancelBatchAsync(CancellationToken ct = default)
@@ -426,310 +429,227 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             }
         }
 
-        public async Task RollbackAllAsync(CancellationToken ct)
+        public async Task RollbackAllAsync(CancellationToken ct = default)
         {
-            List<(SnapshotFileEntry entry, string bakPath)> entriesWithBak;
-            string solutionDir;
+            List<Exception> errors;
+            IReadOnlyList<SnapshotFileChange> remaining;
 
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
                 if (_isBatching)
                     throw new InvalidOperationException("Cannot perform rollback while a batch is active. Call EndBatchAsync first.");
 
-                if (_manifest == null || _manifest.Files.Count == 0)
+                if (_manifest == null || _paths == null || _manifest.Files.Count == 0)
                     return;
-                solutionDir = _manifest.SolutionRoot;
-                entriesWithBak = _manifest.Files
+
+                string solutionDir = _manifest.SolutionRoot;
+                var entriesWithBak = _manifest.Files
                     .Select(entry => (entry, _paths.GetBackupPath(entry.BackupId)))
                     .ToList();
-            }
 
-            var errors = new List<Exception>();
+                errors = new List<Exception>();
 
-            foreach (var (entry, bakPath) in entriesWithBak)
-            {
-                try
+                var processed = new List<SnapshotFileEntry>();
+                foreach (var (entry, bakPath) in entriesWithBak)
                 {
-                    await RollbackOneAsync(entry, solutionDir, bakPath, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await RollbackOneAsync(entry, solutionDir, bakPath, ct).ConfigureAwait(false);
+                        processed.Add(entry);
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error($"RollbackAll error for '{entry.RelativePath}'", ex);
+                        errors.Add(new Exception($"Failed to rollback '{entry.RelativePath}': {ex.Message}", ex));
+                    }
                 }
-                catch (Exception ex)
-                {
-                    InternalLogger.Error($"RollbackAll error for '{entry.RelativePath}'", ex);
-                    errors.Add(new Exception($"Failed to rollback '{entry.RelativePath}': {ex.Message}", ex));
-                }
+
+                _searchCache.Clear();
+                RemoveEntries(processed);
+                await CleanupAsync().ConfigureAwait(false);
+                remaining = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            string dirToDelete = null;
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
-            {
-                if (_manifest == null || _paths == null)
-                    return;
-
-                _manifest.Files.Clear();
-                _pendingChanges.Clear();
-                _manifestDirty = true;
-
-                dirToDelete = await CleanupAndGetDeletionPathAsync(ct).ConfigureAwait(false);
-            }
-
-            if (dirToDelete != null)
-            {
-                await Task.Run(() => Directory.Delete(dirToDelete, recursive: true), ct).ConfigureAwait(false);
-            }
-
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(Array.Empty<SnapshotFileChange>());
+            NotifyChanged(remaining);
 
             if (errors.Count > 0)
                 throw new AggregateException("RollbackAll completed with errors.", errors);
         }
-        public async Task RollbackFilesAsync(IEnumerable<string> relativePaths, CancellationToken ct)
+
+        public async Task RollbackFilesAsync(IEnumerable<string> relativePaths, CancellationToken ct = default)
         {
-            if (_isBatching)
-                throw new InvalidOperationException("Cannot perform rollback while a batch is active. Call EndBatchAsync first.");
-
-            var validPaths = new List<string>();
-            var pathErrors = new List<Exception>();
-
-            foreach (string rel in relativePaths)
-            {
-                if (!IsValidRelativePath(rel))
-                {
-                    pathErrors.Add(new ArgumentException($"Path '{rel}' is not inside solution."));
-                }
-                else
-                {
-                    validPaths.Add(rel);
-                }
-            }
-
-            if (validPaths.Count == 0)
-            {
-                if (pathErrors.Count > 0)
-                    throw new AggregateException("RollbackFiles completed with errors.", pathErrors);
-
-                return;
-            }
-
-            if (_manifest == null || _manifest.Files.Count == 0)
-                return;
-
-            List<(SnapshotFileEntry entry, string bakPath)> entriesToRollback;
-            string solutionDir;
+            List<Exception> errors;
+            IReadOnlyList<SnapshotFileChange> remaining = null;
 
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
                 if (_isBatching)
                     throw new InvalidOperationException("Cannot perform rollback while a batch is active. Call EndBatchAsync first.");
 
-                solutionDir = _manifest.SolutionRoot;
-                entriesToRollback = validPaths
-                    .Select(p => _manifest.Files.Find(
-                        f => string.Equals(f.RelativePath, p, StringComparison.OrdinalIgnoreCase)))
+                string solutionDir = _manifest?.SolutionRoot;
+                errors = new List<Exception>();
+                var validPaths = new List<string>();
+
+                foreach (string rel in relativePaths)
+                {
+                    if (IsValidRelativePath(rel, solutionDir))
+                        validPaths.Add(rel);
+                    else
+                        errors.Add(new ArgumentException($"Path '{rel}' is not inside the workspace."));
+                }
+
+                if (validPaths.Count == 0)
+                {
+                    if (errors.Count > 0)
+                        throw new AggregateException("RollbackFiles completed with errors.", errors);
+
+                    return;
+                }
+
+                if (_manifest == null || _paths == null || _manifest.Files.Count == 0)
+                    return;
+
+                var entriesToRollback = validPaths
+                    .Select(p => _manifest.Files.Find(f => string.Equals(f.RelativePath, p, StringComparison.OrdinalIgnoreCase)))
                     .Where(e => e != null)
                     .Select(e => (e, _paths.GetBackupPath(e.BackupId)))
                     .ToList();
-            }
 
-            var errors = new List<Exception>();
-
-            foreach (var (entry, bakPath) in entriesToRollback)
-            {
-                try
+                var processed = new List<SnapshotFileEntry>();
+                foreach (var (entry, bakPath) in entriesToRollback)
                 {
-                    await RollbackOneAsync(entry, solutionDir, bakPath, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await RollbackOneAsync(entry, solutionDir, bakPath, ct).ConfigureAwait(false);
+                        processed.Add(entry);
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error($"RollbackFiles error for '{entry.RelativePath}'", ex);
+                        errors.Add(new Exception($"Failed to rollback '{entry.RelativePath}': {ex.Message}", ex));
+                    }
                 }
-                catch (Exception ex)
-                {
-                    InternalLogger.Error($"RollbackFiles error for '{entry.RelativePath}'", ex);
-                    errors.Add(new Exception($"Failed to rollback '{entry.RelativePath}': {ex.Message}", ex));
-                }
+
+                _searchCache.Clear();
+                RemoveEntries(processed);
+                await CleanupAsync().ConfigureAwait(false);
+                remaining = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            string dirToDelete = null;
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
-            {
-                if (_manifest == null || _paths == null)
-                    return;
+            NotifyChanged(remaining);
 
-                foreach (var entry in entriesToRollback.Select(t => t.entry))
-                {
-                    if (_manifest.Files.Contains(entry))
-                        _manifest.Files.Remove(entry);
-                    _pendingChanges.Remove(entry.RelativePath);
-                }
-                if (entriesToRollback.Count > 0)
-                    _manifestDirty = true;
-
-                dirToDelete = await CleanupAndGetDeletionPathAsync(ct).ConfigureAwait(false);
-            }
-
-            if (dirToDelete != null)
-            {
-                await Task.Run(() => Directory.Delete(dirToDelete, recursive: true), ct).ConfigureAwait(false);
-            }
-
-            var remaining = await GetChangedFilesWithStatusAsync(ct).ConfigureAwait(false);
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(remaining);
-
-            var allErrors = pathErrors.Concat(errors).ToList();
-            if (allErrors.Count > 0)
-                throw new AggregateException("RollbackFiles completed with errors.", allErrors);
+            if (errors.Count > 0)
+                throw new AggregateException("RollbackFiles completed with errors.", errors);
         }
 
-        public async Task CommitAllAsync(CancellationToken ct)
+        public async Task CommitAllAsync(CancellationToken ct = default)
         {
-            List<(SnapshotFileEntry entry, string bakPath)> entriesWithBak;
+            List<Exception> errors;
+            IReadOnlyList<SnapshotFileChange> remaining;
 
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
                 if (_isBatching)
                     throw new InvalidOperationException("Cannot perform commit while a batch is active. Call EndBatchAsync first.");
 
-                if (_manifest == null || _manifest.Files.Count == 0)
+                if (_manifest == null || _paths == null || _manifest.Files.Count == 0)
                     return;
 
-                entriesWithBak = _manifest.Files
+                var entriesWithBak = _manifest.Files
                     .Select(entry => (entry, _paths.GetBackupPath(entry.BackupId)))
                     .ToList();
-            }
 
-            var errors = new List<Exception>();
+                errors = new List<Exception>();
 
-            foreach (var (entry, bakPath) in entriesWithBak)
-            {
-                try
+                var processed = new List<SnapshotFileEntry>();
+                foreach (var (entry, bakPath) in entriesWithBak)
                 {
-                    await CommitOneAsync(bakPath, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await CommitOneAsync(bakPath, ct).ConfigureAwait(false);
+                        processed.Add(entry);
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error($"CommitAll error for '{entry.RelativePath}'", ex);
+                        errors.Add(new Exception($"Failed to commit '{entry.RelativePath}': {ex.Message}", ex));
+                    }
                 }
-                catch (Exception ex)
-                {
-                    InternalLogger.Error($"CommitAll error for '{entry.RelativePath}'", ex);
-                    errors.Add(new Exception($"Failed to commit '{entry.RelativePath}': {ex.Message}", ex));
-                }
+
+                RemoveEntries(processed);
+                await CleanupAsync().ConfigureAwait(false);
+                remaining = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            string dirToDelete = null;
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
-            {
-                if (_manifest == null || _paths == null)
-                    return;
-
-                _manifest.Files.Clear();
-                _pendingChanges.Clear();
-                _manifestDirty = true;
-
-                dirToDelete = await CleanupAndGetDeletionPathAsync(ct).ConfigureAwait(false);
-            }
-
-            if (dirToDelete != null)
-            {
-                await Task.Run(() => Directory.Delete(dirToDelete, recursive: true), ct).ConfigureAwait(false);
-            }
-
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(Array.Empty<SnapshotFileChange>());
+            NotifyChanged(remaining);
 
             if (errors.Count > 0)
                 throw new AggregateException("CommitAll completed with errors.", errors);
         }
 
-        public async Task CommitFilesAsync(IEnumerable<string> relativePaths, CancellationToken ct)
+        public async Task CommitFilesAsync(IEnumerable<string> relativePaths, CancellationToken ct = default)
         {
-            if (_isBatching)
-                throw new InvalidOperationException("Cannot perform rollback while a batch is active. Call EndBatchAsync first.");
+            List<Exception> errors;
+            IReadOnlyList<SnapshotFileChange> remaining = null;
 
-            var validPaths = new List<string>();
-            var pathErrors = new List<Exception>();
-
-            foreach (string rel in relativePaths)
-            {
-                if (!IsValidRelativePath(rel))
-                {
-                    pathErrors.Add(new ArgumentException($"Path '{rel}' is not inside solution."));
-                }
-                else
-                {
-                    validPaths.Add(rel);
-                }
-            }
-
-            if (validPaths.Count == 0)
-            {
-                if (pathErrors.Count > 0)
-                    throw new AggregateException("CommitFiles completed with errors.", pathErrors);
-
-                return;
-            }
-
-            List<(SnapshotFileEntry entry, string bakPath)> entriesToCommit;
             using (await _lock.LockAsync(ct).ConfigureAwait(false))
             {
                 if (_isBatching)
                     throw new InvalidOperationException("Cannot perform commit while a batch is active. Call EndBatchAsync first.");
 
-                if (_manifest == null || _manifest.Files.Count == 0)
+                string solutionDir = _manifest?.SolutionRoot;
+                errors = new List<Exception>();
+                var validPaths = new List<string>();
+
+                foreach (string rel in relativePaths)
+                {
+                    if (IsValidRelativePath(rel, solutionDir))
+                        validPaths.Add(rel);
+                    else
+                        errors.Add(new ArgumentException($"Path '{rel}' is not inside the workspace."));
+                }
+
+                if (validPaths.Count == 0)
+                {
+                    if (errors.Count > 0)
+                        throw new AggregateException("CommitFiles completed with errors.", errors);
+
+                    return;
+                }
+
+                if (_manifest == null || _paths == null || _manifest.Files.Count == 0)
                     return;
 
-                entriesToCommit = validPaths
-                    .Select(p => _manifest.Files.Find(
-                        f => string.Equals(f.RelativePath, p, StringComparison.OrdinalIgnoreCase)))
+                var entriesToCommit = validPaths
+                    .Select(p => _manifest.Files.Find(f => string.Equals(f.RelativePath, p, StringComparison.OrdinalIgnoreCase)))
                     .Where(e => e != null)
                     .Select(e => (e, _paths.GetBackupPath(e.BackupId)))
                     .ToList();
-            }
 
-            var errors = new List<Exception>();
-
-            foreach (var (entry, bakPath) in entriesToCommit)
-            {
-                try
+                var processed = new List<SnapshotFileEntry>();
+                foreach (var (entry, bakPath) in entriesToCommit)
                 {
-                    await CommitOneAsync(bakPath, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await CommitOneAsync(bakPath, ct).ConfigureAwait(false);
+                        processed.Add(entry);
+                    }
+                    catch (Exception ex)
+                    {
+                        InternalLogger.Error($"CommitFiles error for '{entry.RelativePath}'", ex);
+                        errors.Add(new Exception($"Failed to commit '{entry.RelativePath}': {ex.Message}", ex));
+                    }
                 }
-                catch (Exception ex)
-                {
-                    InternalLogger.Error($"CommitFiles error for '{entry.RelativePath}'", ex);
-                    errors.Add(new Exception($"Failed to commit '{entry.RelativePath}': {ex.Message}", ex));
-                }
+
+                RemoveEntries(processed);
+                await CleanupAsync().ConfigureAwait(false);
+                remaining = _pendingChanges.Values.ToList().AsReadOnly();
             }
 
-            string dirToDelete = null;
-            using (await _lock.LockAsync(ct).ConfigureAwait(false))
-            {
-                if (_manifest == null || _paths == null)
-                    return;
+            NotifyChanged(remaining);
 
-                foreach (var entry in entriesToCommit.Select(t => t.entry))
-                {
-                    if (_manifest.Files.Contains(entry))
-                        _manifest.Files.Remove(entry);
-
-                    _pendingChanges.Remove(entry.RelativePath);
-                }
-                if (entriesToCommit.Count > 0)
-                    _manifestDirty = true;
-
-                dirToDelete = await CleanupAndGetDeletionPathAsync(ct).ConfigureAwait(false);
-            }
-
-            if (dirToDelete != null)
-            {
-                await Task.Run(() => Directory.Delete(dirToDelete, recursive: true), ct).ConfigureAwait(false);
-            }
-
-            var remaining = await GetChangedFilesWithStatusAsync(ct).ConfigureAwait(false);
-            var handlers = SnapshotChangedAsync;
-            if (handlers != null)
-                _ = handlers.Invoke(remaining);
-
-            var allErrors = pathErrors.Concat(errors).ToList();
-            if (allErrors.Count > 0)
-                throw new AggregateException("CommitFiles completed with errors.", allErrors);
+            if (errors.Count > 0)
+                throw new AggregateException("CommitFiles completed with errors.", errors);
         }
 
         private async Task RollbackOneAsync(SnapshotFileEntry entry, string solutionDir, string bakPath, CancellationToken ct)
@@ -801,11 +721,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             _manifestDirty = false;
         }
 
-        private SnapshotManifestInfo CreateNewManifest()
+        /// <summary>Manifest of a workspace that has none yet: its root is the workspace root the manifest is found by.</summary>
+        private static SnapshotManifestInfo CreateNewManifest(WorkspaceInfo workspace)
         {
             return new SnapshotManifestInfo
             {
-                SolutionRoot = _vsDependencies.GetSolutionDirectory(),
+                SolutionRoot = workspace.RootDirectory,
                 CreatedAt = DateTime.UtcNow,
                 Files = new List<SnapshotFileEntry>()
             };
@@ -822,27 +743,59 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             InternalLogger.Info($"Archived corrupted snapshot to {archiveDir}");
         }
 
-        private async Task<string> CleanupAndGetDeletionPathAsync(CancellationToken ct)
+        /// <summary>Drops the entries an operation finished with; one that failed stays with its backup, so the operation can be repeated.</summary>
+        private void RemoveEntries(List<SnapshotFileEntry> processed)
         {
-            if (_manifest == null || _paths == null)
-                return null;
-
-            if (_manifest.Files.Count == 0)
+            foreach (var entry in processed)
             {
-                string dirToDelete = _paths.SnapshotDir;
-
-                _paths = null;
-                _manifest = null;
-                _manifestDirty = false;
-                _pendingChanges.Clear();
-
-                return dirToDelete;
+                _manifest.Files.Remove(entry);
+                _pendingChanges.Remove(entry.RelativePath);
             }
-            else
+
+            if (processed.Count > 0)
+                _manifestDirty = true;
+        }
+
+        /// <summary>Saves the manifest, or removes the snapshot directory and drops the state when no files are left; not cancellable, because the files are already changed.</summary>
+        private async Task CleanupAsync()
+        {
+            if (_manifest.Files.Count > 0)
             {
-                await SaveManifestIfDirtyAsync(ct).ConfigureAwait(false);
-                return null;
+                await SaveManifestIfDirtyAsync(CancellationToken.None).ConfigureAwait(false);
+                return;
             }
+
+            var paths = _paths;
+            ClearState();
+
+            try
+            {
+                // The manifest goes first: a directory that is only partly removed must not bring its entries back.
+                _fileSystem.Delete(paths.ManifestPath);
+                await Task.Run(() => Directory.Delete(paths.SnapshotDir, recursive: true)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                InternalLogger.Warn($"Cannot remove the snapshot directory '{paths.SnapshotDir}'", ex);
+            }
+        }
+
+        private void ClearState()
+        {
+            _manifest = null;
+            _manifestWorkspace = null;
+            _paths = null;
+            _manifestDirty = false;
+            _pendingChanges.Clear();
+            _batchPaths.Clear();
+            _isBatching = false;
+        }
+
+        private void NotifyChanged(IReadOnlyList<SnapshotFileChange> changes)
+        {
+            var handlers = SnapshotChangedAsync;
+            if (handlers != null)
+                _ = handlers.Invoke(changes ?? Array.Empty<SnapshotFileChange>());
         }
 
         private void EnsureDirectories(SnapshotPaths paths)
@@ -855,17 +808,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 Directory.CreateDirectory(paths.TmpDirectory);
         }
 
-        private bool IsValidRelativePath(string relativePath)
+        private bool IsValidRelativePath(string relativePath, string rootDirectory)
         {
             if (string.IsNullOrEmpty(relativePath)) return false;
             if (Path.IsPathRooted(relativePath)) return false;
             if (relativePath.Contains("..")) return false;
             if (relativePath.Contains(':')) return false;
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
-            if (!_pathResolver.TryResolveFilePath(relativePath, solutionDir, out string absolutePath))
+            if (string.IsNullOrEmpty(rootDirectory))
+                return true;
+
+            if (!_pathResolver.TryResolveFilePath(relativePath, rootDirectory, out string absolutePath))
                 return false;
-            if (!_pathResolver.IsPathInsideDirectory(absolutePath, solutionDir))
+            if (!_pathResolver.IsPathInsideDirectory(absolutePath, rootDirectory))
                 return false;
 
             return true;

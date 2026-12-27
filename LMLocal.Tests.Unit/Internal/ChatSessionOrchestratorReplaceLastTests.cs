@@ -278,7 +278,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var refusal = messages.Find(m => m.Type == SessionMessageType.ChatOfAnotherSolution);
             Assert.That(refusal, Is.Not.Null, "A chat of another solution refuses the prompt");
-            Assert.That(refusal.Payload, Is.EqualTo("This chat was not started in the open solution. Your prompt was not sent."));
+            Assert.That(refusal.Payload, Is.EqualTo("This chat was not started in the open solution or folder. Your prompt was not sent."));
             Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionStart), Is.False,
                 "The round must not start");
             Assert.That(messages.Exists(m => m.Type == SessionMessageType.ChatSessionError), Is.False,

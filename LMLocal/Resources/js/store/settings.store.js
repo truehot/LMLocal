@@ -18,6 +18,8 @@ class SettingsStoreClass extends BaseStoreClass {
             KeepChatOnSolutionChange: false,
             EnableAiTools: false,
             EnableAiWriteTools: false,
+            EnableRunCommand: false,
+            RunCommandApprovalMode: "ask",
             EnableSubAgents: false,
             CollapseToolCalls: false,
             ToolCallsDisplay: "flat",

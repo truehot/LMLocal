@@ -213,6 +213,25 @@ namespace LMLocal.Tests.Unit.Infrastructure
             adapter.Verify(a => a.ListModelsRawAsync("/api/v1/models", "http://localhost:1234", "", It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
         }
 
+        [TestCase("ollama", 2)]
+        [TestCase("llamacpp", 1)]
+        [TestCase("openai", 1)]
+        public async Task ListModelsForProviderAsync_WithoutChatConnection_NeverUsesTheChatFallback(string providerType, int requests)
+        {
+            var adapter = new Mock<IOpenApiAdapter>();
+            adapter
+                .Setup(a => a.ListModelsForScriptsAsync(It.IsAny<string>(), OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()))
+                .Returns<string, string, string, CancellationToken, IReadOnlyDictionary<string, string>>((endpoint, baseUrl, apiKey, ct, headers) =>
+                    Task.FromResult(endpoint == "/api/ps" ? OllamaPsJson : providerType == "llamacpp" ? LlamaCppJson : OllamaV1ModelsJson));
+
+            var result = await CreateService(adapter).ListModelsForProviderAsync(providerType, OllamaBaseUrl, "", CancellationToken.None, useChatConnection: false);
+
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Models, Is.Not.Empty);
+            adapter.Verify(a => a.ListModelsForScriptsAsync(It.IsAny<string>(), OllamaBaseUrl, "", It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Exactly(requests));
+            adapter.Verify(a => a.ListModelsRawAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Never);
+        }
+
         [Test]
         public async Task ListModelsForProviderAsync_AdapterThrows_ReturnsErrorResponse()
         {

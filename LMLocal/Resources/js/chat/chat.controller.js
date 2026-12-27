@@ -507,7 +507,7 @@ class ChatController {
 
     /** Shows the code a tool call runs under its status line. */
     showToolCode(toolCall) {
-        if (!this.currentAi?.showToolCode?.(toolCall?.CallId || '', toolCall?.Code)) {
+        if (!this.currentAi?.showToolCode?.(toolCall?.CallId || '', toolCall?.Code, toolCall?.FunctionName)) {
             console.warn('Tool code was not shown: no running tool call for it.', toolCall?.CallId);
         }
     }

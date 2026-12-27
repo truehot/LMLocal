@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
+using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
@@ -12,45 +13,35 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
 {
     internal interface IVsSolutionFilesScanner
     {
-        Task<IList<string>> EnumerateSolutionFilesAsync(EnumerateSolutionFilesFilter filter, CancellationToken cancellationToken = default);
-
-        /// <summary>Enumerates the solution files once for several filters and returns the list of each filter, in the order of <paramref name="filters"/>.</summary>
-        Task<IList<IList<string>>> EnumerateSolutionFilesAsync(IReadOnlyList<EnumerateSolutionFilesFilter> filters, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Enumerates the files of <paramref name="workspace"/> once for several filters and returns the listing of each filter, in the order of <paramref name="filters"/>.
+        /// </summary>
+        Task<IList<WorkspaceFileListing>> EnumerateWorkspaceFilesAsync(WorkspaceInfo workspace, IReadOnlyList<EnumerateSolutionFilesFilter> filters, CancellationToken cancellationToken = default);
     }
 
     internal class VsSolutionFilesScanner : IVsSolutionFilesScanner
     {
-        private readonly IVsDependencies _vsDependencies;
-        private readonly IUiThreadGuard _uiThreadGuard;
+        private readonly IWorkspaceSourceFactory _sourceFactory;
         private readonly IPathResolver _pathResolver;
-        private readonly ISolutionFileProvider _solutionFileProvider;
         private readonly IFileSystem _fileSystem;
 
-
-        public VsSolutionFilesScanner(IVsDependencies vsDependencies, IUiThreadGuard uiThreadGuard, IPathResolver pathResolver, ISolutionFileProvider solutionFileProvider, IFileSystem fileSystem)
+        public VsSolutionFilesScanner(IWorkspaceSourceFactory sourceFactory, IPathResolver pathResolver, IFileSystem fileSystem)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
-            _uiThreadGuard = uiThreadGuard ?? throw new ArgumentNullException(nameof(uiThreadGuard));
+            _sourceFactory = sourceFactory ?? throw new ArgumentNullException(nameof(sourceFactory));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
-            _solutionFileProvider = solutionFileProvider ?? throw new ArgumentNullException(nameof(solutionFileProvider));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         }
 
-        public async Task<IList<string>> EnumerateSolutionFilesAsync(EnumerateSolutionFilesFilter filter, CancellationToken cancellationToken = default)
+        /// <summary>One listing per filter; the source is walked once per distinct IncludeProjects value.</summary>
+        public async Task<IList<WorkspaceFileListing>> EnumerateWorkspaceFilesAsync(WorkspaceInfo workspace, IReadOnlyList<EnumerateSolutionFilesFilter> filters, CancellationToken cancellationToken = default)
         {
-            if (filter == null)
-                throw new ArgumentNullException(nameof(filter));
+            if (workspace == null)
+                throw new ArgumentNullException(nameof(workspace));
 
-            var lists = await EnumerateSolutionFilesAsync(new[] { filter }, cancellationToken).ConfigureAwait(false);
-            return lists[0];
-        }
-
-        public async Task<IList<IList<string>>> EnumerateSolutionFilesAsync(IReadOnlyList<EnumerateSolutionFilesFilter> filters, CancellationToken cancellationToken = default)
-        {
             if (filters == null)
                 throw new ArgumentNullException(nameof(filters));
 
-            var lists = new List<IList<string>>(filters.Count);
+            var lists = new List<WorkspaceFileListing>(filters.Count);
             for (int i = 0; i < filters.Count; i++)
             {
                 if (filters[i] == null)
@@ -62,12 +53,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             if (filters.Count == 0)
                 return lists;
 
-            _uiThreadGuard.EnsureOnUIThread();
+            var normalizedSolutionDir = NormalizeDir(workspace.RootDirectory);
+            bool skipDirectoryFilter = workspace.Kind == WorkspaceKind.Folder;
+            var source = _sourceFactory.Get(workspace);
 
-            var ivSolution = _vsDependencies.GetSolution() ?? throw new InvalidOperationException("No solution is currently open.");
-            var normalizedSolutionDir = NormalizeDir(_vsDependencies.GetSolutionDirectory());
-
-            // The hierarchy walk is the expensive part: it runs once per distinct IncludeProjects value, and one pass over that listing feeds every filter.
             var groups = new List<(bool IncludeProjects, List<(EnumerateSolutionFilesFilter Filter, int Index)> Items)>();
             for (int i = 0; i < filters.Count; i++)
             {
@@ -81,14 +70,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 groups[groupIndex].Items.Add((filters[i], i));
             }
 
-            // Every hierarchy walk happens here, before the first await moves the work off the UI thread.
-            var listings = groups.Select(group => _solutionFileProvider.GetFiles(ivSolution, group.IncludeProjects).ToList()).ToList();
+            var listings = new List<WorkspaceFileListing>(groups.Count);
+            foreach (var group in groups)
+                listings.Add(await source.GetFilesAsync(workspace, group.IncludeProjects, cancellationToken).ConfigureAwait(false));
 
             var fileExists = new Dictionary<string, bool>(StringComparer.Ordinal);
             for (int g = 0; g < groups.Count; g++)
             {
-                var filesList = listings[g];
-                var prepared = groups[g].Items.Select(item => (Filter: Prepare(item.Filter, normalizedSolutionDir), item.Index)).ToList();
+                var filesList = listings[g].Files;
+                bool isTruncated = listings[g].IsTruncated;
+                var prepared = groups[g].Items.Select(item => (Filter: Prepare(item.Filter, normalizedSolutionDir, skipDirectoryFilter), item.Index)).ToList();
 
                 await Task.Run(() =>
                 {
@@ -132,14 +123,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 }, cancellationToken).ConfigureAwait(false);
 
                 foreach (var (filter, index) in prepared)
-                    lists[index] = filter.Result;
+                    lists[index] = new WorkspaceFileListing(filter.Result, isTruncated);
             }
 
             return lists;
         }
 
         /// <summary>Prepares a filter once per listing instead of once per file.</summary>
-        private static PreparedFilter Prepare(EnumerateSolutionFilesFilter filter, string normalizedSolutionDir)
+        private static PreparedFilter Prepare(EnumerateSolutionFilesFilter filter, string normalizedSolutionDir, bool skipDirectoryFilter)
         {
             return new PreparedFilter
             {
@@ -147,7 +138,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 FileNamePattern = FileNamePattern.Create(filter.FileName),
                 ProjectFilter = ProjectFilter.Create(filter.ProjectFilter, normalizedSolutionDir),
                 Limit = filter.Limit,
-                ReturnRelative = filter.ReturnRelative
+                ReturnRelative = filter.ReturnRelative,
+                SkipDirectoryFilter = skipDirectoryFilter
             };
         }
 
@@ -184,7 +176,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         {
             try
             {
-                return IsMatch(normalizedFilePath, filter.Extensions, filter.FileNamePattern, filter.ProjectFilter, normalizedSolutionDir);
+                return IsMatch(normalizedFilePath, filter.Extensions, filter.FileNamePattern, filter.ProjectFilter, normalizedSolutionDir, filter.SkipDirectoryFilter);
             }
             catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
             {
@@ -203,6 +195,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             public List<string> Result { get; } = new List<string>();
             public int Limit { get; set; }
             public bool ReturnRelative { get; set; }
+            public bool SkipDirectoryFilter { get; set; }
             public int Yielded { get; set; }
         }
 
@@ -219,12 +212,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             return normalizedSolutionDir;
         }
 
-        private static bool IsMatch(string normalizedFilePath, HashSet<string> extensions, FileNamePattern fileNamePattern, ProjectFilter projectFilter, string normalizedSolutionDir)
+        /// <summary>Applies one filter to a file; the directory filter is skipped for an open folder, whose walk has already applied it.</summary>
+        private static bool IsMatch(string normalizedFilePath, HashSet<string> extensions, FileNamePattern fileNamePattern, ProjectFilter projectFilter, string normalizedSolutionDir, bool skipDirectoryFilter)
         {
             if (string.IsNullOrEmpty(normalizedFilePath))
                 return false;
 
-            if (VsFileFilter.ShouldExcludePath(normalizedFilePath))
+            if (!skipDirectoryFilter && VsFileFilter.ShouldExcludePath(normalizedFilePath, normalizedSolutionDir))
                 return false;
 
             string fname = Path.GetFileName(normalizedFilePath);

@@ -17,7 +17,10 @@ namespace LMLocal.Infrastructure.Tooling
     internal class ToolResultMarkdownFormatter : IToolResultMarkdownFormatter
     {
         private const string ReadFileLinesFunctionName = "read_file_lines";
-        private const string SolutionOverviewFunctionName = "get_solution_overview";
+        private const string SolutionOverviewFunctionName = "get_workspace_overview";
+
+        /// <summary>Old name of the overview tool, still present in chats saved before the rename.</summary>
+        private const string LegacySolutionOverviewFunctionName = "get_solution_overview";
         private const string ActiveDocumentFunctionName = "get_active_document";
         private const string DeleteFileFunctionName = "delete_file";
         private const string ReplaceFileLinesFunctionName = "replace_file_lines";
@@ -28,7 +31,7 @@ namespace LMLocal.Infrastructure.Tooling
 
         private static readonly HashSet<string> ReadFunctions = new HashSet<string>(StringComparer.Ordinal)
         {
-            ReadFileLinesFunctionName, SolutionOverviewFunctionName, ActiveDocumentFunctionName
+            ReadFileLinesFunctionName, SolutionOverviewFunctionName, LegacySolutionOverviewFunctionName, ActiveDocumentFunctionName
         };
 
         /// <summary>
@@ -76,6 +79,7 @@ namespace LMLocal.Infrastructure.Tooling
                         break;
 
                     case SolutionOverviewFunctionName:
+                    case LegacySolutionOverviewFunctionName:
                         if (!Failed(entry.Json))
                             FormatSolutionOverviewResult(sb, entry.Json);
                         break;
@@ -362,12 +366,13 @@ namespace LMLocal.Infrastructure.Tooling
 
         private static void FormatSolutionOverviewResult(StringBuilder sb, JObject obj)
         {
-            var solutionName = obj["solution_name"]?.Value<string>() ?? "Unknown";
+            var solutionName = obj["name"]?.Value<string>() ?? obj["solution_name"]?.Value<string>() ?? "Unknown";
             var totalProjects = obj["total_projects"]?.Value<int>() ?? 0;
             var totalFiles = obj["total_files"]?.Value<int>() ?? 0;
             var hasMore = obj["has_more_results"]?.Value<bool>() == true;
+            var isFolder = string.Equals(obj["kind"]?.Value<string>(), "folder", StringComparison.OrdinalIgnoreCase);
 
-            sb.AppendLine($"**Solution:** {solutionName} ({totalProjects} {Pluralizer.Pluralize(totalProjects, "project", "projects")}, {totalFiles} {Pluralizer.Pluralize(totalFiles, "file", "files")})");
+            sb.AppendLine($"**{(isFolder ? "Folder" : "Solution")}:** {solutionName} ({totalProjects} {Pluralizer.Pluralize(totalProjects, "project", "projects")}, {totalFiles} {Pluralizer.Pluralize(totalFiles, "file", "files")})");
             sb.AppendLine();
 
             if (obj["projects"] is JArray projects)

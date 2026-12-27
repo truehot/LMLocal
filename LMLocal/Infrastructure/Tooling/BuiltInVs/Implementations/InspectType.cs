@@ -42,6 +42,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string ToolName => "inspect_type";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.Solution;
 
         public InspectType(ISearchResultCache searchCache, IPathResolver pathResolver)
         {
@@ -266,7 +267,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 }
 
                 return ((TypeInspectionResult)null, search.Matches.Select(ToTypeSearchMatch).ToList(), (List<TypeSearchMatch>)null, search.MatchTotal, (List<string>)null, (string)null);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<SearchOutcome> FindTypeMatchesAsync(
@@ -427,8 +428,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private ProjectTypeIndex GetOrBuildTypeIndex(Project project, Compilation compilation, CancellationToken cancellationToken)
         {
+            int cacheVersion = _searchCache.Version;
+
             string cacheKey = "inspect_type:index:" + project.Id.Id.ToString();
-            if (_searchCache.TryGet<ProjectTypeIndex>(cacheKey, "", out var cached)
+            if (_searchCache.TryGet<ProjectTypeIndex>(cacheKey, cacheVersion, out var cached)
                 && cached.AllResults != null
                 && cached.AllResults.Count > 0
                 && ReferenceEquals(cached.AllResults[0].Compilation, compilation))
@@ -437,7 +440,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
 
             var index = BuildTypeIndex(compilation, cancellationToken);
-            _searchCache.Set(cacheKey, "", new CachedToolResults<ProjectTypeIndex>
+            _searchCache.Set(cacheKey, cacheVersion, new CachedToolResults<ProjectTypeIndex>
             {
                 AllResults = new List<ProjectTypeIndex> { index },
                 ItemsScanned = index.Types.Count

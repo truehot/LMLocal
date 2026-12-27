@@ -5,6 +5,9 @@ namespace LMLocal.Infrastructure.Tooling.Mcp.Models
     /// </summary>
     public class McpServerStatus
     {
+        /// <summary>Value of <see cref="Status"/> for a server that is not connected because of <see cref="ErrorMessage"/>.</summary>
+        internal const string Error = "error";
+
         /// <summary>
         /// Name of the server (from configuration).
         /// </summary>

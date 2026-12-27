@@ -21,13 +21,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private const string A = @"LMLocal\A.cs";
         private const string B = @"LMLocal.Tests.Unit\B.cs";
 
-        private static GetSymbolInfo.ReferenceItem Ref(string file, int line) =>
-            new GetSymbolInfo.ReferenceItem { FilePath = file, LineNumber = line, LineText = "text " + line, SymbolFullName = "X.M", SymbolKind = "Method" };
+        private static ReferenceItem Ref(string file, int line) =>
+            new ReferenceItem { FilePath = file, LineNumber = line, LineText = "text " + line, SymbolFullName = "X.M", SymbolKind = "Method" };
 
         [Test]
         public void GroupByFile_KeepsTheOrderOfFirstAppearanceAndListsALineOnce()
         {
-            var groups = GetSymbolInfo.GroupByFile(new[] { Ref(B, 20), Ref(A, 141), Ref(A, 141), Ref(B, 5), Ref(A, 158) });
+            var groups = SymbolInfoResponse.GroupByFile(new[] { Ref(B, 20), Ref(A, 141), Ref(A, 141), Ref(B, 5), Ref(A, 158) });
 
             Assert.That(groups.Select(g => g.FilePath), Is.EqualTo(new[] { B, A }));
             Assert.That(groups[0].Lines, Is.EqualTo(new[] { 20, 5 }));
@@ -37,19 +37,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void GroupByFile_NullOrEmpty_GivesNoGroups()
         {
-            Assert.That(GetSymbolInfo.GroupByFile(null), Is.Empty);
-            Assert.That(GetSymbolInfo.GroupByFile(new GetSymbolInfo.ReferenceItem[] { null, new GetSymbolInfo.ReferenceItem { LineNumber = 3 } }), Is.Empty);
+            Assert.That(SymbolInfoResponse.GroupByFile(null), Is.Empty);
+            Assert.That(SymbolInfoResponse.GroupByFile(new ReferenceItem[] { null, new ReferenceItem { LineNumber = 3 } }), Is.Empty);
         }
 
         [Test]
         public void Json_References_AreGroupsWithoutText()
         {
-            var response = new GetSymbolInfo.SymbolInfoResponse
+            var response = new SymbolInfoResponse
             {
                 Success = true,
                 SymbolName = "M",
-                Definitions = new List<GetSymbolInfo.DefinitionItem>(),
-                References = new List<GetSymbolInfo.ReferenceItem> { Ref(A, 141), Ref(A, 141), Ref(B, 20) },
+                Definitions = new List<DefinitionItem>(),
+                References = new List<ReferenceItem> { Ref(A, 141), Ref(A, 141), Ref(B, 20) },
                 TotalReferences = 3
             };
 
@@ -67,22 +67,22 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var cache = new SearchResultCache();
             var tool = new GetSymbolInfo(Mock.Of<IPathResolver>(), cache, Mock.Of<IFileSystem>());
             var key = GetSymbolInfo.BuildCacheKey("M", null, true);
-            cache.Set(key, "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            cache.Set(key, cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
                         SymbolName = "M",
-                        Definitions = new List<GetSymbolInfo.DefinitionItem>(),
-                        References = new List<GetSymbolInfo.ReferenceItem> { Ref(A, 1), Ref(A, 2), Ref(B, 3), Ref(A, 4) }
+                        Definitions = new List<DefinitionItem>(),
+                        References = new List<ReferenceItem> { Ref(A, 1), Ref(A, 2), Ref(B, 3), Ref(A, 4) }
                     }
                 },
                 ItemsScanned = 1
             });
 
-            var first = (GetSymbolInfo.SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "M", ["include_references"] = true, ["max_references"] = 2 });
-            var second = (GetSymbolInfo.SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 2 });
+            var first = (SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "M", ["include_references"] = true, ["max_references"] = 2 });
+            var second = (SymbolInfoResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["page_token"] = first.NextPageToken, ["max_references"] = 2 });
 
             Assert.That(first.ReferenceGroups.Select(g => g.FilePath + ":" + string.Join(",", g.Lines)), Is.EqualTo(new[] { A + ":1,2" }));
             Assert.That(second.ReferenceGroups.Select(g => g.FilePath + ":" + string.Join(",", g.Lines)), Is.EqualTo(new[] { B + ":3", A + ":4" }));

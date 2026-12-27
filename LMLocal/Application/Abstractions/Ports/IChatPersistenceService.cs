@@ -48,6 +48,11 @@ namespace LMLocal.Application.Abstractions.Ports
         Guid? CurrentSessionId { get; }
 
         /// <summary>
+        /// Grows each time another session becomes the current one, so a return to an earlier chat is told from staying in it.
+        /// </summary>
+        int SessionVersion { get; }
+
+        /// <summary>
         /// Solution open in Visual Studio: the folder its sessions are stored in and the name and path a session of it records; null when no solution is open.
         /// </summary>
         SolutionListing CurrentSolution { get; }

@@ -75,6 +75,12 @@ namespace LMLocal.Infrastructure.WebView.Models
         public string Name { get; set; }
 
         /// <summary>
+        /// Name the model sees for the tool, which is the one to use in instructions.
+        /// </summary>
+        [JsonProperty("modelName")]
+        public string ModelName { get; set; }
+
+        /// <summary>
         /// Description of what the tool does.
         /// </summary>
         [JsonProperty("description")]

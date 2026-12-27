@@ -59,6 +59,40 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(host.Offsets, Is.EqualTo(new[] { 0, PageSize }));
         }
 
+        [TestCase(40, new[] { "40" })]
+        [TestCase(PageSize, new[] { "1000" })]
+        [TestCase(PageSize + 1, new[] { "1000", "1" })]
+        public void ReadLines_WithACount_AsksForNoMoreLinesAndClosesTheRead(int count, string[] sizes)
+        {
+            FakeHost host = FakeHost.Serving(Enumerable.Range(1, PageSize * 3).Select(i => "line " + i).ToList());
+
+            List<string> lines = Files.ReadLines("data:log.txt", count).ToList();
+
+            Assert.That(lines, Has.Count.EqualTo(count));
+            Assert.That(lines.Last(), Is.EqualTo("line " + count));
+            Assert.That(host.Received.Where(call => call.Call == "files.read_lines").Select(call => call.Arguments[2]), Is.EqualTo(sizes));
+            Assert.That(host.Calls.Last(), Is.EqualTo("files.close_lines"));
+        }
+
+        [Test]
+        public void ReadLines_WithACountOverTheFile_ReturnsTheWholeFile()
+        {
+            FakeHost host = FakeHost.Serving(new List<string> { "a", "b" });
+
+            Assert.That(Solution.ReadLines("a.cs", 40).ToList(), Is.EqualTo(new[] { "a", "b" }));
+            Assert.That(host.Calls, Is.EqualTo(new[] { "solution.read_lines" }));
+        }
+
+        [TestCase(0)]
+        [TestCase(-5)]
+        public void ReadLines_WithoutLinesToRead_AsksTheHostForNothing(int count)
+        {
+            FakeHost host = FakeHost.Serving(new List<string> { "a" });
+
+            Assert.That(Scratch.ReadLines("x.txt", count).ToList(), Is.Empty);
+            Assert.That(host.Calls, Is.Empty);
+        }
+
         [Test]
         public void ReadLines_LeftOnTheWay_ClosesTheReadOnTheHost()
         {

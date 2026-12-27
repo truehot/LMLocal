@@ -44,7 +44,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Git
             if (runner == null)
                 throw new ArgumentNullException(nameof(runner));
             if (string.IsNullOrWhiteSpace(solutionDir))
-                throw new GitToolException("No solution is currently open.");
+                throw new GitToolException(WorkspaceMessages.NothingOpen);
 
             var context = new GitRepositoryContext(pathResolver, runner, solutionDir);
 

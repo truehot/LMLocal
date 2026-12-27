@@ -450,6 +450,35 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(sandbox.IsRunning, Is.False);
         }
 
+        [Test]
+        public async Task Run_StopWhileTheModelAnswers_EndsTheRunWithoutAReply()
+        {
+            var (sandbox, host) = await CreateReadyAsync();
+            FakeSandboxProcess process = null;
+            host.OnStart = (arguments, memory, token) =>
+            {
+                process = new FakeSandboxProcess();
+                process.Output.Send("{\"call\":\"llm.ask\",\"id\":1,\"args\":[\"sys\",\"text\",\"{}\"]}\n");
+                return process;
+            };
+
+            var handler = new WaitingLlmHandler();
+            using (var source = new CancellationTokenSource())
+            {
+                Task<ScriptHostRunResult> run = Task.Run(() => sandbox.RunAsync(new byte[1], null, null, 0, handler, TimeSpan.FromSeconds(15), source.Token));
+
+                Assert.That(handler.Entered.Wait(LimitMs), Is.True, "the model call is running");
+
+                source.Cancel();
+
+                OperationCanceledException error = await CancelledWithinAsync(run, LimitMs);
+
+                Assert.That(error.CancellationToken, Is.EqualTo(source.Token));
+                Assert.That(process.Input.Written, Does.Not.Contain("\"ok\":true"), "no reply is written to the stopped host");
+                Assert.That(sandbox.IsRunning, Is.False);
+            }
+        }
+
         private static async Task<T> Within<T>(Task<T> task, int milliseconds, string what)
         {
             Task first = await Task.WhenAny(task, Task.Delay(milliseconds)).ConfigureAwait(false);
@@ -513,9 +542,22 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
         private sealed class EchoHandler : IScriptCallHandler
         {
-            public ScriptReplyMessage Handle(ScriptCallMessage call, CancellationToken stop)
+            public Task<ScriptReplyMessage> HandleAsync(ScriptCallMessage call, CancellationToken stop)
             {
-                return new ScriptReplyMessage { Id = call.Id, Ok = true, Value = "ok" };
+                return Task.FromResult(new ScriptReplyMessage { Id = call.Id, Ok = true, Value = "ok" });
+            }
+        }
+
+        /// <summary>Waits for the stop, like a model request that is still streaming when the run is stopped.</summary>
+        private sealed class WaitingLlmHandler : IScriptCallHandler
+        {
+            public ManualResetEventSlim Entered { get; } = new ManualResetEventSlim(false);
+
+            public async Task<ScriptReplyMessage> HandleAsync(ScriptCallMessage call, CancellationToken stop)
+            {
+                Entered.Set();
+                await Task.Delay(Timeout.Infinite, stop).ConfigureAwait(false);
+                return new ScriptReplyMessage { Id = call.Id, Ok = true, Value = "late" };
             }
         }
 
@@ -536,11 +578,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
             public int Calls => Volatile.Read(ref _calls);
 
-            public ScriptReplyMessage Handle(ScriptCallMessage call, CancellationToken stop)
+            public async Task<ScriptReplyMessage> HandleAsync(ScriptCallMessage call, CancellationToken stop)
             {
                 Interlocked.Increment(ref _calls);
                 Entered.Set();
-                Release.Wait(LimitMs);
+                await Task.Run(() => Release.Wait(LimitMs)).ConfigureAwait(false);
                 return _broker.Handle(call, stop);
             }
         }

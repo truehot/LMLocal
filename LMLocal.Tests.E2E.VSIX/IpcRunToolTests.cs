@@ -746,7 +746,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         string outside = Path.GetTempPath();
                         var outsideObj = await SearchRawAsync(client, TermA, outside, cts.Token);
                         Assert.IsFalse((bool)outsideObj["success"], "a folder outside the solution must be rejected: " + outsideObj);
-                        Assert.Contains("outside the solution directory", outsideObj["error_message"].Value<string>());
+                        Assert.Contains("outside the workspace root", outsideObj["error_message"].Value<string>());
                     }
                 }
                 finally

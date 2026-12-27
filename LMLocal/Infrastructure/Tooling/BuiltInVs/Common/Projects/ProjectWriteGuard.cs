@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
+using LMLocal.Core.Models;
 using Microsoft.VisualStudio.Threading;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects
@@ -29,10 +30,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects
         internal const string NewFileNotInSolutionMessage =
             "Visual Studio does not see this file until the user adds it to the solution.";
 
-        /// <summary>Reloads the project of a written file, unsaved changes or not, and returns the note for the answer; null when Visual Studio holds no copy of the file.</summary>
-        public static async Task<string> NoteAfterWriteAsync(IProjectReloader projectReloader, string absolutePath, CancellationToken cancellationToken)
+        /// <summary>Reloads the project of a written file, unsaved changes or not, and returns the note for the answer; null when Visual Studio holds no copy of the file or the workspace is an open folder, which has no project to reload.</summary>
+        public static async Task<string> NoteAfterWriteAsync(IProjectReloader projectReloader, string absolutePath, WorkspaceKind workspaceKind, CancellationToken cancellationToken)
         {
-            if (projectReloader == null)
+            if (projectReloader == null || workspaceKind == WorkspaceKind.Folder)
                 return null;
 
             // The file is already written: neither a cancel nor a failure here may turn the answer into an error.
@@ -73,9 +74,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects
             return check == ProjectReloadCheck.HasUnsavedChanges ? Append(ReloadedMessage, DiscardedChangesMessage) : ReloadedMessage;
         }
 
-        /// <summary>Note for a newly created project or solution file, which no build can see yet; null for any other file.</summary>
-        public static string DescribeNewFile(string absolutePath)
+        /// <summary>Note for a newly created project or solution file, which no build can see yet; null for any other file and for an open folder, where no solution exists.</summary>
+        public static string DescribeNewFile(string absolutePath, WorkspaceKind workspaceKind)
         {
+            if (workspaceKind == WorkspaceKind.Folder)
+                return null;
+
             return ProjectFileKinds.Resolve(absolutePath) == ProjectFileKind.None ? null : NewFileNotInSolutionMessage;
         }
 

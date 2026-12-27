@@ -9,13 +9,12 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
 namespace LMLocal.Infrastructure.Persistence
 {
     /// <summary>
     /// Writes the decision of every tool call to monthly JSON Lines files under <c>%LOCALAPPDATA%\&lt;app&gt;\Approvals</c>,
-    /// one file per journal: MCP tools and C# scripts.
+    /// one file per journal: MCP tools, C# scripts and commands.
     /// </summary>
     internal sealed class ToolApprovalJournal : IToolApprovalJournal
     {
@@ -27,6 +26,9 @@ namespace LMLocal.Infrastructure.Persistence
 
         /// <summary>Suffix of a monthly file of C# script runs: <c>202611_script-approvals.jsonl</c>.</summary>
         internal const string ScriptFileSuffix = "_script-approvals.jsonl";
+
+        /// <summary>Suffix of a monthly file of command runs: <c>202611_command-approvals.jsonl</c>.</summary>
+        internal const string CommandFileSuffix = "_command-approvals.jsonl";
 
         private const string TimestampField = "ts";
         private const string SolutionDirField = "solution_dir";
@@ -121,7 +123,9 @@ namespace LMLocal.Infrastructure.Persistence
         /// </summary>
         internal static string BuildFileName(DateTime moment, string journal)
         {
-            string suffix = string.Equals(journal, ToolApprovalJournals.Script, StringComparison.Ordinal) ? ScriptFileSuffix : McpFileSuffix;
+            string suffix = string.Equals(journal, ToolApprovalJournals.Script, StringComparison.Ordinal)
+                ? ScriptFileSuffix
+                : string.Equals(journal, ToolApprovalJournals.Command, StringComparison.Ordinal) ? CommandFileSuffix : McpFileSuffix;
             return moment.ToUniversalTime().ToString("yyyyMM", CultureInfo.InvariantCulture) + suffix;
         }
 
@@ -152,8 +156,8 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Arguments exactly as the model sent them. A broken payload is written as its raw text, so the line keeps the
-        /// evidence instead of losing the call.
+        /// Arguments of the entry as JSON, with a string shaped like a date left as it is. A broken payload is
+        /// written as its raw text, so the line keeps the evidence instead of losing the call.
         /// </summary>
         private static object ParseArguments(string argumentsJson)
         {
@@ -162,7 +166,7 @@ namespace LMLocal.Infrastructure.Persistence
 
             try
             {
-                return JToken.Parse(argumentsJson);
+                return argumentsJson.ParseJson();
             }
             catch (JsonException)
             {

@@ -54,7 +54,8 @@ namespace LMLocal.Infrastructure.WebView
                     ToolName = toolApproval.ToolName,
                     ArgumentsJson = toolApproval.ArgumentsJson,
                     Code = toolApproval.Code,
-                    CodeNote = toolApproval.CodeNote
+                    CodeNote = toolApproval.CodeNote,
+                    ExactCallOnly = toolApproval.ExactCallOnly
                 };
             }
 

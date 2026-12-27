@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -17,29 +18,30 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
     {
         private readonly IScriptsConfigManager _config;
         private readonly ScriptPreparer _preparer;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
 
-        public ScriptToolPreflight(IScriptsConfigManager config, ScriptPreparer preparer, IVsDependencies vsDependencies)
+        public ScriptToolPreflight(IScriptsConfigManager config, ScriptPreparer preparer, IWorkspaceContext workspace)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _preparer = preparer ?? throw new ArgumentNullException(nameof(preparer));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
         }
 
         public async Task<ToolPreflightResult> CheckAsync(string toolName, string argumentsJson, CancellationToken cancellationToken)
         {
-            if (!string.Equals(toolName, RunCSharpScript.Name, StringComparison.Ordinal))
+            if (!string.Equals(toolName, RunCSharpScript.Name, StringComparison.OrdinalIgnoreCase))
                 return null;
 
             ScriptsConfigFile config = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
             if (!config.EnableScripts)
                 return null;
 
-            string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+            var workspace = _workspace.Current;
+            string solutionDirectory = workspace.IsOpen ? workspace.RootDirectory : null;
             PreparedScript script = await Task.Run(() => _preparer.PrepareForApproval(argumentsJson, config, solutionDirectory), cancellationToken).ConfigureAwait(false);
 
             if (script.IsRunnable)
-                return new ToolPreflightResult { Code = script.Code, CodeNote = DescribeSave(script) };
+                return new ToolPreflightResult { Code = script.Code, CodeNote = DescribeNote(script, config) };
 
             RunCSharpScriptResponse response = script.ToFailureResponse();
             return new ToolPreflightResult
@@ -59,6 +61,37 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             return script.SaveAsExists
                 ? $"Replaces the existing file '{script.SaveAs}'."
                 : $"Creates the new file '{script.SaveAs}'.";
+        }
+
+        /// <summary>The note under the code: that the script may send data to the script model when model calls are on, and what the save does.</summary>
+        internal static string DescribeNote(PreparedScript script, ScriptsConfigFile config)
+        {
+            var lines = new List<string>();
+
+            string model = DescribeModel(config);
+            if (model != null)
+                lines.Add(model);
+
+            string save = DescribeSave(script);
+            if (save != null)
+                lines.Add(save);
+
+            return lines.Count == 0 ? null : string.Join("\n", lines);
+        }
+
+        /// <summary>Where a script with <c>Llm.Ask</c> may send the data it read; null while model calls are off or the connection is incomplete.</summary>
+        internal static string DescribeModel(ScriptsConfigFile config)
+        {
+            if (config?.EnableModelCalls != true || config.Model == null)
+                return null;
+
+            string model = (config.Model.ModelId ?? string.Empty).Trim();
+            string address = (config.Model.BaseUrl ?? string.Empty).Trim();
+
+            if (model.Length == 0 || address.Length == 0)
+                return null;
+
+            return $"Can send data to {model} at {address}.";
         }
     }
 }

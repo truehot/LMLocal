@@ -109,7 +109,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             string error = await BuildAsync(@"App\NoSuchSerializer.cs");
 
             Assert.That(error, Is.EqualTo(
-                @"File not found: 'App\NoSuchSerializer.cs'. No file named 'NoSuchSerializer.cs' exists anywhere in the solution."));
+                @"File not found: 'App\NoSuchSerializer.cs'. No file named 'NoSuchSerializer.cs' exists anywhere in the workspace."));
         }
 
         [Test]
@@ -120,7 +120,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             string error = await BuildAsync(@"Projects\ProjectConfigurationReader.cs");
 
             Assert.That(error, Is.EqualTo(
-                @"File not found: 'Projects\ProjectConfigurationReader.cs'. No file named 'ProjectConfigurationReader.cs' exists anywhere in the solution."
+                @"File not found: 'Projects\ProjectConfigurationReader.cs'. No file named 'ProjectConfigurationReader.cs' exists anywhere in the workspace."
                 + @" A type named 'ProjectConfigurationReader' is declared in 'Projects\ProjectBuildConfiguration.cs' at line 3: read that file."));
         }
 
@@ -144,7 +144,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             string error = await BuildAsync(@"Projects\ProjectConfigurationReader.cs");
 
             Assert.That(error, Is.EqualTo(
-                @"File not found: 'Projects\ProjectConfigurationReader.cs'. No file named 'ProjectConfigurationReader.cs' exists anywhere in the solution."));
+                @"File not found: 'Projects\ProjectConfigurationReader.cs'. No file named 'ProjectConfigurationReader.cs' exists anywhere in the workspace."));
         }
 
         [Test]
@@ -154,7 +154,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
 
             string error = await BuildAsync(@"src\app.js");
 
-            Assert.That(error, Is.EqualTo(@"File not found: 'src\app.js'. No file named 'app.js' exists anywhere in the solution."));
+            Assert.That(error, Is.EqualTo(@"File not found: 'src\app.js'. No file named 'app.js' exists anywhere in the workspace."));
         }
 
         [Test]
@@ -223,7 +223,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             Assert.That(resolved, Is.Not.Null);
             Assert.That(resolved.AbsolutePath, Is.EqualTo(full).IgnoreCase);
             Assert.That(resolved.Note, Is.EqualTo(
-                "Path 'Infrastructure/VisualStudio' does not exist; used 'LMLocal\\Infrastructure\\VisualStudio', the only folder whose path ends with it in the solution. Cite this path."));
+                "Path 'Infrastructure/VisualStudio' does not exist; used 'LMLocal\\Infrastructure\\VisualStudio', the only folder whose path ends with it in the workspace. Cite this path."));
         }
 
         [Test]
@@ -253,7 +253,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
             Assert.That(resolved.RelativePath, Is.EqualTo(@"LMLocal\Resources\js\store\settings.store.js"));
             Assert.That(resolved.AbsolutePath, Is.EqualTo(full).IgnoreCase);
             Assert.That(resolved.Note, Is.EqualTo(
-                @"Path 'Resources\js\store\settings.store.js' does not exist; used 'LMLocal\Resources\js\store\settings.store.js', the only file with that name in the solution. Cite this path."));
+                @"Path 'Resources\js\store\settings.store.js' does not exist; used 'LMLocal\Resources\js\store\settings.store.js', the only file with that name in the workspace. Cite this path."));
         }
 
         [Test]

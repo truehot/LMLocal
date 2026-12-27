@@ -132,7 +132,7 @@ namespace LMLocal.Tests.E2E.VSIX
                     try
                     {
                         var obj = JObject.Parse(resp);
-                        if (obj["success"]?.Value<bool>() == true && !string.IsNullOrWhiteSpace((string)obj["solution_name"]))
+                        if (obj["success"]?.Value<bool>() == true && !string.IsNullOrWhiteSpace((string)obj["name"]))
                             return;
                     }
                     catch (Newtonsoft.Json.JsonReaderException)

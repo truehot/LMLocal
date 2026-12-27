@@ -634,7 +634,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 case ScriptParameterTypes.SolutionPath:
                     return IsRelativePath(value)
                         ? null
-                        : "must be a path relative to the solution root, such as 'src/Program.cs'";
+                        : "must be a path relative to the workspace root, such as 'src/Program.cs'";
 
                 case ScriptParameterTypes.FilesPath:
                     return IsAliasPath(value)
@@ -649,7 +649,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 case ScriptParameterTypes.Glob:
                     return (value != null && value.IndexOf(':') >= 0 ? IsAliasPath(value) : IsRelativePath(value))
                         ? null
-                        : "must be a glob inside the solution or an 'alias:glob' of a read folder, such as 'src/**/*.cs' or 'bench:*.csv'";
+                        : "must be a glob inside the workspace or an 'alias:glob' of a read folder, such as 'src/**/*.cs' or 'bench:*.csv'";
 
                 default:
                     return null;

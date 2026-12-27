@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using EnvDTE;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using Microsoft.VisualStudio.Shell;
 using StackFrame2 = EnvDTE90a.StackFrame2;
 

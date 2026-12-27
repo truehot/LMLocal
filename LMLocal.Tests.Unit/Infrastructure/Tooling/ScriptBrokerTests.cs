@@ -79,15 +79,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             return _broker.Handle(new ScriptCallMessage { Id = ++_id, Call = call, Arguments = args.ToList() });
         }
 
-        [TestCase("D:", "D:\\")]
-        [TestCase("D:\\", "D:\\")]
-        [TestCase("D:\\Data", "D:\\Data")]
-        [TestCase("\\\\server\\share", "\\\\server\\share")]
-        public void DriveRootAsFolder_DriveWithoutSeparator_IsItsRoot(string folder, string expected)
-        {
-            Assert.That(ScriptBroker.DriveRootAsFolder(folder), Is.EqualTo(expected));
-        }
-
         [Test]
         public void ReadAllText_FileInsideSolution_ReturnsText()
         {
@@ -635,6 +626,44 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
                 Assert.Throws<OperationCanceledException>(() => ScriptBroker.FindTailStart(stream, 2, stop.Token));
             }
+        }
+
+        [TestCase("solution.read_all_text", "")]
+        [TestCase("files.read_all_text", "drive:")]
+        public void ReadAllText_RootIsADriveRoot_ReadsTheFile(string call, string prefix)
+        {
+            string drive = Path.GetPathRoot(_solution);
+            string relative = Path.Combine(_solution, "src", "a.cs").Substring(drive.Length).Replace('\\', '/');
+            _broker.Dispose();
+            _broker = new ScriptBroker(new ScriptBrokerOptions
+            {
+                SolutionDirectory = drive,
+                ScratchFolder = _scratch,
+                ReadFolders = new Dictionary<string, string> { ["drive"] = drive }
+            });
+
+            // "C:" without a separator means the current folder of the drive, so the current folder must not be its root here.
+            string current = Environment.CurrentDirectory;
+            Environment.CurrentDirectory = _outside;
+            try
+            {
+                ScriptReplyMessage reply = Call(call, prefix + relative);
+
+                Assert.That(reply.Ok, Is.True, reply.Error);
+                Assert.That(reply.Value, Is.EqualTo("class A {}"));
+            }
+            finally
+            {
+                Environment.CurrentDirectory = current;
+            }
+        }
+
+        [Test]
+        public void RealPathOfDirectory_DriveRoot_KeepsItsSeparator()
+        {
+            string drive = Path.GetPathRoot(_solution);
+
+            Assert.That(RealPath.OfDirectory(drive), Is.EqualTo(drive).IgnoreCase);
         }
 
         private static void AssertFileIsFree(string path)

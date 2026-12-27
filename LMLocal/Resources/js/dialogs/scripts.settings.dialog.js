@@ -20,12 +20,15 @@ export class ScriptsSettingsDialog {
         this.onCheck = createCallback();
         this.onReset = createCallback();
         this.onListScripts = createCallback();
+        this.onListModels = createCallback();
         this.el = {};
         this._handlers = [];
         this._listRequest = 0;
         this._loadingScripts = false;
         this._listResult = null;
         this._filterText = '';
+        this._profiles = [];
+        this._modelsRequest = 0;
     }
 
     _getElements() {
@@ -56,6 +59,17 @@ export class ScriptsSettingsDialog {
             sandboxStatus: dialog?.querySelector('#scripts-dialog-sandbox-status'),
             checkBtn: dialog?.querySelector('#scripts-dialog-check-btn'),
             resetBtn: dialog?.querySelector('#scripts-dialog-reset-btn'),
+            modelCallsCheckbox: dialog?.querySelector('#scripts-dialog-model-calls-checkbox'),
+            modelContainer: dialog?.querySelector('#scripts-dialog-model-container'),
+            modelProfileSelect: dialog?.querySelector('#scripts-dialog-model-profile'),
+            modelFillBtn: dialog?.querySelector('#scripts-dialog-model-fill-btn'),
+            modelProviderType: dialog?.querySelector('#scripts-dialog-model-provider-type'),
+            modelBaseUrl: dialog?.querySelector('#scripts-dialog-model-base-url'),
+            modelApiKey: dialog?.querySelector('#scripts-dialog-model-api-key'),
+            modelHeaders: dialog?.querySelector('#scripts-dialog-model-headers'),
+            modelIdInput: dialog?.querySelector('#scripts-dialog-model-id'),
+            modelLoadBtn: dialog?.querySelector('#scripts-dialog-model-load-btn'),
+            modelSelect: dialog?.querySelector('#scripts-dialog-model-select'),
             error: dialog?.querySelector('#scripts-dialog-error')
         };
     }
@@ -72,13 +86,16 @@ export class ScriptsSettingsDialog {
         this.onCheck.off();
         this.onReset.off();
         this.onListScripts.off();
+        this.onListModels.off();
         this._handlers.forEach(off => off());
         this._handlers = [];
         this.el = {};
         this._listRequest++;
+        this._modelsRequest++;
         this._loadingScripts = false;
         this._listResult = null;
         this._filterText = '';
+        this._profiles = [];
     }
 
     _showError(text) {
@@ -128,6 +145,7 @@ export class ScriptsSettingsDialog {
             else values[key] = el.value;
         });
         values.ScriptFolder = this._readScriptFolder();
+        values.Model = this._readModel();
         return values;
     }
 
@@ -139,6 +157,164 @@ export class ScriptsSettingsDialog {
         return folderInput ? folderInput.value.trim() : '';
     }
 
+    /** The model fields of the form; headers are read from the text area as 'Name: value' lines. */
+    _readModel() {
+        const { modelProviderType, modelBaseUrl, modelApiKey, modelHeaders, modelIdInput } = this.el;
+        return {
+            ProviderType: modelProviderType ? modelProviderType.value : '',
+            BaseUrl: modelBaseUrl ? modelBaseUrl.value.trim() : '',
+            ApiKey: modelApiKey ? modelApiKey.value : '',
+            Headers: this._parseHeaders(modelHeaders ? modelHeaders.value : ''),
+            ModelId: modelIdInput ? modelIdInput.value.trim() : ''
+        };
+    }
+
+    _parseHeaders(text) {
+        const headers = {};
+        let count = 0;
+        (text || '').split(/\r?\n/).forEach(line => {
+            const trimmed = line.trim();
+            const separator = trimmed.indexOf(':');
+            if (separator <= 0) return;
+            const name = trimmed.substring(0, separator).trim();
+            if (!name) return;
+            headers[name] = trimmed.substring(separator + 1).trim();
+            count++;
+        });
+        return count === 0 ? null : headers;
+    }
+
+    _formatHeaders(headers) {
+        if (!headers) return '';
+        return Object.keys(headers).map(name => `${name}: ${headers[name] ?? ''}`).join('\n');
+    }
+
+    _fillModel(model) {
+        const value = model || {};
+        const { modelProviderType, modelBaseUrl, modelApiKey, modelHeaders, modelIdInput, modelSelect } = this.el;
+        this._ensureProviderType(value.ProviderType);
+        if (modelProviderType) modelProviderType.value = value.ProviderType || '';
+        if (modelBaseUrl) modelBaseUrl.value = value.BaseUrl || '';
+        if (modelApiKey) modelApiKey.value = value.ApiKey || '';
+        if (modelHeaders) modelHeaders.value = this._formatHeaders(value.Headers);
+        if (modelIdInput) modelIdInput.value = value.ModelId || '';
+        if (modelSelect) {
+            modelSelect.textContent = '';
+            modelSelect.style.display = 'none';
+        }
+    }
+
+    /** Adds the stored provider type to the list when it is not one of the presets, so the field shows what was saved. */
+    _ensureProviderType(providerType) {
+        const { modelProviderType } = this.el;
+        if (!modelProviderType || !providerType) return;
+        const exists = Array.from(modelProviderType.options).some(option => option.value.toLowerCase() === providerType.toLowerCase());
+        if (exists) return;
+        const option = document.createElement('option');
+        option.value = providerType;
+        option.textContent = providerType;
+        modelProviderType.appendChild(option);
+    }
+
+    /** Shows the model fields only while model calls are on. */
+    _updateModelVisibility() {
+        const { modelContainer, modelCallsCheckbox } = this.el;
+        if (modelContainer) modelContainer.style.display = modelCallsCheckbox && modelCallsCheckbox.checked ? 'block' : 'none';
+    }
+
+    /** The option value is the list index: a built-in profile and an own one may have the same id. */
+    _populateModelProfiles() {
+        const { modelProfileSelect, modelFillBtn } = this.el;
+        if (!modelProfileSelect) return;
+        modelProfileSelect.textContent = '';
+        this._profiles.forEach((profile, index) => {
+            const option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = `${profile.name || profile.providerName || profile.providerType || 'Profile'} — ${profile.customBaseUrl || ''}`;
+            modelProfileSelect.appendChild(option);
+        });
+        const hasProfiles = this._profiles.length > 0;
+        modelProfileSelect.disabled = !hasProfiles;
+        if (modelFillBtn) {
+            modelFillBtn.disabled = !hasProfiles;
+            modelFillBtn.title = hasProfiles ? 'Copy the values of the chosen profile' : 'No profile with an address in Providers';
+        }
+    }
+
+    /** Copies the connection of the chosen profile into the fields; it is a copy the user may edit afterwards. */
+    _fillFromProfile() {
+        const { modelProfileSelect, modelProviderType, modelBaseUrl, modelApiKey, modelHeaders } = this.el;
+        if (!modelProfileSelect) return;
+        const profile = this._profiles[Number(modelProfileSelect.value)];
+        if (!profile) return;
+        this._showError('');
+        if (profile.providerType) {
+            this._ensureProviderType(profile.providerType);
+            if (modelProviderType) modelProviderType.value = profile.providerType;
+        }
+        if (modelBaseUrl) modelBaseUrl.value = profile.customBaseUrl || '';
+        if (modelApiKey) modelApiKey.value = profile.customApiKey || '';
+        if (modelHeaders) modelHeaders.value = this._formatHeaders(profile.headers);
+    }
+
+    _setModelsLoading(loading) {
+        const { modelLoadBtn } = this.el;
+        if (!modelLoadBtn) return;
+        modelLoadBtn.disabled = loading;
+        modelLoadBtn.textContent = loading ? 'Loading...' : 'Load models';
+    }
+
+    /** Keeps the list on the model id of the field; an id the list does not have leaves the list without a choice, so picking any row fills the field. */
+    _syncModelSelect() {
+        const { modelIdInput, modelSelect } = this.el;
+        if (modelIdInput && modelSelect) modelSelect.value = modelIdInput.value.trim();
+    }
+
+    /** Asks the host for the models of the fields above; the host uses only these values, not the chat connection. An answer that comes after the dialog was closed is dropped. */
+    async _loadModels() {
+        const { modelLoadBtn, modelSelect, modelIdInput } = this.el;
+        if (!modelLoadBtn || !modelSelect) return;
+        const model = this._readModel();
+        if (!model.ProviderType || !model.BaseUrl) {
+            this._showError('Choose the provider type and the address before loading the models.');
+            return;
+        }
+        const request = ++this._modelsRequest;
+        this._setModelsLoading(true);
+        this._showError('');
+        try {
+            const emitted = await this.onListModels.emitResult({
+                ProviderType: model.ProviderType,
+                BaseUrl: model.BaseUrl,
+                ApiKey: model.ApiKey,
+                Headers: model.Headers
+            });
+            if (request !== this._modelsRequest) return;
+            const result = emitted.success ? emitted.data : null;
+            if (result?.error) {
+                modelSelect.style.display = 'none';
+                this._showError(result.error);
+                return;
+            }
+            const models = result?.models || [];
+            modelSelect.textContent = '';
+            models.forEach(item => {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id;
+                modelSelect.appendChild(option);
+            });
+            modelSelect.style.display = models.length > 0 ? '' : 'none';
+            if (modelIdInput && !modelIdInput.value.trim() && models.length > 0) modelIdInput.value = models[0].id;
+            this._syncModelSelect();
+            if (models.length === 0) this._showError('The provider returned no models.');
+        } catch (err) {
+            if (request === this._modelsRequest) this._showError(String(err));
+        } finally {
+            if (request === this._modelsRequest) this._setModelsLoading(false);
+        }
+    }
+
     _fillForm(state) {
         this.el.body.querySelectorAll('[data-setting]').forEach(el => {
             const key = el.getAttribute('data-setting');
@@ -148,6 +324,10 @@ export class ScriptsSettingsDialog {
             else el.value = value !== undefined && value !== null ? String(value) : '';
         });
         this._fillScriptFolder(state.ScriptFolder);
+        this._fillModel(state.Model);
+        this._profiles = Array.isArray(state.Providers) ? state.Providers : [];
+        this._populateModelProfiles();
+        this._updateModelVisibility();
     }
 
     /** Shows the preset a saved value matches, or the custom row holding the path it does not match. */
@@ -346,7 +526,7 @@ export class ScriptsSettingsDialog {
         const scripts = result.Scripts || [];
 
         if (state === 'solution-required') {
-            this._setPlaceholder('Open the solution to view scripts from this folder.');
+            this._setPlaceholder('Open the solution or folder to view scripts from this folder.');
             return;
         }
 
@@ -363,7 +543,7 @@ export class ScriptsSettingsDialog {
         if (state === 'missing') {
             this._setPlaceholder(folder
                 ? `Folder does not exist yet: ${folder}. It will be created when you save.`
-                : 'No saved scripts folder was found in the solution.');
+                : 'No saved scripts folder was found in the workspace.');
             return;
         }
 
@@ -468,6 +648,7 @@ export class ScriptsSettingsDialog {
         this._updateRefresh();
         this._clearScripts();
         this._showSettingsView();
+        this._setModelsLoading(false);
         showScriptsBtn.style.display = 'none';
         this._showError('');
 
@@ -485,10 +666,28 @@ export class ScriptsSettingsDialog {
         }
 
         configContainer.style.display = enableCheckbox.checked ? 'block' : 'none';
+        this._updateModelVisibility();
 
         this._on(enableCheckbox, 'change', e => {
             configContainer.style.display = e.target.checked ? 'block' : 'none';
         });
+
+        this._on(this.el.modelCallsCheckbox, 'change', () => this._updateModelVisibility());
+
+        this._on(this.el.modelFillBtn, 'click', e => {
+            e.preventDefault();
+            this._fillFromProfile();
+        });
+
+        this._on(this.el.modelLoadBtn, 'click', e => {
+            e.preventDefault();
+            this._loadModels();
+        });
+
+        this._on(this.el.modelSelect, 'change', () => {
+            if (this.el.modelSelect.value && this.el.modelIdInput) this.el.modelIdInput.value = this.el.modelSelect.value;
+        });
+        this._on(this.el.modelIdInput, 'input', () => this._syncModelSelect());
         this._on(checkBtn, 'click', e => {
             e.preventDefault();
             this._runSandboxAction(checkBtn, this.onCheck, 'Checking...');

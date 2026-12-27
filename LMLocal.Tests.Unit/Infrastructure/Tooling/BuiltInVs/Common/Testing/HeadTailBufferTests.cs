@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using NUnit.Framework;
 
@@ -34,6 +35,25 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             Assert.That(text, Does.StartWith("Starting test execution"));
             Assert.That(text, Does.Contain("[output truncated: "));
             Assert.That(text.TrimEnd(), Does.EndWith("Failed!  - Failed: 8, Passed: 0, Skipped: 0, Total: 8"));
+        }
+
+        [Test]
+        public void ToString_WhileAnotherThreadAppends_DoesNotFail()
+        {
+            var buffer = new HeadTailBuffer(4000);
+            string chunk = new string('x', 500) + "\n";
+            Task writer = Task.Run(() =>
+            {
+                for (int i = 0; i < 20000; i++)
+                    buffer.Append(chunk);
+            });
+
+            Assert.DoesNotThrow(() =>
+            {
+                while (!writer.IsCompleted)
+                    buffer.ToString();
+            });
+            Assert.That(writer.Wait(TimeSpan.FromSeconds(30)), Is.True);
         }
 
         [Test]

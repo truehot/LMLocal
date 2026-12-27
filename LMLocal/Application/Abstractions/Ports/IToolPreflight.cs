@@ -21,6 +21,9 @@ namespace LMLocal.Application.Abstractions.Ports
         /// <summary>One line the card shows under the code, such as the file a script call replaces; null when there is nothing to add.</summary>
         public string CodeNote { get; set; }
 
+        /// <summary>Arguments the call runs with, fixed to what the card shows, such as the full path of a relative folder; null when it runs with the arguments the model sent.</summary>
+        public string ApprovedArgumentsJson { get; set; }
+
         public bool IsRejected => RejectedResult != null;
     }
 

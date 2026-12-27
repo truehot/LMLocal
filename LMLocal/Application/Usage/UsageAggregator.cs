@@ -100,7 +100,7 @@ namespace LMLocal.Application.Usage
         {
             var rows = new List<UsageSourceRow>();
 
-            foreach (var source in new[] { UsageSource.Main, UsageSource.Subagent, UsageSource.Compaction })
+            foreach (var source in new[] { UsageSource.Main, UsageSource.Subagent, UsageSource.Compaction, UsageSource.Script })
             {
                 var group = records.Where(r => r.Source == source).ToList();
 

@@ -116,15 +116,13 @@ namespace LMLocal.Tests.Unit.Infrastructure
             ISettingsManager settings,
             IFileSystem fileSystem,
             IFileLockManager locks = null,
-            Func<string> solutionDirectory = null,
-            Func<string> solutionFile = null)
+            Func<WorkspaceInfo> workspace = null)
         {
             return new UsageStore(
                 settings,
                 fileSystem,
                 locks ?? new FakeLockManager(),
-                solutionDirectory ?? (() => null),
-                solutionFile ?? (() => null));
+                workspace ?? (() => WorkspaceInfo.None));
         }
 
         private static UsageRecord Record(
@@ -264,8 +262,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore store = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => @"C:\Work\Solution",
-                solutionFile: () => @"C:\Work\Solution\LMLocal.sln");
+                workspace: () => WorkspaceInfo.Solution(@"C:\Work\Solution", @"C:\Work\Solution\LMLocal.sln"));
 
             await store.AppendAsync(Record(DateTime.UtcNow));
 
@@ -283,7 +280,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore store = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionFile: () => @"C:\Work\Other\Other.sln");
+                workspace: () => WorkspaceInfo.Solution(@"C:\Work\Other", @"C:\Work\Other\Other.sln"));
 
             await store.AppendAsync(Record(DateTime.UtcNow, solutionFile: @"C:\Work\Solution\LMLocal.sln"));
 
@@ -301,7 +298,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore store = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => @"C:\Work\Solution");
+                workspace: () => WorkspaceInfo.Folder(@"C:\Work\Solution"));
 
             await store.AppendAsync(Record(DateTime.UtcNow));
 
@@ -319,7 +316,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore store = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => @"C:\Work\Other");
+                workspace: () => WorkspaceInfo.Folder(@"C:\Work\Other"));
 
             await store.AppendAsync(Record(DateTime.UtcNow, solutionDir: @"C:\Work\Solution"));
 
@@ -337,11 +334,11 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore noSolution = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => null);
+                workspace: () => WorkspaceInfo.None);
             UsageStore blankSolution = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => "   ");
+                workspace: () => WorkspaceInfo.Folder("   "));
 
             await noSolution.AppendAsync(Record(DateTime.UtcNow, "session-1"));
             await blankSolution.AppendAsync(Record(DateTime.UtcNow, "session-2"));
@@ -361,7 +358,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             UsageStore store = CreateStore(
                 CreateSettings(settings).Object,
                 fileSystem.Object,
-                solutionDirectory: () => throw new InvalidOperationException("the solution is being closed"));
+                workspace: () => throw new InvalidOperationException("the solution is being closed"));
 
             await store.AppendAsync(Record(DateTime.UtcNow));
 
@@ -369,6 +366,32 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             Assert.That(records.Count, Is.EqualTo(1), "A failing solution provider costs the folder, not the record.");
             Assert.That(records.Single().SolutionDir, Is.Null);
+        }
+
+        [Test]
+        public async Task Append_WhenTheWorkspaceChangesBetweenReads_StampsOneWorkspaceOnBothLabels()
+        {
+            var settings = new AppSettings { EnableChatLogging = true };
+            Mock<IFileSystem> fileSystem = CreateFileSystem();
+            int calls = 0;
+            UsageStore store = CreateStore(
+                CreateSettings(settings).Object,
+                fileSystem.Object,
+                workspace: () =>
+                {
+                    calls++;
+                    return calls == 1
+                        ? WorkspaceInfo.Solution(@"C:\Work\One", @"C:\Work\One\One.sln")
+                        : WorkspaceInfo.Solution(@"C:\Work\Two", @"C:\Work\Two\Two.sln");
+                });
+
+            await store.AppendAsync(Record(DateTime.UtcNow));
+
+            IReadOnlyList<UsageRecord> records = await store.ReadAsync(DateTime.UtcNow.AddHours(-1));
+
+            Assert.That(records.Single().SolutionDir, Is.EqualTo(@"C:\Work\One"));
+            Assert.That(records.Single().SolutionFile, Is.EqualTo(@"C:\Work\One\One.sln"));
+            Assert.That(calls, Is.EqualTo(1), "both labels come from one snapshot of the workspace");
         }
 
         [Test]

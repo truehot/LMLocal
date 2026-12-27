@@ -6,6 +6,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Js;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -29,12 +30,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             _cache = new SearchResultCache();
 
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            _tool = new GetSymbolInfoJs(vs.Object, Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), _cache, Mock.Of<IFileSystem>(), Mock.Of<IJsConfigResolver>());
+            _tool = new GetSymbolInfoJs(TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), _cache, Mock.Of<IFileSystem>(), Mock.Of<IJsConfigResolver>());
 
             string key = "js:" + Symbol;
-            _cache.Set(key, @"C:\sol", new CachedToolResults<GetSymbolInfoJs.JsSymbolInfoResponse>
+            _cache.Set(key, _cache.Version, new CachedToolResults<GetSymbolInfoJs.JsSymbolInfoResponse>
             {
                 AllResults = new List<GetSymbolInfoJs.JsSymbolInfoResponse>
                 {
@@ -51,7 +50,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 ItemsScanned = 1,
                 Subject = Symbol
             });
-            _id = _cache.GetId(key);
+            _id = _cache.GetId(key, _cache.Version);
         }
 
         private async Task<GetSymbolInfoJs.JsSymbolInfoResponse> RunAsync(Dictionary<string, object> parameters)

@@ -17,6 +17,9 @@ namespace LMLocal.Application.Tool
         /// </summary>
         internal const int TodoWriteMaxLength = 6000;
 
+        /// <summary>run_command: room for a list of long file paths among its 64 arguments.</summary>
+        internal const int RunCommandMaxLength = 8000;
+
         private static readonly Dictionary<string, int> MaxLengths = Build();
 
         /// <summary>
@@ -34,7 +37,7 @@ namespace LMLocal.Application.Tool
             foreach (var name in new[]
             {
                 "build_solution", "delete_file", "find_files", "format_document", "get_active_document", "get_changes_diff",
-                "get_solution_overview", "get_symbol_info", "get_symbol_info_js", "inspect_type", "list_directory",
+                "get_workspace_overview", "get_symbol_info", "get_symbol_info_js", "inspect_type", "list_directory",
                 "read_file_lines", "run_tests", "search_chat_history", "search_file_content", "search_solution_knowledge",
                 "set_file_project_status"
             })
@@ -51,6 +54,7 @@ namespace LMLocal.Application.Tool
             }
 
             limits.Add("todo_write", TodoWriteMaxLength);
+            limits.Add("run_command", RunCommandMaxLength);
 
             return limits;
         }

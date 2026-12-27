@@ -36,7 +36,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>Largest number of entries accepted in the "files" filter.</summary>
         internal const int MaxFilesFilterEntries = 200;
 
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IChangesReader _changesReader;
 
@@ -44,9 +44,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public GetChangesDiff(IVsDependencies vsDependencies, IPathResolver pathResolver, IChangesReader changesReader)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public GetChangesDiff(IWorkspaceContext workspace, IPathResolver pathResolver, IChangesReader changesReader)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _changesReader = changesReader ?? throw new ArgumentNullException(nameof(changesReader));
         }
@@ -58,7 +60,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 Name = ToolName,
                 Description =
                     "Returns a read-only summary and diff of the pending file changes recorded by the built-in write tools " +
-                    "in the current solution.\n\n" +
+                    "in the current workspace.\n\n" +
                     "By default this returns ONLY the list of changed files with per-file added/removed counts — no diff bodies. " +
                     "Pass include_diff: true to get the actual unified diff hunks. If the relevant files are unknown, " +
                     "call once with no parameters to list the changes. When the relevant paths are known, request their diffs " +
@@ -67,7 +69,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "- include_diff (optional bool, default false): when false the \"hunks\" key is omitted entirely and only file " +
                     "metadata is returned. When true each file carries its unified diff hunks, capped by max_lines.\n" +
                     "- files (optional array of strings, default empty): restricts the response to these paths (relative to the " +
-                    "solution or absolute). Omitted, null, or [] all mean \"every changed file\". Paths without pending changes are " +
+                    "workspace root or absolute). Omitted, null, or [] all mean \"every changed file\". Paths without pending changes are " +
                     "ignored. If none of them match, the result is success: true with total_files: 0 and files: [] — that means " +
                     "those files have no pending changes, not that the tool failed. Matching is exact-path (no wildcards, no " +
                     "substring/fuzzy matching); path separators and letter case are normalized. Maximum 200 entries.\n" +
@@ -86,9 +88,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "after it is the line text verbatim (indentation preserved, never trimmed). A blank context line is a single " +
                     "space. Line numbers are recoverable from the \"@@ -a,b +c,d @@\" header plus the line order; for exact current " +
                     "line numbers before an edit call read_file_lines.\n" +
-                    "- Empty change set: success: true, total_files: 0, files: [] — that means \"no pending changes\".\n" +
-                    "- If a file's pre-change backup is missing or unreadable, that file is skipped (not in \"files\"); the call " +
-                    "still succeeds.\n" +
+                    "- Empty change set: success: true, total_files: 0, files: [] and no note — that means \"no pending changes\".\n" +
+                    "- A changed file that is too large, unreadable or has no pre-change backup is not in \"files\" and not in the totals; " +
+                    "the call still succeeds, and \"note\" names such files with the reason.\n" +
                     "- has_more_results: true means the response was capped. There is no page token — increase max_files/max_lines " +
                     "(upper bounds 100 / 20000) to see more, or narrow the call with \"files\". Hunks are cut at line boundaries " +
                     "only: a hunk is included whole or not at all, and with include_diff: true a file whose diff does not fit the " +
@@ -96,7 +98,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "- total_files counts only the files that actually have pending changes and, when \"files\" is given, are a " +
                     "subset of the requested paths. \"files\" is a filter and never adds files, so requested paths without pending " +
                     "changes contribute nothing to total_files/total_added/total_removed.\n" +
-                    "- The tool never edits files. Paths are returned relative to the solution. If a solution is not open, success " +
+                    "- The tool never edits files. Paths are returned relative to the workspace root. If nothing is open, success " +
                     "is false and error_message is set.",
                 Parameters = new ToolParameters
                 {
@@ -115,7 +117,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             "files", new ToolDetails
                             {
                                 Type = "array",
-                                Description = "Restrict the response to these paths (relative to the solution or absolute). Omitted, " +
+                                Description = "Restrict the response to these paths (relative to the workspace root or absolute). Omitted, " +
                                               "null or [] means every changed file. Paths without pending changes are ignored. " +
                                               "Maximum 200 entries.",
                                 Items = new ToolDetails { Type = "string" }
@@ -147,8 +149,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (error != null)
                 return Failure(error);
 
-            if (!_vsDependencies.IsSolutionOpen)
-                return Failure("No solution is currently open.");
+            var workspace = _workspace.Current;
+            if (!workspace.IsOpen)
+                return Failure(WorkspaceMessages.NothingOpen);
 
             try
             {
@@ -156,7 +159,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 if (requestedPaths?.Count > 0)
                 {
-                    var (paths, requestError) = ResolveRequestedPaths(requestedPaths, _vsDependencies.GetSolutionDirectory());
+                    var (paths, requestError) = ResolveRequestedPaths(requestedPaths, workspace.RootDirectory);
                     if (requestError != null)
                         return Failure(requestError);
 
@@ -179,9 +182,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 await TaskScheduler.Default;
 
-                return await _changesReader
+                ChangesResult result = await _changesReader
                     .GetChangesAsync(filter, includeDiff, maxFiles, maxLines, cancellationToken)
                     .ConfigureAwait(false);
+
+                return ReferenceEquals(workspace, _workspace.Current)
+                    ? result
+                    : Failure(WorkspaceMessages.ChangedDuringCall);
             }
             catch (OperationCanceledException)
             {

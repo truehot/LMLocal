@@ -106,6 +106,46 @@ namespace LMLocal
         internal static bool ShouldClose(bool ownAction, int fileCount) => ownAction && fileCount == 0;
     }
 
+    // Texts are not kept: they are read for the counts, then again by the viewer when it is created.
+    internal sealed class ReviewFileInput
+    {
+        public SnapshotFileChange Change;
+        // Relative path with '\' separators, used for every comparison.
+        public string Key;
+        public string LeftPath;
+        public string FullPath;
+        public int Added;
+        public int Removed;
+        // Set for files shown without a diff (binary, too large or unreadable).
+        public string Placeholder;
+        // Unreadable (locked, no access): read again on the next reload even if the signature is the same.
+        public bool ReadFailed;
+        // Size and write time of both sides: an unchanged signature skips reading the file again.
+        public string Signature;
+        // Hash of both texts (or the signature): identity of the Viewed mark, so touching a file keeps it.
+        public string ContentHash;
+        // Height estimates (in lines) of a card whose viewer is not created yet: full file, and changes with context.
+        public int FullLines;
+        public int SummaryLines;
+
+        /// <summary>True when a reload may keep this input instead of reading the files again; a copy of the repository can have the same relative paths, sizes and times.</summary>
+        internal bool IsUpToDate(SnapshotFileChange change, string leftPath, string rightPath, string signature) =>
+            !ReadFailed
+            && string.Equals(Signature, signature, StringComparison.Ordinal)
+            && string.Equals(Change.Status, change.Status, StringComparison.Ordinal)
+            && string.Equals(LeftPath, leftPath, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(FullPath, rightPath, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>True when the card of one input can show the other: its viewer and buttons stay bound to the file they were created with.</summary>
+        internal static bool CanShareCard(ReviewFileInput a, ReviewFileInput b) =>
+            ReferenceEquals(a, b)
+            || (string.Equals(a.Key, b.Key, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.FullPath, b.FullPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.Change.Status, b.Change.Status, StringComparison.Ordinal)
+                && string.Equals(a.Placeholder, b.Placeholder, StringComparison.Ordinal)
+                && string.Equals(a.ContentHash, b.ContentHash, StringComparison.Ordinal));
+    }
+
     internal sealed class ReviewWindowControl : DockPanel
     {
         // Viewers are created within this many viewport heights around the viewport and released beyond ReleaseRange.
@@ -115,34 +155,11 @@ namespace LMLocal
         // Cards built at once; "Show all" lifts it. Thousands of cards (a formatter over the whole repo) would freeze the UI.
         private const int CardLimit = 500;
 
-        // Texts are not kept: they are read for the counts, then again by the viewer when it is created.
-        private sealed class FileInput
-        {
-            public SnapshotFileChange Change;
-            // Relative path with '\' separators, used for every comparison.
-            public string Key;
-            public string LeftPath;
-            public string FullPath;
-            public int Added;
-            public int Removed;
-            // Set for files shown without a diff (binary, too large or unreadable).
-            public string Placeholder;
-            // Unreadable (locked, no access): read again on the next reload even if the signature is the same.
-            public bool ReadFailed;
-            // Size and write time of both sides: an unchanged signature skips reading the file again.
-            public string Signature;
-            // Hash of both texts (or the signature): identity of the Viewed mark, so touching a file keeps it.
-            public string ContentHash;
-            // Height estimates (in lines) of a card whose viewer is not created yet: full file, and changes with context.
-            public int FullLines;
-            public int SummaryLines;
-        }
-
         private const long MaxFileBytes = 1024 * 1024;
 
         private sealed class Section
         {
-            public FileInput Input;
+            public ReviewFileInput Input;
             public EmbeddedDiffViewer Diff;
             // Keeps the card height while the viewer is not created or released, so scrolling does not jump.
             public Border Host;
@@ -167,7 +184,7 @@ namespace LMLocal
         private IWpfTextView _focusedView;
         private ISnapshotManager _snapshotSource;
         // Inputs by Key; replaced on the UI thread (merged in single-file review), read by the background reload.
-        private Dictionary<string, FileInput> _inputCache = new Dictionary<string, FileInput>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, ReviewFileInput> _inputCache = new Dictionary<string, ReviewFileInput>(StringComparer.OrdinalIgnoreCase);
         // Own factory instead of ThreadHelper.JoinableTaskFactory for fire-and-forget work (VSSDK007).
         private readonly JoinableTaskFactory _jtf = ThreadHelper.JoinableTaskContext.Factory;
         // Called when this window removed the last file; the pane closes itself, a rebuild must not shut down from inside itself.
@@ -221,7 +238,7 @@ namespace LMLocal
             reload.Click += (s, e) =>
             {
                 ThreadHelper.ThrowIfNotOnUIThread();
-                _inputCache = new Dictionary<string, FileInput>(StringComparer.OrdinalIgnoreCase);
+                _inputCache = new Dictionary<string, ReviewFileInput>(StringComparer.OrdinalIgnoreCase);
                 Reload(fullRebuild: true);
             };
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -595,21 +612,21 @@ namespace LMLocal
                 {
                     await TaskScheduler.Default;
                     var changes = await snapshots.GetChangedFilesWithStatusAsync() ?? Array.Empty<SnapshotFileChange>();
-                    var inputs = new List<FileInput>();
+                    var inputs = new List<ReviewFileInput>();
                     var ordered = changes
                         .Where(c => onlyKey == null || string.Equals(NormalizePath(c.RelativePath), onlyKey, StringComparison.OrdinalIgnoreCase))
                         .OrderBy(c => IsTestFile(c.RelativePath))
                         .ToList();
                     foreach (var change in ordered.Take(cardLimit))
                     {
-                        var leftPath = await snapshots.GetSnapshotFilePathAsync(change.RelativePath);
-                        var rightPath = snapshots.GetCurrentFilePath(change.RelativePath);
+                        var paths = await snapshots.GetFilePathsAsync(change.RelativePath);
+                        if (paths == null)
+                            continue;
+                        var leftPath = paths.BackupPath;
+                        var rightPath = paths.CurrentPath;
                         var key = NormalizePath(change.RelativePath);
                         var signature = FileSignature(leftPath) + "|" + FileSignature(rightPath);
-                        if (cache.TryGetValue(key, out var known)
-                            && string.Equals(known.Signature, signature, StringComparison.Ordinal)
-                            && string.Equals(known.Change.Status, change.Status, StringComparison.Ordinal)
-                            && !known.ReadFailed)
+                        if (cache.TryGetValue(key, out var known) && known.IsUpToDate(change, leftPath, rightPath, signature))
                         {
                             inputs.Add(known);
                             continue;
@@ -624,8 +641,8 @@ namespace LMLocal
                     if (fullRebuild)
                         CloseViewers();
                     var nextCache = onlyKey == null
-                        ? new Dictionary<string, FileInput>(StringComparer.OrdinalIgnoreCase)
-                        : new Dictionary<string, FileInput>(_inputCache, StringComparer.OrdinalIgnoreCase);
+                        ? new Dictionary<string, ReviewFileInput>(StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, ReviewFileInput>(_inputCache, StringComparer.OrdinalIgnoreCase);
                     foreach (var input in inputs)
                         nextCache[input.Key] = input;
                     _inputCache = nextCache;
@@ -642,9 +659,9 @@ namespace LMLocal
         }
 
         // Reads both sides once for the counts and height estimates; the texts are dropped afterwards.
-        private static FileInput LoadInput(SnapshotFileChange change, string key, string leftPath, string rightPath, string signature)
+        private static ReviewFileInput LoadInput(SnapshotFileChange change, string key, string leftPath, string rightPath, string signature)
         {
-            var input = new FileInput { Change = change, Key = key, LeftPath = leftPath, FullPath = rightPath, Signature = signature, ContentHash = signature, Added = -1, Removed = -1 };
+            var input = new ReviewFileInput { Change = change, Key = key, LeftPath = leftPath, FullPath = rightPath, Signature = signature, ContentHash = signature, Added = -1, Removed = -1 };
             try
             {
                 if (FileLength(leftPath) > MaxFileBytes || FileLength(rightPath) > MaxFileBytes)
@@ -691,8 +708,8 @@ namespace LMLocal
             _hScroll.Visibility = Visibility.Collapsed;
         }
 
-        // Incremental: unchanged files (path, status, content) keep their card and viewer; gone files are closed.
-        private void Build(List<FileInput> inputs, int generation)
+        // Incremental: unchanged files (absolute path, status, content) keep their card and viewer; gone files are closed.
+        private void Build(List<ReviewFileInput> inputs, int generation)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             bool ownAction = _closeWhenEmptyAfter != 0 && generation > _closeWhenEmptyAfter;
@@ -704,7 +721,7 @@ namespace LMLocal
             var next = new List<Section>();
             foreach (var input in inputs)
             {
-                if (old.TryGetValue(input.Key, out var reused) && !reused.Failed && SameContent(reused.Input, input))
+                if (old.TryGetValue(input.Key, out var reused) && !reused.Failed && ReviewFileInput.CanShareCard(reused.Input, input))
                 {
                     old.Remove(input.Key);
                     reused.Input = input;
@@ -817,7 +834,7 @@ namespace LMLocal
             return host;
         }
 
-        private double EstimateHeight(FileInput input)
+        private double EstimateHeight(ReviewFileInput input)
         {
             int lines = _changesOnly.IsChecked == true ? Math.Min(input.SummaryLines, input.FullLines + 1) : input.FullLines;
             return Math.Max(lines, 1) * _lineHeight + SystemParameters.HorizontalScrollBarHeight + 8;
@@ -1063,13 +1080,6 @@ namespace LMLocal
                 }
             });
         }
-
-        private static bool SameContent(FileInput a, FileInput b) =>
-            ReferenceEquals(a, b)
-            || (string.Equals(a.Key, b.Key, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(a.Change.Status, b.Change.Status, StringComparison.Ordinal)
-                && string.Equals(a.Placeholder, b.Placeholder, StringComparison.Ordinal)
-                && string.Equals(a.ContentHash, b.ContentHash, StringComparison.Ordinal));
 
         private static void Arrange(UIElementCollection children, IList<UIElement> order)
         {
@@ -1514,7 +1524,7 @@ namespace LMLocal
                 || name.EndsWith(".spec", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static string ViewedKey(FileInput input) => input.Key + "|" + input.ContentHash;
+        private static string ViewedKey(ReviewFileInput input) => input.Key + "|" + input.ContentHash;
 
         // SHA-256 of the UTF-16 text; only compared within the session, so the encoding of the file does not matter.
         private static string HashText(string text)

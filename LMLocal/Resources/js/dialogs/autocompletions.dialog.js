@@ -2,6 +2,7 @@
 import { createCallback } from '@app/lib/callback.js';
 import { AsyncGuard } from '@app/lib/async.guard.js';
 import { populateProviderSelect } from '@app/lib/populate-provider.select.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
 import { escapeHtml } from '@app/lib/escape.js';
@@ -240,10 +241,10 @@ export class AutocompletionsDialog {
                 this._config = result.data;
                 this._providers = result.providers || [];
                 if (this._config) {
-                    this._selectedProvider = this._providers.find(p =>
-                        p.providerType === this._config.providerType &&
-                        p.id === this._config.providerId
-                    );
+                    this._selectedProvider = providerResolver.find(this._providers, {
+                        type: this._config.providerType,
+                        id: this._config.providerId
+                    });
                 }
             }
         } catch (e) {

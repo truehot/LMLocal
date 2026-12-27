@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
@@ -14,7 +15,6 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent;
-using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
 
@@ -26,7 +26,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class SearchFileContent : ISearchFileContent
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
+        private readonly IWorkspaceSourceFactory _workspaceSources;
         private readonly IPathResolver _pathResolver;
         private readonly IVsSolutionFilesScanner _solutionFilesScanner;
         private readonly ISearchResultCache _searchCache;
@@ -51,15 +52,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "search_file_content";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         public SearchFileContent(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
+            IWorkspaceSourceFactory workspaceSources,
             IPathResolver pathResolver,
             IVsSolutionFilesScanner solutionFilesScanner,
             ISearchResultCache searchCache,
             IFileSystem fileSystem,
             IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
+            _workspaceSources = workspaceSources ?? throw new ArgumentNullException(nameof(workspaceSources));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _solutionFilesScanner = solutionFilesScanner ?? throw new ArgumentNullException(nameof(solutionFilesScanner));
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
@@ -73,7 +78,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Use this tool whenever the user asks to search for text, literal text, a substring, an occurrence, a match, an identifier, or content inside files. This is the required tool for content searches, even when the search string looks like a file name or path. Without 'path', searches file contents only in files that belong to the currently loaded Visual Studio solution; files in the solution directory that are not included in the solution are not searched unless 'path' points to them. To search only inside one file, a folder or a project, pass it in 'path'. Uses a case-insensitive literal substring match; OR, wildcards, regular expressions and phrase quotes are not search syntax. To search several literal texts with the same path, extension_filter and group_by, pass them all in 'texts' in one call instead of one call per text: each text is searched on its own, and the response has 'terms' with one block per text (its 'text', results, totals, note and next_page_token); to get more results of one block, call again with 'text' set to that block's text and 'page_token'. If the literal text has no matches but looks like 'A OR B' or is wrapped in quotes, the tool also searches the split/unquoted terms and explains this in 'note'. Use for plain-text or identifier searches when you need matching lines and file locations. It does not search file names; use find_files for that. Supports an optional extension filter. Use group_by to control result grouping: 'file' (default) groups matches by file, with each matching line and its line number, and the file's total_lines (its line count, so a following read_file_lines range can stay within the file);'text' groups identical matching text across the searched solution files, showing each distinct line once with its total occurrence count and all file:line locations. Both modes include line numbers; 'text' only collapses repeated lines, reducing duplicate results and pagination. Prefer 'text' for broad or exploratory searches, or when many identical/repeated matches are expected. Results are paginated; the response includes 'next_page_token' when more results exist and omits/nulls it when exhausted. If 'next_page_token' is present, call this tool again with 'page_token' set to retrieve the remaining results before finalizing an answer that claims completeness. Default max_results is 25 (max 500); for exhaustive searches or searches where relevant results may be buried among many matches, use a higher max_results value (e.g. 100-200) rather than relying on the default. The search scans at most 4000 files, and at most 1500 files with matches are returned; when either limit is reached, the response 'note' says the search was limited, and you should narrow it with extension_filter and/or path. Lines are 1-indexed. Independent: several calls can go in one response.",
+                Description = "Use this tool whenever the user asks to search for text, literal text, a substring, an occurrence, a match, an identifier, or content inside files. This is the required tool for content searches, even when the search string looks like a file name or path. " +
+                              "Without 'path', searches file contents in the files of the open workspace (solution): the files of the projects when a solution is open, and all files of the folder when a folder is open. " +
+                              "To search only inside one file, a folder or a project, pass it in 'path'. Uses a case-insensitive literal substring match; OR, wildcards, regular expressions and phrase quotes are not search syntax. To search several literal texts with the same path, extension_filter and group_by, pass them all in 'texts' in one call instead of one call per text: each text is searched on its own, and the response has 'terms' with one block per text (its 'text', results, totals, note and next_page_token); to get more results of one block, call again with 'text' set to that block's text and 'page_token'. If the literal text has no matches but looks like 'A OR B' or is wrapped in quotes, the tool also searches the split/unquoted terms and explains this in 'note'. Use for plain-text or identifier searches when you need matching lines and file locations. It does not search file names; use find_files for that. Supports an optional extension filter. Use group_by to control result grouping: 'file' (default) groups matches by file, with each matching line and its line number, and the file's total_lines (its line count, so a following read_file_lines range can stay within the file);'text' groups identical matching text across the searched workspace (solution) files, showing each distinct line once with its total occurrence count and all file:line locations. Both modes include line numbers; 'text' only collapses repeated lines, reducing duplicate results and pagination. Prefer 'text' for broad or exploratory searches, or when many identical/repeated matches are expected. Results are paginated; the response includes 'next_page_token' when more results exist and omits/nulls it when exhausted. If 'next_page_token' is present, call this tool again with 'page_token' set to retrieve the remaining results before finalizing an answer that claims completeness. Default max_results is 25 (max 500); for exhaustive searches or searches where relevant results may be buried among many matches, use a higher max_results value (e.g. 100-200) rather than relying on the default. The search scans at most 4000 files, and at most 1500 files with matches are returned; when either limit is reached, the response 'note' says the search was limited, and you should narrow it with extension_filter and/or path. Lines are 1-indexed. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -82,7 +89,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         { "text", new ToolDetails { Type = "string", Description = "The exact plain-text substring to search for inside file contents. When the user requests a literal search, pass the requested text exactly as written, without replacing placeholders, generating values, normalizing characters, or otherwise modifying it. Matching is case-insensitive. Required unless 'texts' is passed." } },
                         { "group_by", new ToolDetails { Type = "string", Description = "'file' (default) groups matches by file. Use 'text' to collapse identical matching lines, reducing duplicate results and pagination; each distinct line still includes all file:line locations." } },
                         { "extension_filter", new ToolDetails { Type = "string", Description = "Exact file extension to narrow the search, as a plain dot-prefixed string with NO wildcard characters — e.g. '.cs', '.csproj', '.js'. Do NOT use glob patterns: pass '.cs', never '*.cs'. If omitted, searches all file types." } },
-                        { "path", new ToolDetails { Type = "string", Description = "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Solution-relative or absolute, inside the solution directory. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A solution-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'. Several places: an array, or one string separated by commas; each item follows the same rules." } },
+                        { "path", new ToolDetails { Type = "string", Description = "Optional. Where to search: an existing file (only that file is read; extension_filter does not apply), an existing folder (all text files under it on disk, including files not in any project; bin/obj/.git/node_modules and binaries are skipped), or an exact project name such as 'LMLocal.Tests.Unit' (its folder). Workspace (solution)-relative or absolute, inside the workspace (solution) root. Not a substring filter. A bare file name is not a path: resolve it with find_files first. No wildcards or exclusions ('*', '!'): to search everywhere, omit path. A workspace (solution)-relative path starts with the project folder: 'MyApp/Services/OrderService.cs', not 'Services/OrderService.cs'. Several places: an array, or one string separated by commas; each item follows the same rules." } },
                         { "page_token", new ToolDetails { Type = "string", Description = "The value of next_page_token from the previous response, copied exactly; never a value that no response returned. The page is taken from that result, so text, path, extension_filter and group_by may be left out. Pass 'last' (together with the same text and filters) to get the last page, 'first' for the first." } },
                         { "max_results", new ToolDetails { Type = "integer", Description = "Number of results to return per page. Default 25, max 500. Use a larger value for broad or complete searches to reduce pagination." } },
                         { TextsParameter, new ToolDetails { Type = "array", Items = new ToolDetails { Type = "string" }, Description = $"Several literal texts to search in one call (up to {MaxTexts}), each exactly as written, like 'text'. The response has one block per text in 'terms'; max_results applies to each block, and all blocks together return at most {MaxPageSize} matches. Use instead of 'text' when the texts are known up front." } },
@@ -95,6 +102,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
+            int cacheVersion = _searchCache.Version;
+
             SearchGrouping grouping = SearchGrouping.File;
             try
             {
@@ -136,17 +145,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 int pageSize = request.IsMulti ? Math.Max(1, Math.Min(request.PageSize, MaxPageSize / terms.Count)) : request.PageSize;
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error(grouping, "No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(grouping, WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 SearchScope scope = null;
                 if (request.SearchPathValue != null)
                 {
                     ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                         request.SearchPathValue, "path", ToolPathKind.ScopeList, true, solutionDir, cancellationToken,
-                        name => FindProjectDirectoriesAsync(name, cancellationToken)).ConfigureAwait(false);
+                        name => _workspaceSources.Get(workspace).FindProjectDirectoriesAsync(workspace, name, cancellationToken)).ConfigureAwait(false);
                     if (!resolved.Success)
                         return Error(grouping, resolved.Error);
                     scope = resolved.Scope;
@@ -161,12 +171,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping, request.ContextLines);
                     if (grouping == SearchGrouping.Text)
                     {
-                        if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<SearchTextGroupResult> cachedText))
-                            pages[i] = BuildTextPageResponse(cachedText.AllResults, selection.Offset(pageSize, cachedText.AllResults?.Count ?? 0), pageSize, cachedText.Note, _searchCache.GetId(cacheKey), warning);
+                        if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<SearchTextGroupResult> cachedText))
+                            pages[i] = BuildTextPageResponse(cachedText.AllResults, selection.Offset(pageSize, cachedText.AllResults?.Count ?? 0), pageSize, cachedText.Note, _searchCache.GetId(cacheKey, cacheVersion), warning);
                     }
-                    else if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<SearchResult> cachedFile))
+                    else if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<SearchResult> cachedFile))
                     {
-                        pages[i] = BuildFilePageResponse(cachedFile.AllResults, selection.Offset(pageSize, CountMatches(cachedFile.AllResults)), pageSize, cachedFile.Note, _searchCache.GetId(cacheKey), warning);
+                        pages[i] = BuildFilePageResponse(cachedFile.AllResults, selection.Offset(pageSize, CountMatches(cachedFile.AllResults)), pageSize, cachedFile.Note, _searchCache.GetId(cacheKey, cacheVersion), warning);
                     }
 
                     if (pages[i] == null)
@@ -177,6 +187,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 {
                     List<string> allFiles;
                     bool scanLimitReached = false;
+                    bool listingTruncated = false;
                     string scopeNote = null;
 
                     if (scope == null)
@@ -189,10 +200,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             IncludeProjects = true
                         };
 
-                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-                        allFiles = (await _solutionFilesScanner.EnumerateSolutionFilesAsync(filter, cancellationToken)).ToList();
+                        var listings = await _solutionFilesScanner.EnumerateWorkspaceFilesAsync(workspace, new[] { filter }, cancellationToken).ConfigureAwait(false);
+                        allFiles = listings[0].Files.ToList();
+                        listingTruncated = listings[0].IsTruncated;
                         scanLimitReached = TrimToLimit(allFiles, MaxFilesToScan);
-                        await TaskScheduler.Default;
                     }
                     else
                     {
@@ -234,8 +245,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     string limitNote = null;
                     if (scanLimitReached)
                     {
-                        string scannedFiles = scope == null ? "solution files" : "files under path";
+                        string scannedFiles = scope == null ? "workspace files" : "files under path";
                         limitNote = $"The search was limited: the scan limit of {MaxFilesToScan} files was reached, so only the first {MaxFilesToScan} {scannedFiles} were searched and matches in the remaining files are missing. A missing match is not proof of absence. Narrow the search with extension_filter and/or path.";
+                    }
+                    else if (listingTruncated)
+                    {
+                        limitNote = "The search was limited: the open folder listing stopped at its file limit, so only part of the folder was searched and matches in the remaining files are missing. A missing match is not proof of absence. Pass a subfolder in path to search that part; extension_filter does not help here.";
                     }
 
                     for (int k = 0; k < uncached.Count; k++)
@@ -251,7 +266,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                             if (!paths.Contains("."))
                             {
                                 string pathLabel = string.Join("', '", paths);
-                                note = AppendNote(note, $"No matches found in path '{pathLabel}' (other projects in the solution were not searched). Omit path to search the whole solution.");
+                                note = AppendNote(note, $"No matches found in path '{pathLabel}' (other files of the open workspace were not searched). Omit path to search the whole workspace.");
                             }
                         }
                         string cacheKey = BuildCacheKey(terms[i], request.FileExtensions, scope?.Key, grouping, request.ContextLines);
@@ -259,25 +274,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         if (grouping == SearchGrouping.Text)
                         {
                             var groups = SearchResultGrouper.GroupByText(term.Results);
-                            _searchCache.Set(cacheKey, solutionDir, new CachedToolResults<SearchTextGroupResult>
+                            _searchCache.Set(cacheKey, cacheVersion, new CachedToolResults<SearchTextGroupResult>
                             {
                                 AllResults = groups,
                                 ItemsScanned = allFiles.Count,
                                 Note = note,
                                 Subject = terms[i]
                             });
-                            pages[i] = BuildTextPageResponse(groups, selection.Offset(pageSize, groups?.Count ?? 0), pageSize, note, _searchCache.GetId(cacheKey), warning);
+                            pages[i] = BuildTextPageResponse(groups, selection.Offset(pageSize, groups?.Count ?? 0), pageSize, note, _searchCache.GetId(cacheKey, cacheVersion), warning);
                         }
                         else
                         {
-                            _searchCache.Set(cacheKey, solutionDir, new CachedToolResults<SearchResult>
+                            _searchCache.Set(cacheKey, cacheVersion, new CachedToolResults<SearchResult>
                             {
                                 AllResults = term.Results,
                                 ItemsScanned = allFiles.Count,
                                 Note = note,
                                 Subject = terms[i]
                             });
-                            pages[i] = BuildFilePageResponse(term.Results, selection.Offset(pageSize, CountMatches(term.Results)), pageSize, note, _searchCache.GetId(cacheKey), warning);
+                            pages[i] = BuildFilePageResponse(term.Results, selection.Offset(pageSize, CountMatches(term.Results)), pageSize, note, _searchCache.GetId(cacheKey, cacheVersion), warning);
                         }
                     }
                 }
@@ -303,32 +318,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 return Error(grouping, ex.Message);
             }
-        }
-
-        /// <summary>
-        /// Folders of the solution projects whose name, unique name or project file name equals <paramref name="name"/> exactly.
-        /// </summary>
-        private async Task<IReadOnlyList<string>> FindProjectDirectoriesAsync(string name, CancellationToken cancellationToken)
-        {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-
-            var directories = new List<string>();
-            var solution = _vsDependencies.GetDTE()?.Solution;
-            if (solution == null)
-                return directories;
-
-            foreach (var project in ProjectFinder.FindByName(solution, name))
-            {
-                string fullName = ProjectFinder.SafeName(project, ProjectField.FullName);
-                if (string.IsNullOrEmpty(fullName))
-                    continue;
-
-                string directory = Path.GetDirectoryName(fullName);
-                if (!string.IsNullOrEmpty(directory))
-                    directories.Add(directory);
-            }
-
-            return directories;
         }
 
         private static string AppendNote(string note, string addition)

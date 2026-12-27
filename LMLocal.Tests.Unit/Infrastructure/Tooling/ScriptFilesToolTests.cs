@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.Scripts;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -25,7 +26,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         private Guid _sessionId;
         private ScriptsConfigFile _config;
         private Mock<IScriptSandbox> _sandbox;
-        private Mock<IVsDependencies> _vs;
+        private TestWorkspaceContext _workspace;
         private ScriptFiles _tool;
 
         [SetUp]
@@ -51,14 +52,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             configManager.SetupGet(c => c.Current).Returns(() => _config);
             configManager.SetupGet(c => c.ChatFolder).Returns(() => _chat);
 
-            _vs = new Mock<IVsDependencies>();
-            _vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            _vs.Setup(v => v.GetSolutionDirectory()).Returns(() => _solution);
+            _workspace = TestWorkspaceContext.ForSolution(_solution);
 
             var chatPersistence = new Mock<IChatPersistenceService>();
             chatPersistence.SetupGet(c => c.CurrentSessionId).Returns(_sessionId);
 
-            _tool = new ScriptFiles(configManager.Object, _sandbox.Object, _vs.Object, chatPersistence.Object);
+            _tool = new ScriptFiles(configManager.Object, _sandbox.Object, _workspace, chatPersistence.Object);
         }
 
         [TearDown]
@@ -95,7 +94,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             var settings = new Mock<ISettingsManager>();
             settings.SetupGet(s => s.Current).Returns(() => appSettings);
             var tool = new ScriptFiles(
-                Mock.Of<IScriptsConfigManager>(m => m.Current == _config), _sandbox.Object, _vs.Object,
+                Mock.Of<IScriptsConfigManager>(m => m.Current == _config), _sandbox.Object, TestWorkspaceContext.ForSolution(_solution),
                 Mock.Of<IChatPersistenceService>(), settings.Object);
 
             Assert.That(tool.IsAvailable, Is.False);
@@ -186,13 +185,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         [Test]
         public async Task ListScripts_PresetWithoutSolution_IsAnError()
         {
-            _vs.SetupGet(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
             _config.ScriptFolder = ".lmlocal/scripts";
 
             var response = (ScriptFiles.ListResponse)await _tool.ExecuteAsync(Args("action", "list_scripts"));
 
             Assert.That(response.Success, Is.False);
-            Assert.That(response.ErrorMessage, Does.Contain("open the solution"));
+            Assert.That(response.ErrorMessage, Does.Contain("open the solution or folder"));
         }
 
         [Test]
@@ -467,6 +466,90 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
             Assert.That(error, Is.Null);
             Assert.That(folder, Is.EqualTo(Path.Combine(_solution, ".lmlocal", "scripts")));
+        }
+
+        [Test]
+        public void ResolveFolderForWrite_DriveRootIsOpen_StaysInTheDriveRoot()
+        {
+            string drive = Path.GetPathRoot(_root);
+            string preset = "lmlocal-" + Guid.NewGuid().ToString("N");
+
+            InCurrentFolder(_solution, () =>
+            {
+                string folder = ScriptLibrary.ResolveFolderForWrite(preset + "/scripts", drive, out string error);
+
+                Assert.That(error, Is.Null);
+                Assert.That(folder, Is.EqualTo(Path.Combine(drive, preset, "scripts")));
+            });
+        }
+
+        [Test]
+        public void ResolveFolderForWrite_AutoWithADriveRootOpen_StaysInTheDriveRoot()
+        {
+            string drive = Path.GetPathRoot(_root);
+
+            InCurrentFolder(_solution, () =>
+            {
+                string folder = ScriptLibrary.ResolveFolderForWrite("auto", drive, out string error);
+
+                Assert.That(error, Is.Null);
+                Assert.That(ScriptsFolderPresets.AutoFolders.Select(preset => Path.GetFullPath(Path.Combine(drive, preset))), Does.Contain(folder));
+            });
+        }
+
+        [Test]
+        public void ResolveScriptForWrite_FolderIsADriveRoot_StaysInTheDriveRoot()
+        {
+            string drive = Path.GetPathRoot(_root);
+            string name = "lmlocal-" + Guid.NewGuid().ToString("N") + ".cs";
+
+            InCurrentFolder(_solution, () =>
+            {
+                string path = ScriptLibrary.ResolveScriptForWrite(drive, name, out _, out bool exists, out string error);
+
+                Assert.That(error, Is.Null);
+                Assert.That(path, Is.EqualTo(Path.Combine(drive, name)));
+                Assert.That(exists, Is.False);
+            });
+        }
+
+        [Test]
+        public void OpenScript_FolderIsADriveRoot_OpensTheScript()
+        {
+            string drive = Path.GetPathRoot(_root);
+            string script = Path.Combine(_scriptFolder, "a.cs");
+            File.WriteAllText(script, "1");
+
+            InCurrentFolder(_chat, () =>
+            {
+                using (FileStream stream = ScriptLibrary.OpenScript(drive, script.Substring(drive.Length), out _, out string error))
+                    Assert.That(stream, Is.Not.Null, error);
+            });
+        }
+
+        [TestCase(@"D:\a.cs", @"D:\", true)]
+        [TestCase(@"D:\Work\a.cs", @"D:\", true)]
+        [TestCase(@"D:\Work\a.cs", @"D:\Work\", true)]
+        [TestCase(@"D:\Workspace\a.cs", @"D:\Work", false)]
+        [TestCase(@"C:\a.cs", @"D:\", false)]
+        public void IsInside_DriveRootAndFolder(string path, string folder, bool expected)
+        {
+            Assert.That(ScriptLibrary.IsInside(path, folder), Is.EqualTo(expected));
+        }
+
+        /// <summary>"C:" without a separator means the current folder of the drive, so a drive root test needs a current folder below the root.</summary>
+        private static void InCurrentFolder(string folder, Action test)
+        {
+            string current = Environment.CurrentDirectory;
+            Environment.CurrentDirectory = folder;
+            try
+            {
+                test();
+            }
+            finally
+            {
+                Environment.CurrentDirectory = current;
+            }
         }
 
         [Test]

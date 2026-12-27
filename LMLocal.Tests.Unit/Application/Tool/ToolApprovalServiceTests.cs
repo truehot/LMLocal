@@ -24,6 +24,11 @@ namespace LMLocal.Tests.Unit.Application.Tool
         private const string ServerName = "github";
         private const string ArgumentsJson = "{\"title\":\"bug\"}";
 
+        private const string CommandArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\"]}";
+        private const string CommandApprovedArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\"],\"working_directory\":\"D:\\\\Work\\\\MyApp\"}";
+        private const string WatchApprovedArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\",\"--\",\"--watch\"],\"working_directory\":\"D:\\\\Work\\\\MyApp\"}";
+        private const string OtherFolderApprovedArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\"],\"working_directory\":\"D:\\\\Work\\\\MyApp\\\\packages\\\\ui\"}";
+
         private Mock<IToolApprovalRules> _rules;
         private Mock<IToolApprovalJournal> _journal;
         private Mock<IChatPersistenceService> _chatPersistence;
@@ -31,6 +36,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         private ToolApprovalService _service;
         private List<ToolApprovalJournalEntry> _entries;
         private Guid? _chatSessionId;
+        private int _sessionVersion;
 
         [SetUp]
         public void SetUp()
@@ -42,6 +48,8 @@ namespace LMLocal.Tests.Unit.Application.Tool
 
             _chatSessionId = Guid.NewGuid();
             _chatPersistence.Setup(p => p.CurrentSessionId).Returns(() => _chatSessionId);
+            _sessionVersion = 0;
+            _chatPersistence.Setup(p => p.SessionVersion).Returns(() => _sessionVersion);
 
             _entries = new List<ToolApprovalJournalEntry>();
             _journal
@@ -67,7 +75,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
                 .ReturnsAsync(ToolApprovalRequirement.NotRequired());
         }
 
-        private void RequireApproval(string mode = ToolApprovalModes.Ask, bool allowedByConfig = false, string serverName = ServerName)
+        private void RequireApproval(string mode = ToolApprovalModes.Ask, bool allowedByConfig = false, string serverName = ServerName, bool exactCallOnly = false, string journal = ToolApprovalJournals.Mcp)
         {
             _rules
                 .Setup(r => r.GetRequirementAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -77,19 +85,45 @@ namespace LMLocal.Tests.Unit.Application.Tool
                     ServerName = serverName,
                     ToolName = ToolName,
                     Mode = mode,
-                    AllowedByConfig = allowedByConfig
+                    AllowedByConfig = allowedByConfig,
+                    ExactCallOnly = exactCallOnly,
+                    Journal = journal
                 });
+        }
+
+        /// <summary>What the check before the card produces for a script: the code the card shows and the line under it.</summary>
+        private static ToolPreflightResult Script(string code, string note = null)
+        {
+            return new ToolPreflightResult { Code = code, CodeNote = note };
+        }
+
+        /// <summary>What the check before the card produces for a command: the command line, its folder and the arguments it runs with.</summary>
+        private static ToolPreflightResult Command(string code = "npm test", string approvedArgumentsJson = CommandApprovedArgumentsJson)
+        {
+            return new ToolPreflightResult
+            {
+                Code = code,
+                CodeNote = @"Folder: D:\Work\MyApp",
+                ApprovedArgumentsJson = approvedArgumentsJson
+            };
         }
 
         /// <summary>Starts a request and waits until the page would have received its card.</summary>
         private Task<bool> StartCard(CancellationToken ct = default)
+        {
+            return StartCard(null, ct);
+        }
+
+        /// <summary>Starts a request with the result of the check before the card and waits until the page would have received it.</summary>
+        private Task<bool> StartCard(ToolPreflightResult preflight, CancellationToken ct = default)
         {
             var shown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             var request = _service.RequestAsync(
                 CallId,
                 ToolName,
-                ArgumentsJson,
+                preflight == null ? ArgumentsJson : CommandArgumentsJson,
+                preflight,
                 message =>
                 {
                     shown.TrySetResult(true);
@@ -146,9 +180,9 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task InlineCode_JournalKeepsOnlyItsHash()
         {
-            RequireApproval(mode: ToolApprovalModes.Allow);
+            RequireApproval(mode: ToolApprovalModes.Allow, journal: ToolApprovalJournals.Script);
 
-            await _service.RequestAsync(CallId, ToolName, "{\"action\":\"run_and_save\",\"code\":\"abc\",\"args\":[\"abc\"],\"path\":\"x.cs\"}", "abc", "Creates the new file 'x.cs'.", _ => Task.CompletedTask, CancellationToken.None);
+            await _service.RequestAsync(CallId, ToolName, "{\"action\":\"run_and_save\",\"code\":\"abc\",\"args\":[\"abc\"],\"path\":\"x.cs\"}", Script("abc", "Creates the new file 'x.cs'."), _ => Task.CompletedTask, CancellationToken.None);
 
             ToolApprovalJournalEntry entry = _entries.Single();
             Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));
@@ -158,10 +192,10 @@ namespace LMLocal.Tests.Unit.Application.Tool
         [Test]
         public async Task SavedScript_JournalKeepsTheHashOfTheCodeShown()
         {
-            RequireApproval(mode: ToolApprovalModes.Allow);
+            RequireApproval(mode: ToolApprovalModes.Allow, journal: ToolApprovalJournals.Script);
             const string Arguments = "{\"action\":\"run\",\"path\":\"count-errors.cs\"}";
 
-            await _service.RequestAsync(CallId, ToolName, Arguments, "abc", null, _ => Task.CompletedTask, CancellationToken.None);
+            await _service.RequestAsync(CallId, ToolName, Arguments, Script("abc"), _ => Task.CompletedTask, CancellationToken.None);
 
             ToolApprovalJournalEntry entry = _entries.Single();
             Assert.That(entry.CodeSha256, Is.EqualTo(AbcSha256));
@@ -230,6 +264,51 @@ namespace LMLocal.Tests.Unit.Application.Tool
             Assert.That(_entries[1].Decision, Is.EqualTo(ToolApprovalDecisions.SessionAllow));
         }
 
+        [TestCase(ToolApprovalJournals.Mcp, false)]
+        [TestCase(ToolApprovalJournals.Script, false)]
+        [TestCase(ToolApprovalJournals.Command, true)]
+        public async Task SessionDecision_ReturnToTheChatAfterAnother_AsksAgain(string journal, bool exactCallOnly)
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: exactCallOnly, journal: journal);
+
+            Task<bool> first = StartCard(Command());
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await first, Is.True);
+
+            // Another chat was opened and left without a tool call, so the session id is the same again.
+            _sessionVersion += 2;
+
+            Task<bool> second = StartCard(Command());
+            Assert.That(second.IsCompleted, Is.False, "the permission ends when another chat is opened");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await second, Is.False);
+        }
+
+        [Test]
+        public async Task SessionDecision_ChatChangedWhileTheCardWaits_EndsWithThatChat()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask);
+            Guid? firstChat = _chatSessionId;
+
+            Task<bool> first = StartCard();
+            _chatSessionId = Guid.NewGuid();
+            _sessionVersion++;
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await first, Is.True);
+
+            Task<bool> inAnotherChat = StartCard();
+            Assert.That(inAnotherChat.IsCompleted, Is.False, "the answer belongs to the chat of its card");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await inAnotherChat, Is.False);
+
+            _chatSessionId = firstChat;
+            _sessionVersion++;
+            Task<bool> afterReturn = StartCard();
+            Assert.That(afterReturn.IsCompleted, Is.False, "the chat was left, so its permission is gone");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await afterReturn, Is.False);
+        }
+
         [Test]
         public async Task SessionDecision_DoesNotApplyToAnotherChat()
         {
@@ -286,7 +365,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
 
             Assert.That(await request, Is.True);
             Assert.That(_entries.Single().Decision, Is.EqualTo(ToolApprovalDecisions.UserAlways));
-            _rules.Verify(r => r.SetAlwaysAllowAsync(ServerName, ToolName, It.IsAny<CancellationToken>()), Times.Once);
+            _rules.Verify(r => r.SetAlwaysAllowAsync(It.Is<ToolApprovalRequirement>(q => q.ServerName == ServerName && q.ToolName == ToolName), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -294,7 +373,7 @@ namespace LMLocal.Tests.Unit.Application.Tool
         {
             RequireApproval();
             _rules
-                .Setup(r => r.SetAlwaysAllowAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(r => r.SetAlwaysAllowAsync(It.IsAny<ToolApprovalRequirement>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("disk is read-only"));
 
             Task<bool> request = StartCard();
@@ -361,6 +440,181 @@ namespace LMLocal.Tests.Unit.Application.Tool
 
             gate.SetResult(true);
             Assert.That(await request, Is.True);
+        }
+
+        [Test]
+        public async Task ExactCallOnly_SessionAnswer_SilencesTheSameCommand()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            Task<bool> first = StartCard(Command());
+            Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Session), Is.True);
+            Assert.That(await first, Is.True);
+
+            bool second = await _service.RequestAsync(CallId, ToolName, CommandArgumentsJson, Command(), _ => Task.CompletedTask, CancellationToken.None);
+
+            Assert.That(second, Is.True);
+            _attention.Verify(a => a.RequestAttention(), Times.Once, "the same command in the same folder runs without a card");
+            Assert.That(_entries[0].Decision, Is.EqualTo(ToolApprovalDecisions.UserSession));
+            Assert.That(_entries[0].ArgumentsJson, Is.EqualTo(CommandApprovedArgumentsJson), "the journal shows the command with the full path of its folder");
+            Assert.That(_entries[1].Decision, Is.EqualTo(ToolApprovalDecisions.SessionAllow));
+            Assert.That(_entries[1].ArgumentsJson, Is.EqualTo(CommandApprovedArgumentsJson));
+        }
+
+        [TestCase(WatchApprovedArgumentsJson, "npm test -- --watch", TestName = "ExactCallOnly_AnotherArgument_AsksAgain")]
+        [TestCase(OtherFolderApprovedArgumentsJson, "npm test", TestName = "ExactCallOnly_AnotherFolder_AsksAgain")]
+        public async Task ExactCallOnly_AnotherCall_AsksAgain(string approvedArgumentsJson, string code)
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            Task<bool> first = StartCard(Command());
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await first, Is.True);
+
+            Task<bool> second = StartCard(Command(code, approvedArgumentsJson));
+
+            Assert.That(second.IsCompleted, Is.False, "a permission covers one command in one folder only");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await second, Is.False);
+        }
+
+        [Test]
+        public async Task ExactCallOnly_AnotherChat_AsksAgain()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            Task<bool> first = StartCard(Command());
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await first, Is.True);
+
+            _chatSessionId = Guid.NewGuid();
+
+            Task<bool> second = StartCard(Command());
+            Assert.That(second.IsCompleted, Is.False, "the permission of a command belongs to one chat");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await second, Is.False);
+        }
+
+        [Test]
+        public async Task ExactCallOnly_WithoutApprovedArguments_IsAnsweredOnce()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            Task<bool> first = StartCard(Command(approvedArgumentsJson: null));
+            Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Session), Is.True);
+            Assert.That(await first, Is.True);
+
+            Task<bool> second = StartCard(Command(approvedArgumentsJson: null));
+            Assert.That(second.IsCompleted, Is.False, "without the arguments the card fixed there is nothing to remember");
+            Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Deny), Is.True);
+            Assert.That(await second, Is.False);
+
+            Assert.That(_entries[0].Decision, Is.EqualTo(ToolApprovalDecisions.UserOnce));
+            Assert.That(_entries[1].Decision, Is.EqualTo(ToolApprovalDecisions.Denied));
+        }
+
+        [Test]
+        public async Task ExactCallOnly_AlwaysAnswer_CountsAsOneCallAndIsNotStored()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            Task<bool> first = StartCard(Command());
+            Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Always), Is.True);
+            Assert.That(await first, Is.True);
+            _rules.Verify(r => r.SetAlwaysAllowAsync(It.IsAny<ToolApprovalRequirement>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            Task<bool> second = StartCard(Command());
+            Assert.That(second.IsCompleted, Is.False, "a permanent permission never exists for an exact call");
+            Assert.That(_service.Resolve(CallId, ToolApprovalDecision.Deny), Is.True);
+            Assert.That(await second, Is.False);
+            Assert.That(_entries[0].Decision, Is.EqualTo(ToolApprovalDecisions.UserOnce));
+        }
+
+        [Test]
+        public async Task ExactCallOnly_ReachesTheCard()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+
+            SessionToolApprovalMessage card = null;
+            var shown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<bool> request = _service.RequestAsync(CallId, ToolName, CommandArgumentsJson, Command(), message =>
+            {
+                card = message as SessionToolApprovalMessage;
+                shown.TrySetResult(true);
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+
+            Assert.That(shown.Task.Wait(TimeSpan.FromSeconds(5)), Is.True);
+            Assert.That(card, Is.Not.Null);
+            Assert.That(card.ExactCallOnly, Is.True);
+            Assert.That(card.Code, Is.EqualTo("npm test"));
+            Assert.That(card.CodeNote, Is.EqualTo(@"Folder: D:\Work\MyApp"));
+            _service.Resolve(CallId, ToolApprovalDecision.Once);
+            Assert.That(await request, Is.True);
+        }
+
+        [Test]
+        public async Task WithoutExactCallOnly_CardOffersEveryAnswer()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask);
+
+            SessionToolApprovalMessage card = null;
+            var shown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<bool> request = _service.RequestAsync(CallId, ToolName, ArgumentsJson, message =>
+            {
+                card = message as SessionToolApprovalMessage;
+                shown.TrySetResult(true);
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+
+            Assert.That(shown.Task.Wait(TimeSpan.FromSeconds(5)), Is.True);
+            Assert.That(card.ExactCallOnly, Is.False);
+            _service.Resolve(CallId, ToolApprovalDecision.Once);
+            Assert.That(await request, Is.True);
+        }
+
+        [Test]
+        public async Task Script_SessionAnswer_CoversEveryCode()
+        {
+            RequireApproval(mode: ToolApprovalModes.Ask, journal: ToolApprovalJournals.Script);
+
+            Task<bool> first = StartCard(Script("abc"));
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await first, Is.True);
+
+            bool second = await _service.RequestAsync(CallId, ToolName, ArgumentsJson, Script("other"), _ => Task.CompletedTask, CancellationToken.None);
+
+            Assert.That(second, Is.True, "a script permission covers every script, not one code");
+            Assert.That(_entries[1].Decision, Is.EqualTo(ToolApprovalDecisions.SessionAllow));
+        }
+
+        [Test]
+        public async Task SessionAnswer_DoesNotAllowTheSameNamesOfAnotherSource()
+        {
+            RequireApproval(journal: ToolApprovalJournals.Mcp);
+            Task<bool> mcp = StartCard();
+            _service.Resolve(CallId, ToolApprovalDecision.Session);
+            Assert.That(await mcp, Is.True);
+
+            RequireApproval(journal: ToolApprovalJournals.Script);
+            Task<bool> script = StartCard();
+
+            Assert.That(script.IsCompleted, Is.False, "an MCP server with the name of a built-in source does not share its permissions");
+            _service.Resolve(CallId, ToolApprovalDecision.Deny);
+            Assert.That(await script, Is.False);
+        }
+
+        [Test]
+        public async Task CommandWithoutArguments_JournalKeepsTheProgram()
+        {
+            RequireApproval(mode: ToolApprovalModes.Allow, exactCallOnly: true, journal: ToolApprovalJournals.Command);
+            const string ModelArguments = "{\"program\":\"npm\"}";
+
+            await _service.RequestAsync(CallId, ToolName, ModelArguments, new ToolPreflightResult { Code = "npm", CodeNote = @"Folder: D:\Work\MyApp" }, _ => Task.CompletedTask, CancellationToken.None);
+
+            ToolApprovalJournalEntry entry = _entries.Single();
+            Assert.That(entry.ArgumentsJson, Is.EqualTo(ModelArguments), "only a script drops the string the card showed; the program of a command stays");
+            Assert.That(entry.CodeSha256, Is.EqualTo(ToolApprovalService.Sha256Hex("npm")));
         }
     }
 }

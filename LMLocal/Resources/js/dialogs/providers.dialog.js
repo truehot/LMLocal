@@ -1,8 +1,10 @@
 import { Icons, UIText } from '@app/constants/app.globals.js';
 import { fillBaseUrlSuggestions, loadBaseUrlSuggestions, resolveBaseUrlOnTypeChange } from '@app/lib/base-url-suggestions.js';
+import { getNextProfileId, suggestProfileName } from '@app/lib/new.profile.js';
 import { createCallback } from '@app/lib/callback.js';
 import toast from '@app/lib/toast.js';
 import { buildTestFailureMessage } from '@app/lib/test-connection.message.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 import settingsStore from '@app/store/settings.store.js';
 
 const DEPRECATED_PROVIDER_TYPES = new Set(['githubmodelsazure']);
@@ -17,6 +19,7 @@ export class ProvidersDialog {
         this._providerTypes = [];
         this._defaultProviders = [];
         this._activeProviderId = null;
+        this._lastId = 0;
         this._baseUrlSuggestions = null;
         this._prevProviderType = null;
         this._toggleHandler = null;
@@ -37,6 +40,8 @@ export class ProvidersDialog {
         this._sortAsc = null;
         this._filterInputHandler = null;
         this._sortClickHandler = null;
+        this._editingProvider = null;
+        this._formOriginalType = null;
     }
 
     _getDialog() {
@@ -171,6 +176,7 @@ export class ProvidersDialog {
         this._providers = [];
         this._providerTypes = [];
         this._defaultProviders = [];
+        this._lastId = 0;
         this._baseUrlSuggestions = null;
         this._prevProviderType = null;
         this._toggleHandler = null;
@@ -181,57 +187,37 @@ export class ProvidersDialog {
         this._typeChangeHandler = null;
         this._filterInputHandler = null;
         this._sortClickHandler = null;
+        this._editingProvider = null;
+        this._formOriginalType = null;
         this.el = null;
         this._filterText = '';
         this._sortAsc = null;
     }
 
+    // A new profile starts at 100: lower IDs were handed out before and may already belong to a built-in profile.
     _getNextId() {
-        const activeId = this._activeProviderId != null ? (Number(this._activeProviderId) || 0) : 0;
-        const maxId = this._providers.reduce((max, p) => Math.max(max, p.id || p.Id || 0), activeId);
-        return maxId + 1;
+        return getNextProfileId(this._lastId);
+    }
+
+    // Removed profiles stay counted: autocompletions and model settings may still refer to their IDs.
+    _rememberIds(ids) {
+        this._lastId = ids.reduce((max, id) => Math.max(max, Number(id) || 0), this._lastId);
+    }
+
+    _collidesWithDefault(id, type) {
+        const wantedType = String(type || '').toLowerCase();
+        return this._defaultProviders.some(p => p && p.id === id
+            && String(p.providerType || '').toLowerCase() === wantedType);
     }
 
     _suggestProfileName(typeKey, baseUrl) {
-        const typeName = this._getDisplayName(typeKey).replace(/\s*\((?:local|cloud)\)$/i, '');
-        const isLocal = this._isLocalBaseUrl(baseUrl);
-        return isLocal === null ? typeName : `${typeName} (${isLocal ? 'local' : 'cloud'})`;
-    }
-
-    // True for localhost, loopback, private-network, link-local and machine-name hosts, false for any other host, null when the URL cannot be parsed.
-    _isLocalBaseUrl(url) {
-        const raw = (url || '').trim();
-        if (raw === '') return null;
-
-        let host;
-        try {
-            host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-        } catch {
-            return null;
-        }
-        if (host === '') return null;
-
-        if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-        if (host === '::1' || host === '0.0.0.0') return true;
-
-        const ipv4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
-        if (ipv4) {
-            const first = Number(ipv4[1]);
-            const second = Number(ipv4[2]);
-            return first === 127
-                || first === 10
-                || (first === 192 && second === 168)
-                || (first === 172 && second >= 16 && second <= 31)
-                || (first === 169 && second === 254);
-        }
-
-        if (host.includes(':')) {
-            const group = parseInt(host.split(':')[0], 16);
-            if (Number.isNaN(group)) return false;
-            return (group & 0xfe00) === 0xfc00 || (group & 0xffc0) === 0xfe80;
-        }
-
-        return !host.includes('.');
+        return suggestProfileName({
+            typeKey,
+            typeName: this._getDisplayName(typeKey),
+            baseUrl,
+            suggestions: this._baseUrlSuggestions,
+            takenNames: this._providers.map(p => p && p.name),
+        });
     }
 
     _updateApiKeyHint() {
@@ -370,6 +356,9 @@ export class ProvidersDialog {
         if (formActions) formActions.classList.remove('hidden');
 
         this._fillTypeSelect(typeSelect, { includeDeprecated: provider != null });
+
+        this._editingProvider = provider;
+        this._formOriginalType = provider ? (provider.providerType || 'openai') : null;
 
         if (provider) {
             idInput.value = provider.id || '';
@@ -527,11 +516,13 @@ export class ProvidersDialog {
                 this._providerTypes = config.providerTypes || [];
                 this._defaultProviders = config.defaultProviders || [];
                 this._activeProviderId = config.ProviderId ?? null;
+                this._rememberIds([config.lastId]);
             } else if (result && result.providers) {
                 this._providers = result.providers;
                 this._providerTypes = result.providerTypes || [];
                 this._defaultProviders = result.defaultProviders || [];
                 this._activeProviderId = result.ProviderId ?? null;
+                this._rememberIds([result.lastId]);
             } else {
                 this._providers = [];
                 this._providerTypes = [];
@@ -543,6 +534,8 @@ export class ProvidersDialog {
             this._providerTypes = [];
             this._defaultProviders = [];
         }
+
+        this._rememberIds([this._activeProviderId, ...this._providers.map(p => p.id || p.Id)]);
 
         this._baseUrlSuggestions = await loadBaseUrlSuggestions();
 
@@ -572,11 +565,17 @@ export class ProvidersDialog {
                 return;
             }
 
-            const existing = this._providers.find(p => {
-                if (p.providerType !== activeType) return false;
-                if (activeProviderId != null) return (p.id ?? p.Id ?? null) === activeProviderId;
-                return (p.customBaseUrl || '') === activeUrl && (!p.customApiKey || p.customApiKey === activeKey);
-            });
+            const active = activeProviderId != null
+                ? providerResolver.find([...this._defaultProviders, ...this._providers], {
+                    type: activeType,
+                    id: activeProviderId,
+                    baseUrl: activeUrl,
+                    apiKey: activeKey
+                })
+                : this._providers.find(p => p.providerType === activeType
+                    && (p.customBaseUrl || '') === activeUrl
+                    && (!p.customApiKey || p.customApiKey === activeKey));
+            const existing = this._providers.includes(active) ? active : null;
 
             if (existing) {
                 this._showForm(existing);
@@ -696,7 +695,7 @@ export class ProvidersDialog {
 
             this._confirmHandler = async () => {
                 try {
-                    const config = { providers: this._providers };
+                    const config = { providers: this._providers, lastId: this._lastId };
                     const result = await this.onSave.emitResult(config);
                     if (!this.el) return;
                     if (!(result && result.success)) {
@@ -743,23 +742,32 @@ export class ProvidersDialog {
 
                     this._showHeadersError(null);
 
-                    const idValue = parseInt(idInput.value, 10) || this._getNextId();
+                    const newType = typeSelect.value;
+                    let idValue = parseInt(idInput.value, 10) || this._getNextId();
+
+                    if ((!this._formOriginalType || this._formOriginalType !== newType) && this._collidesWithDefault(idValue, newType)) {
+                        idValue = this._getNextId();
+                    }
 
                     const newProvider = {
                         id: idValue,
                         name: nameInput.value.trim(),
-                        providerType: typeSelect.value,
+                        providerType: newType,
                         customBaseUrl: urlInput.value.trim(),
                         customApiKey: keyInput.value ? keyInput.value.trim() : '',
                         headers: parsedHeaders.headers
                     };
 
-                    const existingIndex = this._providers.findIndex(p => (p.id === idValue || p.Id === idValue));
+                    const editedIndex = this._editingProvider ? this._providers.indexOf(this._editingProvider) : -1;
+                    const existingIndex = editedIndex >= 0
+                        ? editedIndex
+                        : this._providers.findIndex(p => (p.id === idValue || p.Id === idValue));
                     if (existingIndex >= 0) {
                         this._providers[existingIndex] = newProvider;
                     } else {
                         this._providers.push(newProvider);
                     }
+                    this._rememberIds([idValue]);
 
                     if (!this._matchesFilter(newProvider)) {
                         this._filterText = '';

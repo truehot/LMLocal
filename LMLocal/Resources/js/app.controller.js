@@ -398,11 +398,17 @@ class AppController {
                     return true;
                 case 'scripts-settings':
                     const scriptsDialog = new ScriptsSettingsDialog();
-                    scriptsDialog.onLoad.on(async () => await appDataService.getScriptsConfigAsync());
+                    scriptsDialog.onLoad.on(async () => {
+                        const providersPromise = appDataService.getProvidersForAutocompletionsAsync().catch(() => []);
+                        const config = await appDataService.getScriptsConfigAsync();
+                        const providers = await providersPromise;
+                        return { ...(config || {}), Providers: providers };
+                    });
                     scriptsDialog.onSave.on(async (state) => await appDataService.updateScriptsConfigAsync(state));
                     scriptsDialog.onBrowseFolder.on(async (currentPath) => await appDataService.browseScriptsFolderAsync(currentPath));
                     scriptsDialog.onCheck.on(async () => await appDataService.checkScriptsSandboxAsync());
                     scriptsDialog.onListScripts.on(async (folder) => await appDataService.listScriptsAsync(folder));
+                    scriptsDialog.onListModels.on(async (payload) => await appDataService.listScriptsModelsAsync(payload));
                     scriptsDialog.onReset.on(async () => await appDataService.resetScriptsSandboxAsync());
                     menuComponent.hideMenu();
                     await scriptsDialog.show();

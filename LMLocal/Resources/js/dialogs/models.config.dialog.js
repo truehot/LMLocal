@@ -1,6 +1,7 @@
 ﻿import { UIText } from '@app/constants/app.globals.js';
 import { createCallback } from '@app/lib/callback.js';
 import { populateProviderSelect } from '@app/lib/populate-provider.select.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 import { formatTokens } from '@app/lib/formatting.js';
 import toast from '@app/lib/toast.js';
 import modelStore from '@app/store/model.store.js';
@@ -182,9 +183,7 @@ export class ModelsConfigDialog {
         const providerId = model.providerId ?? model.ProviderId;
         const list = Array.isArray(this._providers) ? this._providers : [];
 
-        const exact = providerId !== undefined && providerId !== null
-            ? list.find(p => p && p.providerType === type && p.id === providerId)
-            : null;
+        const exact = providerResolver.find(list, { type, id: providerId });
         const byType = exact || list.find(p => p && p.providerType === type);
 
         return byType?.name || type;

@@ -23,9 +23,10 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             _config = config ?? throw new ArgumentNullException(nameof(config));
         }
 
+        /// <summary>The name is compared without case, as the tool router does, so no spelling of it skips the card.</summary>
         public async Task<ToolApprovalRequirement> GetRequirementAsync(string toolName, CancellationToken cancellationToken = default)
         {
-            if (!string.Equals(toolName, RunCSharpScript.Name, StringComparison.Ordinal))
+            if (!string.Equals(toolName, RunCSharpScript.Name, StringComparison.OrdinalIgnoreCase))
                 return ToolApprovalRequirement.NotRequired();
 
             ScriptsConfigFile config = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
@@ -41,7 +42,7 @@ namespace LMLocal.Infrastructure.Tooling.Scripts
             };
         }
 
-        public Task SetAlwaysAllowAsync(string serverName, string toolName, CancellationToken cancellationToken = default)
+        public Task SetAlwaysAllowAsync(ToolApprovalRequirement requirement, CancellationToken cancellationToken = default)
         {
             return _config.SetApprovalModeAsync(ToolApprovalModes.Allow, cancellationToken);
         }

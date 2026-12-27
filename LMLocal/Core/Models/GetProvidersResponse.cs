@@ -22,6 +22,12 @@ namespace LMLocal.Core.Models
         public List<CustomProvider> Providers { get; set; } = new List<CustomProvider>();
 
         /// <summary>
+        /// Highest profile ID ever given out.
+        /// </summary>
+        [JsonProperty("lastId")]
+        public int LastId { get; set; }
+
+        /// <summary>
         /// All known provider type keys with human-readable display names for the UI dropdown.
         /// Derived from the set of built-in providers; display names come from provider metadata.
         /// </summary>

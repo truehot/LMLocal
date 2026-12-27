@@ -677,7 +677,7 @@ public class SettingsTests : AppTestBase
         var description = Page.Locator("#settings-dialog label:has(input[data-setting='AutoLoadLastHistory']) .checkbox-description");
 
         await Expect(description).ToHaveTextAsync(
-            "Automatically restores the most recent conversation of the open solution from saved history (excluding tool execution steps).");
+            "Automatically restores the most recent conversation of the open solution or folder from saved history (excluding tool execution steps).");
     }
 
     [Test]

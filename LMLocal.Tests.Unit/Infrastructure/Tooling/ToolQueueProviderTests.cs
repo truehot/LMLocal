@@ -8,6 +8,7 @@ using LMLocal.Infrastructure.SubAgents;
 using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
 using LMLocal.Infrastructure.Tooling.Mcp.Abstractions;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -21,6 +22,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         private Mock<IMcpToolManager> _mcpToolManagerMock;
         private Mock<ISubAgentsCatalog> _catalogMock;
         private Mock<ISubAgentsParallelPolicy> _parallelPolicyMock;
+        private TestWorkspaceContext _workspace;
         private ToolQueueProvider _provider;
 
         private static SubAgentsConfig Config(params SubAgentDefinition[] agents)
@@ -57,12 +59,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
                 .Returns(new List<ToolDefinition>().AsReadOnly());
 
+            _workspace = TestWorkspaceContext.ForSolution(@"C:\Work\Solution");
+
             _provider = new ToolQueueProvider(
                 _settingsManagerMock.Object,
                 _builtInMock.Object,
                 _mcpToolManagerMock.Object,
                 _catalogMock.Object,
-                _parallelPolicyMock.Object);
+                _parallelPolicyMock.Object,
+                _workspace);
         }
 
         private void SetBuiltIn(params ToolDefinition[] tools)
@@ -76,6 +81,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                 // Agent visibility resolves allowed names against the built-in registry (mode-independent),
                 // so every registered tool must answer ToolExists=true even when mode filtering drops it.
                 _builtInMock.Setup(b => b.ToolExists(t.Name)).Returns(true);
+
+                // A tool that works in the open workspace is shown without its unsupported ones; the workspace rule has its own tests.
+                _builtInMock.Setup(b => b.IsSupportedInWorkspace(t.Name)).Returns(true);
             }
         }
 
@@ -87,6 +95,16 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         // =====================================================================
         // GetMainQueue
         // =====================================================================
+
+        [Test]
+        public void GetMainQueue_WithoutWriteMode_HidesRunCommand()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "run_command" });
+            _builtInMock.Setup(b => b.GetToolAccessLevel("run_command"))
+                .Returns(ToolAccessLevel.FullAccess);
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Does.Not.Contain("run_command"));
+        }
 
         [Test]
         public void GetMainQueue_WhenSubAgentsDisabled_IncludesBuiltInAndMcp()
@@ -260,6 +278,58 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public void GetMainQueue_WhenAiToolsDisabled_KeepsMcpTools()
+        {
+            _settingsManagerMock.SetupGet(s => s.Current)
+                .Returns(new AppSettings { EnableAiTools = false, EnableSubAgents = false });
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" });
+            _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "mcp_tool" } }.AsReadOnly());
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EqualTo(new[] { "mcp_tool" }));
+        }
+
+        [Test]
+        public void GetMainQueue_BuiltInAndMcpToolOfOneServerName_AreBothOffered()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "run_command" });
+            _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "mcp__github__run_command" } }.AsReadOnly());
+
+            var names = _provider.GetMainQueue().Definitions.Select(d => d.Name);
+
+            Assert.That(names, Is.EquivalentTo(new[] { "run_command", "mcp__github__run_command" }),
+                "the server prefix keeps the MCP tool out of the way of the built-in one");
+        }
+
+        [Test]
+        public void GetMainQueue_WhenAServerConnectsLater_AddsItsTools()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" });
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EqualTo(new[] { "read_file_lines" }));
+
+            _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "mcp_tool" } }.AsReadOnly());
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EquivalentTo(new[] { "read_file_lines", "mcp_tool" }));
+        }
+
+        [Test]
+        public void GetMainQueue_WhenAServerChangesAToolAndKeepsItsName_OffersTheNewDefinition()
+        {
+            SetBuiltIn();
+            _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "mcp__docs__search", Description = "old" } }.AsReadOnly());
+            ToolQueue before = _provider.GetMainQueue();
+            Assert.That(_provider.GetMainQueue(), Is.SameAs(before), "nothing changed, so the queue is kept");
+
+            _mcpToolManagerMock.Setup(m => m.GetMcpToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "mcp__docs__search", Description = "new" } }.AsReadOnly());
+
+            Assert.That(_provider.GetMainQueue().Definitions.Single().Description, Is.EqualTo("new"));
+        }
+
+        [Test]
         public void GetMainQueue_CachesUntilSnapshotChanges()
         {
             var config1 = Config(Agent("reasoner", new List<string>()));
@@ -396,6 +466,116 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             };
 
             Assert.That(_provider.GetSubAgentQueue(request).Definitions, Is.Empty);
+        }
+
+        [Test]
+        public void GetSubAgentQueue_RunCommandRequiresConfirmation_IsNotGiven()
+        {
+            _settingsManagerMock.SetupGet(s => s.Current)
+                .Returns(new AppSettings { EnableAiTools = true, EnableSubAgents = true, EnableAiWriteTools = true, EnableRunCommand = true });
+            SetBuiltIn(new ToolDefinition { Name = "run_command" });
+            _builtInMock.Setup(b => b.GetToolAccessLevel("run_command"))
+                .Returns(ToolAccessLevel.FullAccess);
+            _builtInMock.Setup(b => b.RequiresConfirmation("run_command"))
+                .Returns(true);
+
+            var request = new SubAgentRunRequest
+            {
+                AgentName = "runner",
+                AllowedTools = new List<string> { "run_command" }
+            };
+
+            Assert.That(_provider.GetSubAgentQueue(request).Definitions, Is.Empty);
+        }
+
+        // =====================================================================
+        // Workspace rule
+        // =====================================================================
+
+        [Test]
+        public void GetMainQueue_AgentWithAToolOfAnotherWorkspace_StaysVisible()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" }, new ToolDefinition { Name = "get_symbol_info" });
+            _builtInMock.Setup(b => b.IsSupportedInWorkspace("get_symbol_info")).Returns(false);
+            SetSnapshot(Config(Agent("explorer", new List<string> { "read_file_lines", "get_symbol_info" })));
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EquivalentTo(new[] { "explorer" }),
+                "the agent works without the tool that is not available in this workspace");
+        }
+
+        [Test]
+        public void GetMainQueue_AgentWithoutAnyToolOfThisWorkspace_IsHidden()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "get_symbol_info" });
+            _builtInMock.Setup(b => b.IsSupportedInWorkspace("get_symbol_info")).Returns(false);
+            SetSnapshot(Config(Agent("inspector", new List<string> { "get_symbol_info" })));
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Does.Not.Contain("inspector"),
+                "an agent with no tool that works here is not offered at all");
+        }
+
+        [Test]
+        public void GetMainQueue_AgentWithAToolSwitchedOffByTheMode_IsStillHidden()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "write_file" });
+            _builtInMock.Setup(b => b.GetToolAccessLevel("write_file")).Returns(ToolAccessLevel.FullAccess);
+            SetSnapshot(Config(Agent("writer", new List<string> { "write_file" })));
+
+            Assert.That(_provider.GetMainQueue().Definitions, Is.Empty, "a tool hidden by the write mode is not the same as a tool of another workspace");
+        }
+
+        [Test]
+        public void GetMainQueue_AfterTheWorkspaceChanges_ReturnsTheToolsOfTheNewWorkspace()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" }, new ToolDefinition { Name = "get_symbol_info" });
+            SetSnapshot(Config(Agent("explorer", new List<string> { "read_file_lines" })));
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Does.Contain("get_symbol_info"));
+
+            _builtInMock.Setup(b => b.IsSupportedInWorkspace("get_symbol_info")).Returns(false);
+            _builtInMock.Setup(b => b.GetAllToolDefinitions())
+                .Returns(new List<ToolDefinition> { new ToolDefinition { Name = "read_file_lines" } }.AsReadOnly());
+
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EquivalentTo(new[] { "explorer" }));
+        }
+
+        [Test]
+        public void GetMainQueue_WhenOnlyTheReasonOfAMissingToolChanges_RebuildsTheAgents()
+        {
+            // get_symbol_info is switched off by the user, so the list of available tools is the same in a folder and in a solution.
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" });
+            _builtInMock.Setup(b => b.ToolExists("get_symbol_info")).Returns(true);
+            _builtInMock.Setup(b => b.IsSupportedInWorkspace("get_symbol_info")).Returns(() => _workspace.Current.Kind == WorkspaceKind.Solution);
+            SetSnapshot(Config(Agent("explorer", new List<string> { "read_file_lines", "get_symbol_info" })));
+
+            _workspace.Set(WorkspaceInfo.Folder(@"C:\Work\Folder"));
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EquivalentTo(new[] { "explorer" }));
+
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\Work\Solution", @"C:\Work\Solution\Solution.sln"));
+            Assert.That(_provider.GetMainQueue().Definitions.Select(d => d.Name), Is.EquivalentTo(new[] { "read_file_lines" }));
+        }
+
+        [Test]
+        public void GetMainQueue_WhenTheWorkspaceChangesWhileTheQueueIsBuilt_DoesNotKeepIt()
+        {
+            SetBuiltIn(new ToolDefinition { Name = "read_file_lines" });
+            SetSnapshot(Config(Agent("explorer", new List<string> { "read_file_lines" })));
+
+            WorkspaceInfo solution = _workspace.Current;
+            bool change = true;
+            _builtInMock.Setup(b => b.IsSupportedInWorkspace("read_file_lines")).Returns(() =>
+            {
+                if (change)
+                    _workspace.Set(WorkspaceInfo.Folder(@"C:\Work\Folder"));
+                return true;
+            });
+
+            ToolQueue mixed = _provider.GetMainQueue();
+
+            change = false;
+            _workspace.Set(solution);
+
+            Assert.That(_provider.GetMainQueue(), Is.Not.SameAs(mixed));
         }
     }
 }

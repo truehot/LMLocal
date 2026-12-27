@@ -83,8 +83,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
             try
             {
-                string fullBase = Path.GetFullPath(basePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string fullFile = Path.GetFullPath(absolutePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string fullBase = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(basePath));
+                string fullFile = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(absolutePath));
 
                 string baseRoot = Path.GetPathRoot(fullBase);
                 string fileRoot = Path.GetPathRoot(fullFile);

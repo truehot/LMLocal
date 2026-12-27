@@ -381,7 +381,7 @@ line six - foxtrot";
                 "Perform three independent searches and report all three results in one report:\n"
                 + "1. Search only in project LMLocal: where is the class SearchResultRecorder declared? Report file:line with the declaration line text.\n"
                 + "2. Search only in project LMLocal: which places call SearchResultRecorder.TryRecord? Report file:line with the matched line text for every call site.\n"
-                + $"3. Search the entire solution, including test projects, for the literal text bench-{guid}-q3. Report every hit with file:line and the matched line text, or state clearly that there are none.",
+                + $"3. Search the entire workspace, including test projects, for the literal text bench-{guid}-q3. Report every hit with file:line and the matched line text, or state clearly that there are none.",
                 a109Decl + ":" + LineOf(a109Decl, a109DeclText) + ": `" + a109DeclText + "`",
                 a109Call + ":" + LineOf(a109Call, a109CallText) + ": `" + a109CallText + "`",
 
@@ -1527,7 +1527,7 @@ line six - foxtrot";
             {
                 var obj = JObject.Parse(json);
                 return obj["success"]?.Value<bool>() == true
-                    && !string.IsNullOrWhiteSpace((string)obj["solution_name"]);
+                    && !string.IsNullOrWhiteSpace((string)obj["name"]);
             }
             catch (Exception)
             {

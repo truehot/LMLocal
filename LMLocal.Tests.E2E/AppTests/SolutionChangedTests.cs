@@ -1,9 +1,6 @@
 namespace LMLocal.Tests.E2E.AppTests;
 
-/// <summary>
-/// Opening or closing a solution stops the running answer and keeps the chat on screen unless the host says the chat
-/// does not stay; only then is it replaced with the last conversation of the opened solution.
-/// </summary>
+/// <summary>Opening or closing a solution stops a running answer only when the chat is replaced or write tools are enabled; the chat stays on screen unless the host says it does not stay, and only then is it replaced with the last conversation of the opened solution.</summary>
 [TestFixture]
 public partial class SolutionChangedTests : AppTestBase
 {
@@ -173,6 +170,132 @@ public partial class SolutionChangedTests : AppTestBase
     public async Task SolutionClosedDuringAnAnswer_StopsIt_AndKeepsTheChat()
     {
         await StartWithRestoredSessionAsync();
+        await Page.EvaluateAsync("window.__writeTools = true");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering", new() { Timeout = 3000 });
+
+        await EmitSolutionChangedAsync(opened: false);
+
+        await Page.WaitForFunctionAsync("() => window.__stopCalls === 1", null, new() { Timeout = 3000 });
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
+        await Task.Delay(300);
+
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("restored response");
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("Hello");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.Null, "the chat is kept on screen");
+            Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
+    public async Task SolutionClosedDuringAnAnswer_WithReadOnlyTools_LetsItFinish()
+    {
+        await StartWithRestoredSessionAsync();
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering", new() { Timeout = 3000 });
+
+        await EmitSolutionChangedAsync(opened: false);
+        await Task.Delay(300);
+
+        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "read-only tools cannot change files of a solution that opens later");
+
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 5000 });
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.Null, "the chat is kept on screen");
+            Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
+    public async Task SolutionOpenedDuringAnAnswer_WhenTheChatStays_LetsItFinish()
+    {
+        await StartWithRestoredSessionAsync();
+        await Page.EvaluateAsync("window.__keepsChat = true");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering", new() { Timeout = 3000 });
+
+        await EmitSolutionChangedAsync(opened: true);
+        await Task.Delay(300);
+
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 5000 });
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "the chat stays and read-only tools cannot change files of the opened solution");
+            Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.Null, "the chat belongs to the opened solution");
+            Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1), "the chat on screen is kept, so no other one is loaded");
+        }
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
+    public async Task SolutionOpenedDuringAnAnswer_WithWriteTools_StopsIt_AndKeepsTheChat()
+    {
+        await StartWithRestoredSessionAsync();
+        await Page.EvaluateAsync("() => { window.__keepsChat = true; window.__writeTools = true; }");
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering", new() { Timeout = 3000 });
+
+        await EmitSolutionChangedAsync(opened: true);
+
+        await Page.WaitForFunctionAsync("() => window.__stopCalls === 1", null, new() { Timeout = 3000 });
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
+        await Task.Delay(300);
+
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("restored response");
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("Hello");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.Null, "the chat belongs to the opened solution");
+            Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
+    public async Task AnotherSolutionOpenedDuringAnAnswer_StopsItOnlyWhenTheChatIsReplaced()
+    {
+        await StartWithRestoredSessionAsync();
+
+        await Page.Locator("#userInput").FillAsync("Hello");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering", new() { Timeout = 3000 });
+
+        await EmitSolutionChangedAsync(opened: false);
+        await Task.Delay(300);
+
+        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "closing opens no solution whose files the answer could change");
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
+
+        await EmitSolutionChangedAsync(opened: true);
+
+        await Page.WaitForFunctionAsync("() => window.__stopCalls === 1", null, new() { Timeout = 3000 });
+        await Page.WaitForFunctionAsync("() => window.__lastSessionCalls === 2", null, new() { Timeout = 5000 });
+        await Expect(Page.Locator("#chat-container > *")).ToHaveCountAsync(2, new() { Timeout = 3000 });
+        await Expect(Page.Locator("#chat-container")).Not.ToContainTextAsync("still answering");
+        Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.EqualTo("none"));
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
+    public async Task SolutionClosedDuringAnAnswer_WhenTheSettingsCannotBeRead_StopsIt()
+    {
+        await StartWithRestoredSessionAsync();
+        await Page.EvaluateAsync("window.__settingsFail = true");
 
         await Page.Locator("#userInput").FillAsync("Hello");
         await Page.Locator("#mainBtn").ClickAsync();

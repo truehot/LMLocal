@@ -99,7 +99,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                     string relativePath = GetRelativePath(solutionDirectory, projectFilePath);
                     (string language, string framework, bool isNativeTest) = ProjectMetadataProvider.GetMetadata(projectFilePath);
                     int fileCount = CountSourceFilesInProject(projectHierarchy, language);
-                    bool isTest = IsTestProject(projectName, isNativeTest);
+                    bool isTest = TestProjectDetector.IsTestProject(projectName, isNativeTest);
 
                     projectsList.Add(new ProjectInfo(projectName, language, relativePath, fileCount, isTest, framework));
                     totalFilesCount += fileCount;
@@ -278,20 +278,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 }
             }
             return false;
-        }
-
-        /// <summary>
-        /// Determines if a project is a test project.
-        /// </summary>
-        internal static bool IsTestProject(string projectName, bool isNativeTestProject)
-        {
-            if (isNativeTestProject)
-                return true;
-
-            if (string.IsNullOrEmpty(projectName))
-                return false;
-
-            return projectName.IndexOf("test", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>

@@ -11,13 +11,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
     /// <summary>One recorded call of the fake runner.</summary>
     internal sealed class PythonInvocation
     {
-        public PythonInvocation(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null)
+        public PythonInvocation(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null, IReadOnlyDictionary<string, string> environmentVariables = null)
         {
             ExecutablePath = executablePath;
             Arguments = new List<string>(arguments);
             WorkingDirectory = workingDirectory;
             StandardInput = standardInput;
             RemovedVariables = removedVariables == null ? new List<string>() : new List<string>(removedVariables);
+            EnvironmentVariables = new Dictionary<string, string>();
+            if (environmentVariables != null)
+            {
+                foreach (var variable in environmentVariables)
+                    EnvironmentVariables[variable.Key] = variable.Value;
+            }
         }
 
         public string ExecutablePath { get; }
@@ -30,6 +36,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
         /// <summary>Variables the run was asked to remove from its environment.</summary>
         public List<string> RemovedVariables { get; }
+
+        /// <summary>Variables the run was asked to add or replace.</summary>
+        public Dictionary<string, string> EnvironmentVariables { get; }
 
         public string ArgumentLine => string.Join(" ", Arguments);
     }
@@ -61,9 +70,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
-            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars)
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars,
+            IReadOnlyDictionary<string, string> environmentVariables = null)
         {
-            return Task.FromResult(Record(executablePath, arguments, workingDirectory, null));
+            return Task.FromResult(Record(executablePath, arguments, workingDirectory, null, null, environmentVariables));
         }
 
         public ToolProcessResult RunSync(
@@ -89,9 +99,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
             return Record(executablePath, arguments, workingDirectory, standardInput, removedVariables);
         }
 
-        private ToolProcessResult Record(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null)
+        private ToolProcessResult Record(string executablePath, IReadOnlyList<string> arguments, string workingDirectory, string standardInput, IReadOnlyList<string> removedVariables = null, IReadOnlyDictionary<string, string> environmentVariables = null)
         {
-            var invocation = new PythonInvocation(executablePath, arguments, workingDirectory, standardInput, removedVariables);
+            var invocation = new PythonInvocation(executablePath, arguments, workingDirectory, standardInput, removedVariables, environmentVariables);
             Invocations.Add(invocation);
 
             if (Handler == null)

@@ -1,19 +1,22 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 {
     internal interface ISearchResultCache
     {
-        bool TryGet<T>(string cacheKey, string solutionDirectory, out CachedToolResults<T> result) where T : class;
-        void Set<T>(string cacheKey, string solutionDirectory, CachedToolResults<T> result) where T : class;
+        /// <summary>Grows on every <see cref="Clear"/>: an entry written under an older number is neither stored nor found.</summary>
+        int Version { get; }
+
+        bool TryGet<T>(string cacheKey, int version, out CachedToolResults<T> result) where T : class;
+        void Set<T>(string cacheKey, int version, CachedToolResults<T> result) where T : class;
 
         /// <summary>
         /// The id of the entry stored under <paramref name="cacheKey"/> ("r7"): the first part of a cursor page_token.
         /// </summary>
-        string GetId(string cacheKey);
+        string GetId(string cacheKey, int version);
 
         /// <summary>
         /// Finds an entry by its id.
@@ -29,41 +32,78 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         // of another result.
         private static long _counter = new Random().Next(100, 900);
 
-        private readonly ConcurrentDictionary<string, object> _cache = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, string> _idByKey = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, object> _byId = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        // One lock for the three dictionaries: the version check and the write that follows it must be a single action, otherwise an entry
+        // of a workspace that was just closed stays in the cache. Searching itself runs outside the lock.
+        private readonly object _sync = new object();
+        private readonly Dictionary<string, object> _cache = new Dictionary<string, object>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _idByKey = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, object> _byId = new Dictionary<string, object>(StringComparer.Ordinal);
+        private int _version;
 
-        public bool TryGet<T>(string cacheKey, string solutionDirectory, out CachedToolResults<T> result) where T : class
+        public int Version
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _version;
+                }
+            }
+        }
+
+        public bool TryGet<T>(string cacheKey, int version, out CachedToolResults<T> result) where T : class
         {
             result = null;
             if (string.IsNullOrEmpty(cacheKey))
                 return false;
 
-            if (_cache.TryGetValue(cacheKey, out var cached))
+            lock (_sync)
             {
+                if (version != _version)
+                    return false;
+
+                if (!_cache.TryGetValue(cacheKey, out object cached))
+                    return false;
+
                 result = cached as CachedToolResults<T>;
                 return result != null;
             }
-
-            return false;
         }
 
-        public void Set<T>(string cacheKey, string solutionDirectory, CachedToolResults<T> result) where T : class
+        public void Set<T>(string cacheKey, int version, CachedToolResults<T> result) where T : class
         {
             if (string.IsNullOrEmpty(cacheKey) || result == null)
                 return;
 
-            _cache[cacheKey] = result;
-            string id = _idByKey.GetOrAdd(cacheKey, _ => "r" + Interlocked.Increment(ref _counter).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            _byId[id] = result;
+            lock (_sync)
+            {
+                if (version != _version)
+                    return;
+
+                _cache[cacheKey] = result;
+
+                if (!_idByKey.TryGetValue(cacheKey, out string id))
+                {
+                    id = "r" + Interlocked.Increment(ref _counter).ToString(CultureInfo.InvariantCulture);
+                    _idByKey[cacheKey] = id;
+                }
+
+                _byId[id] = result;
+            }
         }
 
-        public string GetId(string cacheKey)
+        public string GetId(string cacheKey, int version)
         {
             if (string.IsNullOrEmpty(cacheKey))
                 return null;
 
-            return _idByKey.TryGetValue(cacheKey, out string id) ? id : null;
+            lock (_sync)
+            {
+                if (version != _version)
+                    return null;
+
+                return _idByKey.TryGetValue(cacheKey, out string id) ? id : null;
+            }
         }
 
         public bool TryGetById<T>(string cacheId, out CachedToolResults<T> result) where T : class
@@ -72,20 +112,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (string.IsNullOrEmpty(cacheId))
                 return false;
 
-            if (_byId.TryGetValue(cacheId, out var cached))
+            lock (_sync)
             {
+                if (!_byId.TryGetValue(cacheId, out object cached))
+                    return false;
+
                 result = cached as CachedToolResults<T>;
                 return result != null;
             }
-
-            return false;
         }
 
         public void Clear()
         {
-            _cache.Clear();
-            _idByKey.Clear();
-            _byId.Clear();
+            lock (_sync)
+            {
+                _version++;
+                _cache.Clear();
+                _idByKey.Clear();
+                _byId.Clear();
+            }
         }
     }
 

@@ -26,13 +26,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static void CacheDefinitions(ISearchResultCache cache, string name, params (string file, int line, int endLine)[] definitions)
         {
-            cache.Set(GetSymbolInfo.BuildCacheKey(name, null, false), "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            cache.Set(GetSymbolInfo.BuildCacheKey(name, null, false), cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
-                        Definitions = definitions.Select(d => new GetSymbolInfo.DefinitionItem { FilePath = d.file, Line = d.line, EndLine = d.endLine, SymbolKind = "NamedType" }).ToList()
+                        Definitions = definitions.Select(d => new DefinitionItem { FilePath = d.file, Line = d.line, EndLine = d.endLine, SymbolKind = "NamedType" }).ToList()
                     }
                 },
                 ItemsScanned = 1
@@ -86,8 +86,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var result = await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("ToolPagination", "Missing", "Partial") });
 
-            Assert.That(result, Is.TypeOf<GetSymbolInfo.SymbolInfoMultiResponse>());
-            var response = (GetSymbolInfo.SymbolInfoMultiResponse)result;
+            Assert.That(result, Is.TypeOf<SymbolInfoMultiResponse>());
+            var response = (SymbolInfoMultiResponse)result;
             Assert.That(response.Success, Is.True);
             Assert.That(response.Symbols.Select(b => b.SymbolName), Is.EqualTo(new[] { "ToolPagination", "Missing", "Partial" }));
             Assert.That(response.Symbols[0].Definitions.Single().EndLine, Is.EqualTo(88));
@@ -118,7 +118,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             CacheDefinitions(cache, "Alpha", ("A\\Alpha.cs", 1, 9));
             var tool = Tool(cache);
 
-            var many = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = 123 });
+            var many = (SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = 123 });
             string singleError = GetSymbolInfo.ExtractAndValidateParameters(new Dictionary<string, object> { ["symbol_name"] = "Alpha", ["file_path"] = 123 }).error;
 
             Assert.That(many.Success, Is.False);
@@ -136,7 +136,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             foreach (object value in new object[] { null, "", new JValue(""), JValue.CreateNull() })
             {
-                var result = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = value });
+                var result = (SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray("Alpha"), ["file_path"] = value });
 
                 Assert.That(result.Success, Is.True, result.ErrorMessage);
                 Assert.That(result.Symbols.Single().Definitions.Single().EndLine, Is.EqualTo(9));
@@ -147,7 +147,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task SymbolNames_ValidationError_IsTopLevelError()
         {
             var tool = Tool();
-            var result = (GetSymbolInfo.SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray() });
+            var result = (SymbolInfoMultiResponse)await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_names"] = new JArray() });
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Symbols, Is.Empty);
@@ -157,7 +157,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task NoSymbolNameAndNoSymbolNames_SingleErrorNamesBoth()
         {
-            var result = (GetSymbolInfo.SymbolInfoResponse)await Tool().ExecuteAsync(new Dictionary<string, object> { ["include_references"] = false });
+            var result = (SymbolInfoResponse)await Tool().ExecuteAsync(new Dictionary<string, object> { ["include_references"] = false });
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.ErrorMessage, Does.Contain("'symbol_name'").And.Contain("'symbol_names'"));
@@ -176,13 +176,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void CompletionMessage_FailedBlockIsMarked()
         {
-            var response = new GetSymbolInfo.SymbolInfoMultiResponse
+            var response = new SymbolInfoMultiResponse
             {
                 Success = true,
-                Symbols = new List<GetSymbolInfo.SymbolDefinitionsBlock>
+                Symbols = new List<SymbolDefinitionsBlock>
                 {
-                    new GetSymbolInfo.SymbolDefinitionsBlock { SymbolName = "A", Success = true, Definitions = new List<GetSymbolInfo.DefinitionItem> { new GetSymbolInfo.DefinitionItem() } },
-                    new GetSymbolInfo.SymbolDefinitionsBlock { SymbolName = "B", Success = false, ErrorMessage = "boom", Definitions = new List<GetSymbolInfo.DefinitionItem>() }
+                    new SymbolDefinitionsBlock { SymbolName = "A", Success = true, Definitions = new List<DefinitionItem> { new DefinitionItem() } },
+                    new SymbolDefinitionsBlock { SymbolName = "B", Success = false, ErrorMessage = "boom", Definitions = new List<DefinitionItem>() }
                 }
             };
 

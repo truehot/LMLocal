@@ -149,6 +149,25 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
         }
 
         [Test]
+        public void CommandApprovalMessage_KeepsTheCommandAndExactCallOnly()
+        {
+            var json = ToJson(new SessionToolApprovalMessage
+            {
+                Type = SessionMessageType.StreamToolApproval,
+                CallId = "ui_6",
+                ToolName = "run_command",
+                ArgumentsJson = "{\"program\":\"npx\"}",
+                Code = "npx eslint src --fix",
+                CodeNote = "Folder: D:\\Work\\site\\web",
+                ExactCallOnly = true
+            });
+
+            Assert.That((string)json["Code"], Is.EqualTo("npx eslint src --fix"));
+            Assert.That((string)json["CodeNote"], Is.EqualTo("Folder: D:\\Work\\site\\web"));
+            Assert.That((bool)json["ExactCallOnly"], Is.True);
+        }
+
+        [Test]
         public void ToolGroupMessage_KeepsProgress()
         {
             var json = ToJson(new SessionToolGroupMessage

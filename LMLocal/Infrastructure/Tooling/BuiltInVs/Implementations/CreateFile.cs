@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private const string Utf8Alias = "utf8";
         private const string Utf8BomAlias = "utf8-bom";
         private const string EncodingIgnoredNote = "encoding was ignored: copy_from copies the file byte-for-byte, so encoding, BOM and line endings come from the source.";
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly ISnapshotManager _snapshotManager;
@@ -40,9 +41,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "create_file";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public CreateFile(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, ISnapshotManager snapshotManager, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public CreateFile(IWorkspaceContext workspace, IPathResolver pathResolver, IFileSystem fileSystem, ISnapshotManager snapshotManager, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
@@ -55,7 +58,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. New files are UTF-8 without BOM unless encoding is 'utf-8-bom'; line endings are always CRLF; encoding is ignored with copy_from. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to solution root. If the new file needs to be part of the project, use set_file_project_status to include it and configure its build action; there is no need to read the project file first.",
+                Description = "Creates a new file — either with the given content, or as a byte-for-byte copy of an existing file via copy_from. Exactly one of content/copy_from is required. To copy an existing file, pass copy_from instead of content — byte-for-byte, no need to read the file first; the copy keeps the original encoding, BOM and line endings. New files are UTF-8 without BOM unless encoding is 'utf-8-bom'; line endings are always CRLF; encoding is ignored with copy_from. Fails if the file already exists — use replace_file_content to update an existing file instead. Parent directories are created automatically if they don't exist. Path relative to the workspace root. If the new file needs to be part of the project, use set_file_project_status, when that tool is available, to include it and configure its build action; there is no need to read the project file first.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -85,10 +88,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return ErrorReponse("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return ErrorReponse(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.Target, false, solutionDir, cancellationToken).ConfigureAwait(false);
@@ -120,7 +124,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 _fileSystem.EnsureDirectoryExistsForFile(absolutePath);
 
                 if (copyFrom != null)
-                    return await CopyFromExistingFileAsync(filePath, absolutePath, copyFrom, absoluteSourcePath, solutionDir, encodingIgnored ? EncodingIgnoredNote : null, cancellationToken).ConfigureAwait(false);
+                    return await CopyFromExistingFileAsync(filePath, absolutePath, copyFrom, absoluteSourcePath, workspace, encodingIgnored ? EncodingIgnoredNote : null, cancellationToken).ConfigureAwait(false);
 
                 string normalizedContent = content.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
 
@@ -141,7 +145,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Success = true,
                     FilePath = relativePath ?? absolutePath,
                     CreatedSuccessfully = true,
-                    Note = ProjectWriteGuard.DescribeNewFile(absolutePath),
+                    Note = ProjectWriteGuard.DescribeNewFile(absolutePath, workspace.Kind),
                     SyntaxErrors = syntaxErrors
                 };
             }
@@ -269,9 +273,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// Copy branch: the file is copied byte-for-byte, so encoding, BOM and line endings are preserved.
         /// </summary>
         private async Task<CreateFileResponse> CopyFromExistingFileAsync(
-            string filePath, string absolutePath, string copyFrom, string absoluteSourcePath, string solutionDir, string note,
+            string filePath, string absolutePath, string copyFrom, string absoluteSourcePath, WorkspaceInfo workspace, string note,
             CancellationToken cancellationToken)
         {
+            string solutionDir = workspace.RootDirectory;
             _pathResolver.TryGetRelativePath(absoluteSourcePath, solutionDir, out string relativeSourcePath);
 
             try
@@ -300,7 +305,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 FilePath = relativePath ?? absolutePath,
                 CreatedSuccessfully = true,
                 CopiedFrom = relativeSourcePath ?? absoluteSourcePath,
-                Note = ProjectWriteGuard.Append(note, ProjectWriteGuard.DescribeNewFile(absolutePath))
+                Note = ProjectWriteGuard.Append(note, ProjectWriteGuard.DescribeNewFile(absolutePath, workspace.Kind))
             };
         }
 

@@ -54,6 +54,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         /// <summary>No file is touched, so the tool is also available when write tools are off.</summary>
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
         /// <summary>Last list accepted for the current request; empty when the model wrote none.</summary>
         public IReadOnlyList<TodoItem> Current => _current;

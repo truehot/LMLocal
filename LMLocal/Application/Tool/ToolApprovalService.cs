@@ -34,14 +34,14 @@ namespace LMLocal.Application.Tool
 
         /// <summary>
         /// The same as <see cref="RequestAsync(string, string, string, Func{SessionMessage, Task}, CancellationToken)"/>, with
-        /// the text the card shows instead of the raw arguments, such as the code of a script, and an optional line under it.
+        /// what the check before the card produced: the code or command line the card shows, the line under it and the
+        /// arguments the call runs with.
         /// </summary>
         Task<bool> RequestAsync(
             string callId,
             string toolName,
             string argumentsJson,
-            string approvalCode,
-            string approvalNote,
+            ToolPreflightResult preflight,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct);
 
@@ -61,7 +61,7 @@ namespace LMLocal.Application.Tool
         private readonly Dictionary<string, TaskCompletionSource<ToolApprovalDecision>> _pendingCards =
             new Dictionary<string, TaskCompletionSource<ToolApprovalDecision>>(StringComparer.Ordinal);
         private readonly HashSet<string> _sessionAllows = new HashSet<string>(StringComparer.Ordinal);
-        private Guid? _sessionAllowsId;
+        private int _sessionAllowsVersion;
 
         public ToolApprovalService(
             IToolApprovalRules rules,
@@ -84,15 +84,14 @@ namespace LMLocal.Application.Tool
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
-            return RequestAsync(callId, toolName, argumentsJson, null, null, onMessage, ct);
+            return RequestAsync(callId, toolName, argumentsJson, null, onMessage, ct);
         }
 
         public async Task<bool> RequestAsync(
             string callId,
             string toolName,
             string argumentsJson,
-            string approvalCode,
-            string approvalNote,
+            ToolPreflightResult preflight,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
         {
@@ -107,23 +106,23 @@ namespace LMLocal.Application.Tool
 
             if (requirement.AllowedByConfig)
             {
-                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.ConfigAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.ConfigAllow).ConfigureAwait(false);
                 return true;
             }
 
-            if (HasSessionAllow(chatSessionId, requirement))
+            if (HasSessionAllow(chatSessionId, requirement, preflight))
             {
-                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.SessionAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.SessionAllow).ConfigureAwait(false);
                 return true;
             }
 
             if (string.Equals(requirement.Mode, ToolApprovalModes.Allow, StringComparison.Ordinal))
             {
-                await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.ModeAllow).ConfigureAwait(false);
+                await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.ModeAllow).ConfigureAwait(false);
                 return true;
             }
 
-            return await AskAsync(callId, requirement, argumentsJson, approvalCode, approvalNote, chatSessionId, onMessage, ct).ConfigureAwait(false);
+            return await AskAsync(callId, requirement, argumentsJson, preflight, chatSessionId, onMessage, ct).ConfigureAwait(false);
         }
 
         public bool Resolve(string callId, ToolApprovalDecision decision)
@@ -149,8 +148,7 @@ namespace LMLocal.Application.Tool
             string callId,
             ToolApprovalRequirement requirement,
             string argumentsJson,
-            string approvalCode,
-            string approvalNote,
+            ToolPreflightResult preflight,
             Guid? chatSessionId,
             Func<SessionMessage, Task> onMessage,
             CancellationToken ct)
@@ -178,15 +176,16 @@ namespace LMLocal.Application.Tool
                         ServerName = requirement.ServerName,
                         ToolName = requirement.ToolName,
                         ArgumentsJson = argumentsJson,
-                        Code = approvalCode,
-                        CodeNote = approvalNote
+                        Code = preflight?.Code,
+                        CodeNote = preflight?.CodeNote,
+                        ExactCallOnly = requirement.ExactCallOnly
                     }).ConfigureAwait(false);
 
                     decision = await card.Task.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
-                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.Canceled).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.Canceled).ConfigureAwait(false);
                     throw;
                 }
                 finally
@@ -198,30 +197,38 @@ namespace LMLocal.Application.Tool
                 }
             }
 
+            // A permission of an exact call without the arguments the card fixed can cover nothing, and "always" never exists for it.
+            if (requirement.ExactCallOnly && decision != ToolApprovalDecision.Deny &&
+                (decision == ToolApprovalDecision.Always || !CanRememberForSession(requirement, preflight)))
+            {
+                decision = ToolApprovalDecision.Once;
+            }
+
             switch (decision)
             {
                 case ToolApprovalDecision.Deny:
-                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.Denied).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.Denied).ConfigureAwait(false);
                     return false;
 
                 case ToolApprovalDecision.Always:
                     // No session permission on purpose: if the write fails, the next call asks again instead of running silently.
-                    await RecordAsync(requirement, argumentsJson, approvalCode, chatSessionId, ToolApprovalDecisions.UserAlways).ConfigureAwait(false);
+                    await RecordAsync(requirement, argumentsJson, preflight, chatSessionId, ToolApprovalDecisions.UserAlways).ConfigureAwait(false);
                     await SetAlwaysAllowAsync(requirement).ConfigureAwait(false);
                     return true;
 
                 default:
                     // In the "ask once per session" mode a single allowance is remembered too, otherwise the mode asks every time.
-                    if (decision == ToolApprovalDecision.Session ||
-                        string.Equals(requirement.Mode, ToolApprovalModes.Session, StringComparison.Ordinal))
+                    if (CanRememberForSession(requirement, preflight) &&
+                        (decision == ToolApprovalDecision.Session ||
+                        string.Equals(requirement.Mode, ToolApprovalModes.Session, StringComparison.Ordinal)))
                     {
-                        RememberSessionAllow(chatSessionId, requirement);
+                        RememberSessionAllow(chatSessionId, requirement, preflight);
                     }
 
                     await RecordAsync(
                         requirement,
                         argumentsJson,
-                        approvalCode,
+                        preflight,
                         chatSessionId,
                         decision == ToolApprovalDecision.Session ? ToolApprovalDecisions.UserSession : ToolApprovalDecisions.UserOnce).ConfigureAwait(false);
                     return true;
@@ -237,7 +244,7 @@ namespace LMLocal.Application.Tool
             try
             {
                 await _rules
-                    .SetAlwaysAllowAsync(requirement.ServerName, requirement.ToolName, CancellationToken.None)
+                    .SetAlwaysAllowAsync(requirement, CancellationToken.None)
                     .ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -254,12 +261,13 @@ namespace LMLocal.Application.Tool
         private async Task RecordAsync(
             ToolApprovalRequirement requirement,
             string argumentsJson,
-            string approvalCode,
+            ToolPreflightResult preflight,
             Guid? chatSessionId,
             string decision)
         {
             try
             {
+                string approvalCode = preflight?.Code;
                 string codeSha256 = approvalCode == null ? null : Sha256Hex(approvalCode);
                 await _journal.AppendAsync(new ToolApprovalJournalEntry
                 {
@@ -270,7 +278,7 @@ namespace LMLocal.Application.Tool
                     Mode = requirement.Mode,
                     Journal = requirement.Journal,
                     Decision = decision,
-                    ArgumentsJson = JournalArguments(argumentsJson, approvalCode),
+                    ArgumentsJson = JournalArguments(requirement, argumentsJson, preflight),
                     CodeSha256 = codeSha256
                 }, CancellationToken.None).ConfigureAwait(false);
             }
@@ -294,18 +302,26 @@ namespace LMLocal.Application.Tool
         }
 
         /// <summary>
-        /// The arguments for the journal: a top-level string equal to the code the card showed is dropped, since its hash is
-        /// already in <see cref="ToolApprovalJournalEntry.CodeSha256"/> and a large script is not copied into every line;
-        /// anything else is kept as sent.
+        /// The arguments for the journal: those the card fixed, such as a command with the full path of its folder, when
+        /// the check before the card produced any, otherwise those the model sent. For a script a top-level string equal
+        /// to the code the card showed is dropped, since its hash is already in
+        /// <see cref="ToolApprovalJournalEntry.CodeSha256"/> and a large script is not copied into every line.
         /// </summary>
-        internal static string JournalArguments(string argumentsJson, string approvalCode)
+        internal static string JournalArguments(ToolApprovalRequirement requirement, string argumentsJson, ToolPreflightResult preflight)
         {
+            if (!string.IsNullOrWhiteSpace(preflight?.ApprovedArgumentsJson))
+                return preflight.ApprovedArgumentsJson;
+
+            string approvalCode = preflight?.Code;
             if (approvalCode == null || string.IsNullOrWhiteSpace(argumentsJson))
+                return argumentsJson;
+
+            if (!string.Equals(requirement.Journal, ToolApprovalJournals.Script, StringComparison.Ordinal))
                 return argumentsJson;
 
             try
             {
-                if (!(JToken.Parse(argumentsJson) is JObject arguments))
+                if (!(argumentsJson.ParseJson() is JObject arguments))
                     return argumentsJson;
 
                 List<JProperty> code = arguments.Properties()
@@ -326,50 +342,60 @@ namespace LMLocal.Application.Tool
             }
         }
 
-        private bool HasSessionAllow(Guid? chatSessionId, ToolApprovalRequirement requirement)
+        /// <summary>The answer can be kept for the session: a permission of an exact call only when the card fixed its arguments.</summary>
+        private static bool CanRememberForSession(ToolApprovalRequirement requirement, ToolPreflightResult preflight)
         {
-            if (!chatSessionId.HasValue)
+            return !requirement.ExactCallOnly || !string.IsNullOrWhiteSpace(preflight?.ApprovedArgumentsJson);
+        }
+
+        private bool HasSessionAllow(Guid? chatSessionId, ToolApprovalRequirement requirement, ToolPreflightResult preflight)
+        {
+            if (!chatSessionId.HasValue || !CanRememberForSession(requirement, preflight))
                 return false;
 
-            string key = SessionKey(chatSessionId.Value, requirement);
+            string key = SessionKey(chatSessionId.Value, requirement, preflight);
 
             lock (_sync)
             {
-                SyncSession(chatSessionId.Value);
+                SyncSession();
                 return _sessionAllows.Contains(key);
             }
         }
 
-        private void RememberSessionAllow(Guid? chatSessionId, ToolApprovalRequirement requirement)
+        private void RememberSessionAllow(Guid? chatSessionId, ToolApprovalRequirement requirement, ToolPreflightResult preflight)
         {
-            if (!chatSessionId.HasValue)
+            if (!chatSessionId.HasValue || !CanRememberForSession(requirement, preflight))
                 return;
 
-            string key = SessionKey(chatSessionId.Value, requirement);
+            string key = SessionKey(chatSessionId.Value, requirement, preflight);
 
             lock (_sync)
             {
-                SyncSession(chatSessionId.Value);
+                SyncSession();
                 _sessionAllows.Add(key);
             }
         }
 
-        /// <summary>
-        /// Drops the permissions of the previous chat: another chat has its own, so the set never grows with the number of
-        /// chats the user opens.
-        /// </summary>
-        private void SyncSession(Guid chatSessionId)
+        /// <summary>Drops the permissions once another chat was opened, even when the user has come back to the first one since.</summary>
+        private void SyncSession()
         {
-            if (_sessionAllowsId == chatSessionId)
+            int version = _chatPersistence.SessionVersion;
+            if (_sessionAllowsVersion == version)
                 return;
 
-            _sessionAllowsId = chatSessionId;
+            _sessionAllowsVersion = version;
             _sessionAllows.Clear();
         }
 
-        private static string SessionKey(Guid chatSessionId, ToolApprovalRequirement requirement)
+        /// <summary>
+        /// The journal tells the sources apart: an MCP server may carry the name a built-in source shows on its card. A
+        /// permission of an exact call also names the arguments the card fixed, so another command in another folder asks again.
+        /// </summary>
+        private static string SessionKey(Guid chatSessionId, ToolApprovalRequirement requirement, ToolPreflightResult preflight)
         {
-            return chatSessionId.ToString("N") + "|" + requirement.ServerName + "|" + requirement.ToolName;
+            string key = chatSessionId.ToString("N") + "|" + requirement.Journal + "|" + requirement.ServerName + "|" + requirement.ToolName;
+
+            return requirement.ExactCallOnly ? key + "|" + preflight.ApprovedArgumentsJson : key;
         }
     }
 }

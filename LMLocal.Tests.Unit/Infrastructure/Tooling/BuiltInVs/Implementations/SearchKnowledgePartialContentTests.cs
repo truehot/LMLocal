@@ -10,6 +10,7 @@ using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -38,9 +39,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _pathResolverMock = new Mock<IPathResolver>();
             _fileSystemMock = new Mock<IFileSystem>();
 
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
+            var workspace = TestWorkspaceContext.ForSolution(SolutionDir);
 
             var settingsMock = new Mock<ISettingsManager>();
             settingsMock.Setup(s => s.Current).Returns(new AppSettings { KnowledgeBasePaths = "./docs" });
@@ -50,7 +49,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             _fileSystemMock.Setup(f => f.DirectoryExists(DocsDir)).Returns(true);
 
-            _tool = new SearchKnowledge(vsMock.Object, _pathResolverMock.Object, _fileSystemMock.Object, settingsMock.Object, new SearchResultCache());
+            _tool = new SearchKnowledge(workspace, _pathResolverMock.Object, _fileSystemMock.Object, settingsMock.Object, new SearchResultCache());
         }
 
         [Test]

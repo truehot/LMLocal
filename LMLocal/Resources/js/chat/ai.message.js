@@ -162,7 +162,7 @@ export function createAiMessage(container, highlightWorkerClient, currentPipelin
             return true;
         },
 
-        showToolCode: (callId, code) => showToolCodeBlock(elements.toolContainer, callId, code),
+        showToolCode: (callId, code, toolName) => showToolCodeBlock(elements.toolContainer, callId, code, toolName),
 
         updateToolGroup: (groupId, completed, total) => {
             updateToolGroupStatus(elements.toolContainer, groupId, completed, total);

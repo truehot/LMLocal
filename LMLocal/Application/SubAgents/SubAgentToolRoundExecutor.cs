@@ -39,12 +39,16 @@ namespace LMLocal.Application.SubAgents
 
         /// <summary>
         /// Executes the round's calls in order; a call not allowed in the queue gets the "not allowed" error and is not run.
+        /// After the last tool that ran, a "done" event with the last step number tells the row the model has the turn;
+        /// it is skipped when no tool ran or the run was cancelled during a tool.
         /// </summary>
         public async Task<List<ToolResultMessage>> ExecuteAsync(IReadOnlyList<ToolCallRecord> calls, CancellationToken cancellationToken, Func<TimeSpan?> available = null)
         {
             var results = new List<ToolResultMessage>(calls?.Count ?? 0);
             if (calls == null)
                 return results;
+
+            bool ranAny = false;
 
             foreach (var toolCall in calls)
             {
@@ -62,6 +66,7 @@ namespace LMLocal.Application.SubAgents
                 }
 
                 _usedTools.Add(toolCall.FunctionName);
+                ranAny = true;
 
                 _progress?.Report(new ToolActivityEvent
                 {
@@ -81,6 +86,15 @@ namespace LMLocal.Application.SubAgents
                     _evidence.Record(toolCall.FunctionName, execResult.Result);
 
                 results.Add(execResult.ToMessage(toolCall));
+            }
+
+            if (ranAny && !cancellationToken.IsCancellationRequested)
+            {
+                _progress?.Report(new ToolActivityEvent
+                {
+                    Message = "done",
+                    Step = Steps
+                });
             }
 
             return results;

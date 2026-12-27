@@ -21,6 +21,12 @@ namespace LMLocal.Application.Tool
         /// <summary>True when the configuration allows this tool without a card.</summary>
         public bool AllowedByConfig { get; set; }
 
+        /// <summary>
+        /// True when a session permission covers one call with exactly its arguments and the fixed arguments the check
+        /// before the card produced: the same tool with other arguments asks again, and an "always" answer counts for one call only.
+        /// </summary>
+        public bool ExactCallOnly { get; set; }
+
         /// <summary>Journal the decision is written to: one of the <see cref="ToolApprovalJournals"/> values.</summary>
         public string Journal { get; set; }
 

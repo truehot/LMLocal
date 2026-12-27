@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 
@@ -38,7 +39,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             {
                 try
                 {
-                    return TrimSeparator(Path.GetFullPath(folder));
+                    return DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(folder));
                 }
                 catch (Exception ex) when (IsPathError(ex))
                 {
@@ -49,7 +50,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (string.IsNullOrEmpty(solutionDirectory))
             {
-                error = $"The saved scripts folder '{folder}' is inside the solution; open the solution to use it.";
+                error = $"The saved scripts folder '{folder}' is inside the workspace; open the solution or folder to use it.";
                 return null;
             }
 
@@ -57,8 +58,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             string full;
             try
             {
-                solutionFull = TrimSeparator(Path.GetFullPath(solutionDirectory));
-                full = TrimSeparator(Path.GetFullPath(Path.Combine(solutionFull, folder)));
+                solutionFull = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(solutionDirectory));
+                full = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(Path.Combine(solutionFull, folder)));
             }
             catch (Exception ex) when (IsPathError(ex))
             {
@@ -68,7 +69,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (!IsInsideOrEqual(full, solutionFull))
             {
-                error = $"The saved scripts folder '{folder}' is outside the solution folder.";
+                error = $"The saved scripts folder '{folder}' is outside the workspace root.";
                 return null;
             }
 
@@ -89,8 +90,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 return null;
 
             string preset = ScriptsFolderPresets.AutoFolders[0];
-            string solutionFull = TrimSeparator(Path.GetFullPath(solutionDirectory));
-            string target = TrimSeparator(Path.GetFullPath(Path.Combine(solutionFull, preset)));
+            string solutionFull = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(solutionDirectory));
+            string target = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(Path.Combine(solutionFull, preset)));
 
             if (!PassesJunctionCheck(NearestExistingDirectory(target), solutionFull, preset, out error))
                 return null;
@@ -213,7 +214,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             string full;
             try
             {
-                folderFull = TrimSeparator(Path.GetFullPath(folder));
+                folderFull = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(folder));
                 full = Path.GetFullPath(Path.Combine(folderFull, name));
             }
             catch (Exception ex) when (IsPathError(ex))
@@ -394,24 +395,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (string.IsNullOrEmpty(solutionDirectory))
             {
-                error = "The 'auto' saved scripts folder is inside the solution; open the solution to use it.";
+                error = "The 'auto' saved scripts folder is inside the workspace; open the solution or folder to use it.";
                 return null;
             }
 
             string solutionFull;
             try
             {
-                solutionFull = TrimSeparator(Path.GetFullPath(solutionDirectory));
+                solutionFull = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(solutionDirectory));
             }
             catch (Exception ex) when (IsPathError(ex))
             {
-                error = $"The solution folder is not a valid path: {ex.Message}";
+                error = $"The workspace root is not a valid path: {ex.Message}";
                 return null;
             }
 
             foreach (string preset in ScriptsFolderPresets.AutoFolders)
             {
-                string candidate = TrimSeparator(Path.GetFullPath(Path.Combine(solutionFull, preset)));
+                string candidate = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(Path.Combine(solutionFull, preset)));
 
                 if (Directory.Exists(candidate) && PassesJunctionCheck(candidate, solutionFull, preset, out _))
                     return candidate;
@@ -441,14 +442,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             if (realSolution == null || realFolder == null)
             {
-                error = $"The saved scripts folder '{displayName}' cannot be resolved to a real folder inside the solution folder.";
+                error = $"The saved scripts folder '{displayName}' cannot be resolved to a real folder inside the workspace root.";
                 return false;
             }
 
             if (IsInsideOrEqual(realFolder, realSolution))
                 return true;
 
-            error = $"The saved scripts folder '{displayName}' leads outside the solution folder through a junction or a symbolic link.";
+            error = $"The saved scripts folder '{displayName}' leads outside the workspace root through a junction or a symbolic link.";
             return false;
         }
 
@@ -463,6 +464,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             return name.Replace('\\', '/');
         }
 
+        /// <summary>For comparisons only: a drive root becomes "D:", which as a path means the current folder of that drive.</summary>
         private static string TrimSeparator(string path)
         {
             return (path ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

@@ -6,6 +6,8 @@ using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -18,28 +20,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     [TestFixture]
     public class LineToolParametersTests
     {
-        private const string NoSolution = "No solution is currently open.";
+        private const string NothingOpen = WorkspaceMessages.NothingOpen;
 
-        private Mock<IVsDependencies> _vsMock;
+        private IWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<IFileSystem> _fileSystemMock;
 
         [SetUp]
         public void SetUp()
         {
-            _vsMock = new Mock<IVsDependencies>();
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace = TestWorkspaceContext.Closed;
             _pathResolverMock = new Mock<IPathResolver>();
             _fileSystemMock = new Mock<IFileSystem>();
         }
 
-        private ReadFileLines Reader() => new ReadFileLines(_vsMock.Object, _pathResolverMock.Object, _fileSystemMock.Object);
+        private ReadFileLines Reader() => new ReadFileLines(_workspace, _pathResolverMock.Object, _fileSystemMock.Object);
 
         private InsertFileLines Inserter() => new InsertFileLines(
-            _vsMock.Object, _pathResolverMock.Object, new Mock<ISnapshotManager>().Object, _fileSystemMock.Object, new Mock<ISyntaxCheckerFactory>().Object);
+            _workspace, _pathResolverMock.Object, new Mock<ISnapshotManager>().Object, _fileSystemMock.Object, new Mock<ISyntaxCheckerFactory>().Object);
 
         private ReplaceFileLines Replacer() => new ReplaceFileLines(
-            _vsMock.Object, _pathResolverMock.Object, new Mock<ISnapshotManager>().Object, _fileSystemMock.Object, new Mock<ISyntaxCheckerFactory>().Object);
+            _workspace, _pathResolverMock.Object, new Mock<ISnapshotManager>().Object, _fileSystemMock.Object, new Mock<ISyntaxCheckerFactory>().Object);
 
         private async Task<string> ReadErrorAsync(string key, object value)
         {
@@ -94,15 +95,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [TestCaseSource(nameof(AbsentValues))]
         public async Task Read_AbsentBound_UsesTheDefault(object value)
         {
-            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NoSolution));
-            Assert.That(await ReadErrorAsync("end_line", value), Is.EqualTo(NoSolution));
+            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NothingOpen));
+            Assert.That(await ReadErrorAsync("end_line", value), Is.EqualTo(NothingOpen));
         }
 
         [TestCaseSource(nameof(IntegerValues))]
         public async Task Read_IntegerBound_IsAccepted(object value)
         {
-            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NoSolution));
-            Assert.That(await ReadErrorAsync("end_line", value), Is.EqualTo(NoSolution));
+            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NothingOpen));
+            Assert.That(await ReadErrorAsync("end_line", value), Is.EqualTo(NothingOpen));
         }
 
         [TestCaseSource(nameof(NonIntegerValues))]
@@ -124,7 +125,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [TestCase(-60)]
         public async Task Read_NegativeStartLine_IsAccepted(int value)
         {
-            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NoSolution));
+            Assert.That(await ReadErrorAsync("start_line", value), Is.EqualTo(NothingOpen));
         }
 
         [TestCase(0)]
@@ -155,7 +156,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 var parameters = new Dictionary<string, object> { ["file_path"] = "a.txt", ["start_line"] = -60, ["end_line"] = value };
                 var result = (ReadFileLines.FileLinesResponse)await Reader().ExecuteAsync(parameters);
 
-                Assert.That(result.ErrorMessage, Is.EqualTo(NoSolution), value?.ToString() ?? "null");
+                Assert.That(result.ErrorMessage, Is.EqualTo(NothingOpen), value?.ToString() ?? "null");
             }
         }
 
@@ -181,15 +182,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task Insert_PositionZeroAndIntegers_AreAccepted()
         {
-            Assert.That(await InsertErrorAsync(0), Is.EqualTo(NoSolution));
+            Assert.That(await InsertErrorAsync(0), Is.EqualTo(NothingOpen));
             foreach (object value in IntegerValues())
-                Assert.That(await InsertErrorAsync(value), Is.EqualTo(NoSolution), value?.ToString());
+                Assert.That(await InsertErrorAsync(value), Is.EqualTo(NothingOpen), value?.ToString());
         }
 
         [Test]
         public async Task Insert_FilePathAsJValueString_IsAccepted()
         {
-            Assert.That(await InsertErrorAsync(1, new JValue("a.cs")), Is.EqualTo(NoSolution));
+            Assert.That(await InsertErrorAsync(1, new JValue("a.cs")), Is.EqualTo(NothingOpen));
         }
 
         [Test]
@@ -210,7 +211,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             {
                 var parameters = new Dictionary<string, object> { ["file_path"] = "a.cs", ["position"] = 1, ["new_lines"] = "x", ["expected_line"] = value };
                 var result = (InsertLinesResponse)await Inserter().ExecuteAsync(parameters);
-                Assert.That(result.ErrorMessage, Is.EqualTo(NoSolution), value?.ToString() ?? "null");
+                Assert.That(result.ErrorMessage, Is.EqualTo(NothingOpen), value?.ToString() ?? "null");
             }
         }
 
@@ -278,7 +279,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task Replace_IntegerStartLine_IsAccepted()
         {
             foreach (object value in IntegerValues())
-                Assert.That(await ReplaceErrorAsync(value), Is.EqualTo(NoSolution), value?.ToString());
+                Assert.That(await ReplaceErrorAsync(value), Is.EqualTo(NothingOpen), value?.ToString());
         }
 
         [Test]

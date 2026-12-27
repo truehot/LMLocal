@@ -585,4 +585,63 @@ public class InstructionsTests : AppTestBase
         var payload = await Page.EvaluateAsync<string>("() => window.__lastSavedInstructions ?? null");
         Assert.That(payload, Is.Null, "Cancel must not persist the reset");
     }
+
+    [Test]
+    [Category("Instructions")]
+    public async Task InstructionsDialog_RemovedAndSavedTab_ItsIdIsNotGivenAgain()
+    {
+        var dialog = await OpenWithSavedCustomTabAsync();
+
+        await dialog.Locator(".tab-delete-btn").ClickAsync();
+        await Expect(dialog.Locator("button[data-target='50']")).ToHaveCountAsync(0);
+        await dialog.Locator("#instructions-dialog-confirm").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        await OpenInstructionsAsync();
+        await dialog.Locator(".settings-sidebar button:has-text('+ Add')").ClickAsync();
+
+        await Expect(dialog.Locator("button[data-target='51']")).ToHaveCountAsync(1);
+        await Expect(dialog.Locator("button[data-target='50']")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("Instructions")]
+    public async Task InstructionsDialog_TabRemovedBeforeSave_ItsIdIsNotGivenAgain()
+    {
+        var dialog = await OpenWithSavedCustomTabAsync();
+
+        await dialog.Locator(".tab-delete-btn").ClickAsync();
+        await dialog.Locator(".settings-sidebar button:has-text('+ Add')").ClickAsync();
+
+        await Expect(dialog.Locator("button[data-target='51']")).ToHaveCountAsync(1);
+        await Expect(dialog.Locator("button[data-target='50']")).ToHaveCountAsync(0);
+    }
+
+    /// <summary>
+    /// Opens the dialog on a saved custom tab with the ID 50; after Save the mock returns the saved document.
+    /// </summary>
+    private async Task<ILocator> OpenWithSavedCustomTabAsync()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { window.__instructionsOverride.GetInstructionsAsync = async () => window.__lastSavedInstructions ?? " +
+            "JSON.stringify({ selectedTabId: 50, tabs: [ { id: 50, displayName: 'Mine', enabled: true, temperature: 0.2, prompt: 'hi' } ] }); }");
+
+        var dialog = await OpenInstructionsAsync();
+        await Expect(dialog.Locator("button[data-target='50']")).ToHaveClassAsync("tab-btn active");
+        return dialog;
+    }
+
+    private async Task<ILocator> OpenInstructionsAsync()
+    {
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-instructions']").ClickAsync();
+
+        var dialog = Page.Locator("#instructions-dialog");
+        await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
+        return dialog;
+    }
 }

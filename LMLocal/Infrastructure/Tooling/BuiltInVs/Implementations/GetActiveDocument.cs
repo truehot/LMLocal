@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -10,6 +11,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -27,16 +29,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class GetActiveDocument : IGetActiveDocument
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
 
         public string ToolName => "get_active_document";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public GetActiveDocument(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public GetActiveDocument(IWorkspaceContext workspace, IPathResolver pathResolver, IFileSystem fileSystem)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         }
@@ -60,10 +64,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             try
             {
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen);
 
-                return await GetActiveDocumentInfoAsync(cancellationToken);
+                return await ReadActiveDocumentAsync(workspace.RootDirectory, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -84,7 +89,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Returns the currently active document (relative path + content) as raw data.
         /// </summary>
-        public async Task<ActiveDocumentResponse> GetActiveDocumentInfoAsync(CancellationToken cancellationToken = default)
+        public Task<ActiveDocumentResponse> GetActiveDocumentInfoAsync(CancellationToken cancellationToken = default)
+        {
+            return ReadActiveDocumentAsync(_workspace.Current.RootDirectory, cancellationToken);
+        }
+
+        private async Task<ActiveDocumentResponse> ReadActiveDocumentAsync(string solutionDir, CancellationToken cancellationToken)
         {
             var (filePath, content) = await GetActiveTextDocumentAsync(cancellationToken);
             if (string.IsNullOrEmpty(filePath))
@@ -109,7 +119,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 };
             }
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
             string relativePath = filePath;
             if (!string.IsNullOrEmpty(solutionDir) && _pathResolver.TryGetRelativePath(filePath, solutionDir, out string rel))
                 relativePath = rel;
@@ -142,6 +151,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             if (string.IsNullOrEmpty(filePath))
                 return (null, string.Empty);
+
+            await TaskScheduler.Default;
 
             try
             {

@@ -31,6 +31,7 @@ namespace LMLocal.Tests.Unit.Internal
         private Mock<IToolApprovalService> _approval;
         private List<SessionMessage> _messages;
         private List<List<ToolResultMessage>> _rounds;
+        private ToolCallRecord[] _streamedCalls;
 
         [SetUp]
         public void SetUp()
@@ -42,6 +43,7 @@ namespace LMLocal.Tests.Unit.Internal
             _approval = new Mock<IToolApprovalService>();
             _messages = new List<SessionMessage>();
             _rounds = new List<List<ToolResultMessage>>();
+            _streamedCalls = null;
             _preflight = null;
 
             _toolManager.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
@@ -75,7 +77,7 @@ namespace LMLocal.Tests.Unit.Internal
             await RunSessionAsync();
 
             _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
-            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
             _toolManager.Verify(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()), Times.Never);
             Assert.That(_rounds[1].Single().Result, Is.EqualTo("does not compile"));
         }
@@ -90,13 +92,34 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(p => p.CheckAsync("csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ToolPreflightResult { Code = "Console.WriteLine(1);" });
             _approval
-                .Setup(a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), "Console.WriteLine(1);", It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), It.Is<ToolPreflightResult>(p => p.Code == "Console.WriteLine(1);"), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             await RunSessionAsync();
 
-            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), "Console.WriteLine(1);", It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
+            _approval.Verify(a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), It.Is<ToolPreflightResult>(p => p.Code == "Console.WriteLine(1);"), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
             _toolManager.Verify(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()), Times.Once);
+        }
+
+        [TestCase(null, "{\"a\":1}")]
+        [TestCase("{\"a\":2}", "{\"a\":2}")]
+        public async Task Preflight_ApprovedArguments_AreWhatRuns(string approved, string expected)
+        {
+            SetupOneToolRound("run_command");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_command", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "npm install", ApprovedArgumentsJson = approved });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            _toolManager.Verify(
+                t => t.ExecuteToolAsync(It.Is<ToolCallRecord>(c => c.CallId == "call1" && c.FunctionName == "run_command" && c.ArgumentsJson == expected), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()),
+                Times.Once);
         }
 
         [Test]
@@ -109,13 +132,13 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(p => p.CheckAsync("csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ToolPreflightResult { Code = "Console.WriteLine(1);", CodeNote = "Replaces the existing file 'x.cs'." });
             _approval
-                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             await RunSessionAsync();
 
             _approval.Verify(
-                a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), "Console.WriteLine(1);", "Replaces the existing file 'x.cs'.", It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()),
+                a => a.RequestAsync(It.IsAny<string>(), "csharp_script", It.IsAny<string>(), It.Is<ToolPreflightResult>(p => p.Code == "Console.WriteLine(1);" && p.CodeNote == "Replaces the existing file 'x.cs'."), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -129,7 +152,7 @@ namespace LMLocal.Tests.Unit.Internal
                 .Setup(p => p.CheckAsync("csharp_script", It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ToolPreflightResult { Code = "Console.WriteLine(1);" });
             _approval
-                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             await RunSessionAsync();
@@ -161,6 +184,25 @@ namespace LMLocal.Tests.Unit.Internal
         }
 
         [Test]
+        public async Task DeniedCommand_IsNotExecuted()
+        {
+            SetupOneToolRound("run_command");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_command", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "npx eslint src --fix", CodeNote = "Folder: C:\\Work\\site\\web" });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), "run_command", It.IsAny<string>(), It.Is<ToolPreflightResult>(p => p.Code == "npx eslint src --fix"), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            await RunSessionAsync();
+
+            _toolManager.Verify(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<UsageCallContext>()), Times.Never);
+            Assert.That(_rounds[1].Single().Result, Is.EqualTo("User denied the tool call."));
+        }
+
+        [Test]
         public async Task ToolWithoutPreflightCode_SendsNoCode()
         {
             SetupOneToolRound("create_issue");
@@ -172,6 +214,51 @@ namespace LMLocal.Tests.Unit.Internal
             await RunSessionAsync();
 
             Assert.That(_messages.OfType<SessionToolCallMessage>().Any(m => m.Type == SessionMessageType.StreamToolCode), Is.False);
+        }
+
+        [Test]
+        public async Task Preflight_Result_ReachesTheApprovalService()
+        {
+            SetupOneToolRound("run_command");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_command", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "npm test", CodeNote = "Folder: D:\\Work\\MyApp", ApprovedArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\"]}" });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            _approval.Verify(
+                a => a.RequestAsync(
+                    It.IsAny<string>(),
+                    "run_command",
+                    "{\"a\":1}",
+                    It.Is<ToolPreflightResult>(p => p.Code == "npm test" && p.CodeNote == "Folder: D:\\Work\\MyApp" && p.ApprovedArgumentsJson == "{\"program\":\"npm\",\"args\":[\"test\"]}"),
+                    It.IsAny<Func<SessionMessage, Task>>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the approval service decides with everything the check before the card produced");
+        }
+
+        [Test]
+        public async Task ApprovedArguments_DoNotChangeTheCallOfTheModel()
+        {
+            SetupOneToolRound("run_command");
+            ToolRuns();
+            _preflight = new Mock<IToolPreflight>();
+            _preflight
+                .Setup(p => p.CheckAsync("run_command", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ToolPreflightResult { Code = "npm test", ApprovedArgumentsJson = "{\"program\":\"npm\",\"args\":[\"test\"]}" });
+            _approval
+                .Setup(a => a.RequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ToolPreflightResult>(), It.IsAny<Func<SessionMessage, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            await RunSessionAsync();
+
+            Assert.That(_streamedCalls.Single().ArgumentsJson, Is.EqualTo("{\"a\":1}"), "the chat history keeps the call as the model sent it");
         }
 
         /// <summary>Two generations: the first asks for one tool call, the second answers without tools.</summary>
@@ -190,13 +277,18 @@ namespace LMLocal.Tests.Unit.Internal
                     {
                         _rounds.Add(toolResults?.ToList() ?? new List<ToolResultMessage>());
 
+                        ToolCallRecord[] calls = new ToolCallRecord[0];
+                        if (_rounds.Count == 1)
+                        {
+                            _streamedCalls = new[] { new ToolCallRecord { CallId = "call1", FunctionName = toolName, ArgumentsJson = "{\"a\":1}" } };
+                            calls = _streamedCalls;
+                        }
+
                         var result = new StreamCompletionResult
                         {
                             StopReason = StreamStopReason.Completed,
                             FinishReason = _rounds.Count == 1 ? "tool_calls" : "stop",
-                            ToolCalls = _rounds.Count == 1
-                                ? new[] { new ToolCallRecord { CallId = "call1", FunctionName = toolName, ArgumentsJson = "{\"a\":1}" } }
-                                : new ToolCallRecord[0]
+                            ToolCalls = calls
                         };
 
                         if (onComplete != null)

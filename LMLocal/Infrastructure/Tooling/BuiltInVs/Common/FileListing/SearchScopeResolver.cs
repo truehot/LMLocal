@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
@@ -106,7 +107,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         /// </summary>
         internal static string BuildReplacedPathNote(string requestedPath, string relativePath)
         {
-            return $"Path '{requestedPath}' does not exist; used '{relativePath}', the only file with that name in the solution. Cite this path.";
+            return $"Path '{requestedPath}' does not exist; used '{relativePath}', the only file with that name in the workspace. Cite this path.";
         }
 
         /// <summary>
@@ -114,7 +115,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         /// </summary>
         internal static string BuildReplacedFolderNote(string requestedPath, string relativePath)
         {
-            return $"Path '{requestedPath}' does not exist; used '{relativePath}', the only folder whose path ends with it in the solution. Cite this path.";
+            return $"Path '{requestedPath}' does not exist; used '{relativePath}', the only folder whose path ends with it in the workspace. Cite this path.";
         }
 
         /// <summary>
@@ -138,9 +139,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 return $"{missing} Folders whose path ends with it exist at: {JoinCandidates(folderCandidates)}. Call again with the right one.";
 
             if (fileName != null)
-                return $"File not found: '{path}'. No file named '{fileName}' exists anywhere in the solution.";
+                return $"File not found: '{path}'. No file named '{fileName}' exists anywhere in the workspace.";
 
-            return $"{missing} {parameterName} must be an existing file or folder inside the solution directory, or a project name. A bare file name is not a path: pass its path relative to the solution.";
+            return $"{missing} {parameterName} must be an existing file or folder inside the workspace root, or a project name. A bare file name is not a path: pass its path relative to the workspace root.";
         }
 
         /// <summary>Quoted candidates for an error text, at most <see cref="MaxNameCandidates"/>, then how many more there are.</summary>
@@ -181,7 +182,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 }
             }
 
-            string baseDir = TrimTrailingSeparator(solutionDir);
+            string baseDir = DirectoryPath.TrimTrailingSeparators(solutionDir);
             var candidates = files
                 .Where(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase))
                 .Select(f => _pathResolver.TryGetRelativeNormalizedPath(f, baseDir, out string relative) ? relative : null)
@@ -247,7 +248,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             if (string.IsNullOrEmpty(solutionDir) || !_fileSystem.DirectoryExists(solutionDir))
                 return result;
 
-            string baseDir = TrimTrailingSeparator(solutionDir);
+            string baseDir = DirectoryPath.TrimTrailingSeparators(solutionDir);
             var pending = new Stack<string>();
             pending.Push(baseDir);
 
@@ -266,7 +267,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                     continue;
                 }
 
-                foreach (var entry in entries.Where(e => e.IsDirectory))
+                foreach (var entry in entries.Where(e => e.IsDirectory && !e.IsLink))
                 {
                     if (_pathResolver.TryGetRelativeNormalizedPath(entry.FullPath, baseDir, out string relative) && !string.IsNullOrEmpty(relative))
                         result.Add(relative);
@@ -284,22 +285,41 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         public async Task<List<string>> EnumerateFolderFilesAsync(
             IEnumerable<string> directories, string extensionFilter, int limit, CancellationToken cancellationToken = default)
         {
+            var (files, _) = await EnumerateFolderFilesLimitedAsync(directories, extensionFilter, limit, cancellationToken).ConfigureAwait(false);
+            return files;
+        }
+
+        /// <summary>
+        /// Enumerates the files under <paramref name="directories"/> recursively like <see cref="EnumerateFolderFilesAsync"/> and says whether the walk stopped at <paramref name="limit"/>.
+        /// </summary>
+        public async Task<(List<string> Files, bool IsTruncated)> EnumerateFolderFilesLimitedAsync(
+            IEnumerable<string> directories, string extensionFilter, int limit, CancellationToken cancellationToken = default)
+        {
             var result = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var extensions = VsSolutionFilesScanner.ParseExtensions(extensionFilter);
+            bool isTruncated = false;
 
             foreach (var directory in directories ?? Enumerable.Empty<string>())
             {
                 if (limit > 0 && result.Count >= limit)
+                {
+                    isTruncated = true;
                     break;
+                }
 
-                await WalkAsync(directory, extensions, limit, result, seen, cancellationToken).ConfigureAwait(false);
+                if (await WalkAsync(directory, extensions, limit, result, seen, cancellationToken).ConfigureAwait(false))
+                {
+                    isTruncated = true;
+                    break;
+                }
             }
 
-            return result;
+            return (result, isTruncated);
         }
 
-        private async Task WalkAsync(
+        /// <summary>Walks one folder; true when the file limit stopped the walk before the folder was exhausted. A folder that cannot be read is skipped, so one locked subfolder does not end the walk.</summary>
+        private async Task<bool> WalkAsync(
             string directory, HashSet<string> extensions, int limit, List<string> result, HashSet<string> seen, CancellationToken cancellationToken)
         {
             var pending = new Stack<string>();
@@ -310,7 +330,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                 cancellationToken.ThrowIfCancellationRequested();
                 string current = pending.Pop();
 
-                var entries = await _fileSystem.EnumerateDirectoryAsync(current, VsFileFilter.ExcludedDirectories, cancellationToken).ConfigureAwait(false);
+                List<LMLocal.Infrastructure.Persistence.FileSystemEntry> entries;
+                try
+                {
+                    entries = await _fileSystem.EnumerateDirectoryAsync(current, VsFileFilter.ExcludedDirectories, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    InternalLogger.Debug($"SearchScopeResolver: skipping folder '{current}': {ex.Message}");
+                    continue;
+                }
 
                 foreach (var entry in entries.Where(e => !e.IsDirectory))
                 {
@@ -321,14 +354,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
                     {
                         result.Add(entry.FullPath);
                         if (limit > 0 && result.Count >= limit)
-                            return;
+                            return true;
                     }
                 }
 
-                var subdirectories = entries.Where(e => e.IsDirectory).ToList();
+                var subdirectories = entries.Where(e => e.IsDirectory && !e.IsLink).ToList();
                 for (int i = subdirectories.Count - 1; i >= 0; i--)
                     pending.Push(subdirectories[i].FullPath);
             }
+
+            return false;
         }
 
         private static bool IsIncluded(string fullPath, string fileName, HashSet<string> extensions)
@@ -350,16 +385,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
 
             tail = tail.TrimEnd('/');
             return tail == "." || tail == ".." ? string.Empty : tail;
-        }
-
-        private static string TrimTrailingSeparator(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                return path;
-
-            string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-            return trimmed.EndsWith(":", StringComparison.Ordinal) ? trimmed + Path.DirectorySeparatorChar : trimmed;
         }
     }
 }

@@ -22,5 +22,8 @@ namespace LMLocal.Infrastructure.WebView
 
         /// <summary>One line the card shows under the code, such as the file a script call replaces; null when there is nothing to add.</summary>
         public string CodeNote { get; set; }
+
+        /// <summary>True when a permission covers one call with exactly these arguments: the card offers no permanent permission.</summary>
+        public bool ExactCallOnly { get; set; }
     }
 }

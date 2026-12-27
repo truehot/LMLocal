@@ -19,6 +19,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         public static bool ShouldExcludePath(string path) => SourceFileFilter.ShouldExcludePath(path);
 
         /// <summary>
+        /// Returns true when an excluded directory is a path component below <paramref name="rootDirectory"/>; a path outside the root is checked as a whole.
+        /// </summary>
+        public static bool ShouldExcludePath(string path, string rootDirectory) => SourceFileFilter.ShouldExcludePath(path, rootDirectory);
+
+        /// <summary>
         /// Returns true when the file name refers to a binary, image, font, archive, document, media, minified or junk file.
         /// </summary>
         public static bool IsExcludedFile(string fileName) => SourceFileFilter.IsExcludedFile(fileName);
@@ -27,5 +32,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
         /// Combined path + file filter.
         /// </summary>
         public static bool ShouldExclude(string path) => SourceFileFilter.ShouldExclude(path);
+
+        /// <summary>
+        /// Combined path + file filter where excluded directories are looked for only below <paramref name="rootDirectory"/>.
+        /// </summary>
+        public static bool ShouldExclude(string path, string rootDirectory) => SourceFileFilter.ShouldExclude(path, rootDirectory);
     }
 }

@@ -66,7 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             var controller = new WebViewHostController(
                 new Mock<IDebuggerContextService>().Object,
-                new Mock<IVsDependencies>().Object,
+                new Mock<IWorkspaceContext>().Object,
                 new Mock<IPathResolver>().Object,
                 () => null,
                 new Mock<IChatHistoryManager>().Object,
@@ -86,7 +86,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             return new WebViewHostController(
                 new Mock<IDebuggerContextService>().Object,
-                new Mock<IVsDependencies>().Object,
+                new Mock<IWorkspaceContext>().Object,
                 new Mock<IPathResolver>().Object,
                 () => null,
                 new Mock<IChatHistoryManager>().Object,

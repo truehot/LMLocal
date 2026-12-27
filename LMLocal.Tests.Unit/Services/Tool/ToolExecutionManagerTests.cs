@@ -56,6 +56,21 @@ namespace LMLocal.Tests.Unit.Services.Tool
         }
 
         [Test]
+        public async Task ExecuteToolAsync_ToolOfAnotherWorkspace_ReturnsTheReasonAndDoesNotRun()
+        {
+            const string reason = "Tool 'get_symbol_info' did not run: it needs an open solution; a folder is open.";
+            _toolRouterMock.Setup(r => r.GetUnavailableReason("get_symbol_info")).Returns(reason);
+            var call = new ToolCallRecord { CallId = "id1", FunctionName = "get_symbol_info", ArgumentsJson = null };
+
+            var res = await CreateManager().ExecuteToolAsync(call, CancellationToken.None, (IProgress<ToolActivityEvent>)null);
+
+            Assert.That(res.Error, Is.EqualTo(reason));
+            Assert.That(res.IsSuccess, Is.False);
+            _toolRouterMock.Verify(r => r.ExecuteAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>(),
+                It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()), Times.Never);
+        }
+
+        [Test]
         public async Task ExecuteToolAsync_ToolNotFound_ReturnsNotFoundError()
         {
             var call = new ToolCallRecord { CallId = "id1", FunctionName = "nonexist", ArgumentsJson = null };
@@ -171,6 +186,7 @@ namespace LMLocal.Tests.Unit.Services.Tool
         {
             var call = new ToolCallRecord { CallId = "id6", FunctionName = "invalid", ArgumentsJson = "{}", IsInvalid = true };
             AllowToolsInMainQueue("invalid");
+            _toolRouterMock.Setup(f => f.GetToolLabel("invalid")).Returns("'search' (docs)");
 
             var mgr = CreateManager();
             var res = await mgr.ExecuteToolAsync(call, CancellationToken.None, (IProgress<ToolActivityEvent>)null);
@@ -178,6 +194,8 @@ namespace LMLocal.Tests.Unit.Services.Tool
             Assert.That(res.ToolId, Is.EqualTo("id6"));
             Assert.That(res.ToolName, Is.EqualTo("invalid"));
             Assert.That(res.Error, Does.Contain("not valid JSON"));
+            Assert.That(res.Error, Does.StartWith("Tool 'invalid'"), "the model reads the name it called");
+            Assert.That(res.UserMessage, Does.StartWith("Tool 'search' (docs):"), "the user reads the name of the server");
             Assert.That(res.IsSuccess, Is.False);
             _toolRouterMock.Verify(
                 f => f.ExecuteAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()),

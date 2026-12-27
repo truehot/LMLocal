@@ -5,7 +5,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 {
     /// <summary>
     /// Text buffer capped at a number of chars: a stream within the cap is kept whole; a longer one keeps its first
-    /// chars and its last <see cref="TailSize"/> chars, so the run summary printed last survives a huge log.
+    /// chars and its last <see cref="TailSize"/> chars, so the run summary printed last survives a huge log. It can be read
+    /// while a child process that outlived the command still writes to it.
     /// </summary>
     internal sealed class HeadTailBuffer
     {
@@ -19,6 +20,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         /// </summary>
         private const int TailSize = 64 * 1024;
 
+        private readonly object _sync = new object();
         private readonly StringBuilder _head = new StringBuilder();
         private readonly StringBuilder _tail = new StringBuilder();
         private readonly int _headSize;
@@ -34,7 +36,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         /// <summary>
         /// True when the stream was longer than the cap and its middle is not kept.
         /// </summary>
-        public bool Truncated => SkippedChars > 0;
+        public bool Truncated
+        {
+            get
+            {
+                lock (_sync)
+                    return SkippedChars > 0;
+            }
+        }
 
         private long SkippedChars => _droppedChars + Math.Max(0, _tail.Length - _tailSize);
 
@@ -55,24 +64,33 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (string.IsNullOrEmpty(text))
                 return;
 
-            int toHead = Math.Min(text.Length, _headSize - _head.Length);
-            if (toHead > 0)
-                _head.Append(text, 0, toHead);
-            if (toHead == text.Length)
-                return;
-
-            _tail.Append(text, toHead, text.Length - toHead);
-
-            // Trimmed in batches: removing from the front of a StringBuilder on every line would be quadratic.
-            if (_tail.Length > 2 * _tailSize)
+            lock (_sync)
             {
-                int excess = _tail.Length - _tailSize;
-                _tail.Remove(0, excess);
-                _droppedChars += excess;
+                int toHead = Math.Min(text.Length, _headSize - _head.Length);
+                if (toHead > 0)
+                    _head.Append(text, 0, toHead);
+                if (toHead == text.Length)
+                    return;
+
+                _tail.Append(text, toHead, text.Length - toHead);
+
+                // Trimmed in batches: removing from the front of a StringBuilder on every line would be quadratic.
+                if (_tail.Length > 2 * _tailSize)
+                {
+                    int excess = _tail.Length - _tailSize;
+                    _tail.Remove(0, excess);
+                    _droppedChars += excess;
+                }
             }
         }
 
         public override string ToString()
+        {
+            lock (_sync)
+                return BuildText();
+        }
+
+        private string BuildText()
         {
             long skipped = SkippedChars;
             if (skipped == 0)

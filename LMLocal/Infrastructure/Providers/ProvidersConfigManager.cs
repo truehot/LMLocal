@@ -31,9 +31,7 @@ namespace LMLocal.Infrastructure.Providers
         private readonly ApiKeyFileLock _keyFileLock;
         private readonly string _settingsFilePath;
 
-        /// <summary>
-        /// Defines which ModelProvider enum values are default (built-in), with their stable IDs and default base URLs.
-        /// </summary>
+        /// <summary>Defines the built-in profiles with their stable IDs and default base URLs; a new built-in profile takes ID 99, 98 and below, because 6 and above are already taken by profiles of existing users.</summary>
         private static readonly (int Id, ModelProvider Provider, string BaseUrl)[] DefaultProviderDefs =
         {
             (0, ModelProvider.LmStudio, "http://localhost:1234"),

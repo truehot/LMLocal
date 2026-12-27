@@ -5,6 +5,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -27,15 +28,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             _cache = new SearchResultCache();
 
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
-            _tool = new FindFiles(vs.Object, Mock.Of<IVsSolutionFilesScanner>(), _cache);
+            _tool = new FindFiles(TestWorkspaceContext.ForSolution(SolutionDir), Mock.Of<IVsSolutionFilesScanner>(), _cache);
         }
 
         private void Cache(string name, string extension, int count, string project = null)
         {
-            _cache.Set(FindFiles.BuildCacheKey(name, extension, project), SolutionDir, new CachedToolResults<FindFiles.FileSearchResult>
+            _cache.Set(FindFiles.BuildCacheKey(name, extension, project), _cache.Version, new CachedToolResults<FindFiles.FileSearchResult>
             {
                 AllResults = Enumerable.Range(1, count).Select(i => new FindFiles.FileSearchResult { FilePath = name.TrimEnd('*') + i + ".cs" }).ToList(),
                 ItemsScanned = count,
@@ -58,7 +56,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var page = await RunAsync(new Dictionary<string, object> { ["file_name"] = "A*", ["extension_filter"] = ".cs", ["max_results"] = 50 });
 
             Assert.That(page.Results.Count, Is.EqualTo(50));
-            Assert.That(page.NextPageToken, Is.EqualTo(_cache.GetId(FindFiles.BuildCacheKey("A*", ".cs", null)) + ":50"));
+            Assert.That(page.NextPageToken, Is.EqualTo(_cache.GetId(FindFiles.BuildCacheKey("A*", ".cs", null), _cache.Version) + ":50"));
             Assert.That(page.Showing, Is.EqualTo("page 1 of 3"));
             Assert.That(page.Warning, Is.Null);
         }
@@ -97,7 +95,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             Cache("A*", null, 120);
             Cache("B*", null, 10);
-            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null)) + ":50";
+            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null), _cache.Version) + ":50";
 
             var page = await RunAsync(new Dictionary<string, object> { ["file_name"] = "B*", ["page_token"] = token });
 
@@ -122,7 +120,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task Last_WithTheTokenOnly_ReturnsTheLastPage()
         {
             Cache("A*", null, 120);
-            string id = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null));
+            string id = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null), _cache.Version);
 
             var page = await RunAsync(new Dictionary<string, object> { ["page_token"] = id + ":last", ["max_results"] = 50 });
 
@@ -156,7 +154,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task TokenOfAClearedCache_WithTheName_ComputesAgainWithAWarning()
         {
             Cache("A*", null, 120);
-            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null)) + ":50";
+            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null), _cache.Version) + ":50";
             _cache.Clear();
             Cache("A*", null, 120); // the scanner is not available in a unit test: the same request is cached again under a new id
 
@@ -170,7 +168,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task TokenOfAClearedCache_WithoutTheName_SaysToRepeatTheFirstRequest()
         {
             Cache("A*", null, 120);
-            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null)) + ":50";
+            string token = _cache.GetId(FindFiles.BuildCacheKey("A*", null, null), _cache.Version) + ":50";
             _cache.Clear();
 
             var page = await RunAsync(new Dictionary<string, object> { ["page_token"] = token });

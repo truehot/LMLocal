@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using NUnit.Framework;
@@ -28,11 +29,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tempDir = Path.Combine(Path.GetTempPath(), "LMLocalTotalLines", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
 
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(_tempDir);
+            var workspace = TestWorkspaceContext.ForSolution(_tempDir);
 
-            _reader = new ReadFileLines(vsMock.Object, new PathResolver(), new DefaultFileSystem());
+            _reader = new ReadFileLines(workspace, new PathResolver(), new DefaultFileSystem());
 
             File.WriteAllText(Path.Combine(_tempDir, "five.txt"), "1\n2\n3\n4\n5\n");
             File.WriteAllText(Path.Combine(_tempDir, "empty.txt"), string.Empty);

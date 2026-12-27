@@ -33,32 +33,32 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tool = new GetSymbolInfo(Mock.Of<IPathResolver>(), _cache, Mock.Of<IFileSystem>());
             _key = GetSymbolInfo.BuildCacheKey(Symbol, File, true);
 
-            _cache.Set(_key, "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            _cache.Set(_key, _cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
                         SymbolName = Symbol,
-                        Definitions = new List<GetSymbolInfo.DefinitionItem>
+                        Definitions = new List<DefinitionItem>
                         {
-                            new GetSymbolInfo.DefinitionItem { FilePath = File, Line = 25, EndLine = 25, SymbolKind = "Property" }
+                            new DefinitionItem { FilePath = File, Line = 25, EndLine = 25, SymbolKind = "Property" }
                         },
                         References = Enumerable.Range(1, 120)
-                            .Select(i => new GetSymbolInfo.ReferenceItem { FilePath = "Use.cs", LineNumber = i, LineText = "x" })
+                            .Select(i => new ReferenceItem { FilePath = "Use.cs", LineNumber = i, LineText = "x" })
                             .ToList()
                     }
                 },
                 ItemsScanned = 1
             });
-            _id = _cache.GetId(_key);
+            _id = _cache.GetId(_key, _cache.Version);
         }
 
-        private async Task<GetSymbolInfo.SymbolInfoResponse> RunAsync(Dictionary<string, object> parameters)
+        private async Task<SymbolInfoResponse> RunAsync(Dictionary<string, object> parameters)
         {
             var result = await _tool.ExecuteAsync(parameters);
-            Assert.That(result, Is.TypeOf<GetSymbolInfo.SymbolInfoResponse>());
-            return (GetSymbolInfo.SymbolInfoResponse)result;
+            Assert.That(result, Is.TypeOf<SymbolInfoResponse>());
+            return (SymbolInfoResponse)result;
         }
 
         [Test]
@@ -127,14 +127,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             // The token belongs to ToolCalls, the call asks for another symbol (cached, so that no Visual Studio is needed):
             // nothing of the token entry may be returned for it, and the page starts at the beginning.
-            _cache.Set(GetSymbolInfo.BuildCacheKey("SomethingElse", null, true), "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            _cache.Set(GetSymbolInfo.BuildCacheKey("SomethingElse", null, true), _cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
                         SymbolName = "SomethingElse",
-                        References = Enumerable.Range(1, 10).Select(i => new GetSymbolInfo.ReferenceItem { FilePath = "Other.cs", LineNumber = i, LineText = "y" }).ToList()
+                        References = Enumerable.Range(1, 10).Select(i => new ReferenceItem { FilePath = "Other.cs", LineNumber = i, LineText = "y" }).ToList()
                     }
                 },
                 ItemsScanned = 1
@@ -205,14 +205,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             string token = _id + ":50";
             _cache.Clear();
-            _cache.Set(_key, "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            _cache.Set(_key, _cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo> { new GetSymbolInfo.SymbolInfo { SymbolName = Symbol } },
+                AllResults = new List<SymbolInfo> { new SymbolInfo { SymbolName = Symbol } },
                 ItemsScanned = 1
             });
 
             // The same key got a new entry with a new id: the old token must not read it.
-            Assert.That(_cache.GetId(_key), Is.Not.EqualTo(_id));
+            Assert.That(_cache.GetId(_key, _cache.Version), Is.Not.EqualTo(_id));
 
             var page = await RunAsync(new Dictionary<string, object> { ["page_token"] = token });
 
@@ -298,15 +298,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task Note_OfTheEntry_IsReturnedWithEveryPage()
         {
             string key = GetSymbolInfo.BuildCacheKey("Name", null, true);
-            _cache.Set(key, "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            _cache.Set(key, _cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
                         SymbolName = "Name",
                         Note = "2 different symbols named 'Name' were found",
-                        References = Enumerable.Range(1, 60).Select(i => new GetSymbolInfo.ReferenceItem { FilePath = "Use.cs", LineNumber = i, LineText = "x" }).ToList()
+                        References = Enumerable.Range(1, 60).Select(i => new ReferenceItem { FilePath = "Use.cs", LineNumber = i, LineText = "x" }).ToList()
                     }
                 },
                 ItemsScanned = 1

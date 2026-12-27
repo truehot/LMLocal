@@ -300,6 +300,49 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(later.IsRunnable, Is.True, "a run without its own check reads the file as it is now");
         }
 
+        [TestCase("BaseUrl")]
+        [TestCase("ModelId")]
+        [TestCase("ProviderType")]
+        [TestCase("SwitchedOn")]
+        public void PrepareForRun_ScriptModelChangedAfterTheCheck_IsRefused(string change)
+        {
+            const string code = "System.Console.WriteLine(1);";
+            ScriptsConfigFile atRun = WithModel();
+            if (change == "BaseUrl") atRun.Model.BaseUrl = "http://other:1234";
+            if (change == "ModelId") atRun.Model.ModelId = "other";
+            if (change == "ProviderType") atRun.Model.ProviderType = "openai";
+            ScriptsConfigFile atCheck = WithModel();
+            atCheck.EnableModelCalls = change != "SwitchedOn";
+
+            _preparer.PrepareForApproval("{\"action\":\"run\",\"code\":\"" + code + "\"}", atCheck, _solution);
+            PreparedScript run = _preparer.PrepareForRun(Call(ScriptPreparer.RunAction, code: code), atRun, _solution);
+
+            Assert.That(run.IsRunnable, Is.False);
+            Assert.That(run.ArgumentError, Does.Contain("script model"));
+        }
+
+        [Test]
+        public void PrepareForRun_OnlyTheKeyChanged_Runs()
+        {
+            const string code = "System.Console.WriteLine(1);";
+            ScriptsConfigFile atRun = WithModel();
+            atRun.Model.ApiKey = "sk-renewed";
+
+            _preparer.PrepareForApproval("{\"action\":\"run\",\"code\":\"" + code + "\"}", WithModel(), _solution);
+            PreparedScript run = _preparer.PrepareForRun(Call(ScriptPreparer.RunAction, code: code), atRun, _solution);
+
+            Assert.That(run.IsRunnable, Is.True, Describe(run));
+        }
+
+        private static ScriptsConfigFile WithModel()
+        {
+            ScriptsConfigFile config = ScriptsConfigFile.CreateDefault();
+            config.ScriptFolder = "Script";
+            config.EnableModelCalls = true;
+            config.Model = new ScriptsModelConfig { ProviderType = "lmstudio", BaseUrl = "http://localhost:1234", ApiKey = "sk-script", ModelId = "gemma4" };
+            return config;
+        }
+
         [Test]
         public void Prepare_SavedScriptFileFarOverTheLimit_IsRefusedBeforeReading()
         {
@@ -383,7 +426,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             PreparedScript script = _preparer.Prepare(Call(ScriptPreparer.RunAction, path: "count.cs"), _config, null);
 
             Assert.That(script.IsRunnable, Is.False);
-            Assert.That(script.ArgumentError, Does.Contain("open the solution"));
+            Assert.That(script.ArgumentError, Does.Contain("open the solution or folder"));
         }
 
         [Test]

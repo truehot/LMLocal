@@ -15,6 +15,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions
         /// </summary>
         ToolAccessLevel AccessLevel { get; }
 
+        /// <summary>Workspace kinds this tool works in; the tool is offered to the model only while the current workspace kind is one of them.</summary>
+        WorkspaceSupport SupportedWorkspaces { get; }
+
         string GetProcessingMessage(Dictionary<string, object> parameters);
         string GetCompletionMessage(object result);
         Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default);

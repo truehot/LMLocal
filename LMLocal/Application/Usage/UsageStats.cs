@@ -22,7 +22,7 @@ namespace LMLocal.Application.Usage
         public List<UsageModelRow> Models { get; set; } = new List<UsageModelRow>();
 
         /// <summary>
-        /// BY SOLUTION rows, largest prompt first; one row without a name holds the records that know no solution.
+        /// BY WORKSPACE rows, largest prompt first; one row without a name holds the records that know no solution.
         /// </summary>
         public List<UsageSolutionRow> Solutions { get; set; } = new List<UsageSolutionRow>();
 
@@ -105,7 +105,7 @@ namespace LMLocal.Application.Usage
         public bool Estimated { get; set; }
     }
 
-    /// <summary>One BY SOLUTION row; the records without a solution form one row without a name.</summary>
+    /// <summary>One BY WORKSPACE row; the records without a solution form one row without a name.</summary>
     internal sealed class UsageSolutionRow
     {
         /// <summary>Name of the solution: the file name without extension; null for the records without a solution.</summary>

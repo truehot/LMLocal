@@ -48,7 +48,7 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             {
                 Required = true,
                 ServerName = tool.GetServerId(),
-                ToolName = tool.ToolName,
+                ToolName = tool.ServerToolName,
                 Journal = ToolApprovalJournals.Mcp
             };
 
@@ -60,9 +60,9 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
             return requirement;
         }
 
-        public Task SetAlwaysAllowAsync(string serverName, string toolName, CancellationToken cancellationToken = default)
+        public Task SetAlwaysAllowAsync(ToolApprovalRequirement requirement, CancellationToken cancellationToken = default)
         {
-            return _configManager.SetToolPermissionAsync(serverName, toolName, AllowPermission, cancellationToken);
+            return _configManager.SetToolPermissionAsync(requirement.ServerName, requirement.ToolName, AllowPermission, cancellationToken);
         }
 
         /// <summary>

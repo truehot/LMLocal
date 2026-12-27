@@ -104,6 +104,19 @@ namespace LMLocal.Core.Common
         }
 
         /// <summary>
+        /// Returns true when an excluded directory is a path component below <paramref name="rootDirectory"/>: a project
+        /// that itself lives under a folder with an excluded name keeps its files. A path outside the root is checked as a whole.
+        /// </summary>
+        public static bool ShouldExcludePath(string path, string rootDirectory)
+        {
+            if (string.IsNullOrEmpty(path))
+                return false;
+
+            string belowRoot = PathBelowRoot(path, rootDirectory);
+            return ShouldExcludePath(belowRoot ?? path);
+        }
+
+        /// <summary>
         /// Returns true when the file name refers to a binary, image, font, archive, document, media, minified or junk file.
         /// </summary>
         public static bool IsExcludedFile(string fileName)
@@ -133,6 +146,48 @@ namespace LMLocal.Core.Common
                 return false;
 
             return ShouldExcludePath(path) || IsExcludedFile(Path.GetFileName(path));
+        }
+
+        /// <summary>
+        /// Combined path + file filter where excluded directories are looked for only below <paramref name="rootDirectory"/>; the file name itself is always checked.
+        /// </summary>
+        public static bool ShouldExclude(string path, string rootDirectory)
+        {
+            if (string.IsNullOrEmpty(path))
+                return false;
+
+            return ShouldExcludePath(path, rootDirectory) || IsExcludedFile(Path.GetFileName(path));
+        }
+
+        /// <summary>
+        /// The part of <paramref name="path"/> below <paramref name="rootDirectory"/>; an empty string for the root itself and null when the path is not inside that root.
+        /// </summary>
+        private static string PathBelowRoot(string path, string rootDirectory)
+        {
+            if (string.IsNullOrEmpty(rootDirectory))
+                return null;
+
+            int rootLength = rootDirectory.Length;
+            while (rootLength > 0 && (rootDirectory[rootLength - 1] == '\\' || rootDirectory[rootLength - 1] == '/'))
+                rootLength--;
+
+            if (rootLength == 0)
+                return null;
+
+            if (string.Compare(path, 0, rootDirectory, 0, Math.Min(rootLength, path.Length), StringComparison.OrdinalIgnoreCase) != 0)
+                return null;
+
+            if (path.Length == rootLength)
+                return string.Empty;
+
+            if (path.Length < rootLength)
+                return null;
+
+            char next = path[rootLength];
+            if (next != '\\' && next != '/')
+                return null;
+
+            return path.Substring(rootLength + 1);
         }
 
         /// <summary>

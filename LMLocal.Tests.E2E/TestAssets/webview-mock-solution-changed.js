@@ -14,12 +14,19 @@ window.__keepsChat = false;
 window.__promptResponds = true;
 window.__lastSessionDelay = 0;
 window.__hostHasHistory = false;
+window.__writeTools = false;
+window.__settingsFail = false;
 
 window.__emitBridgeMessage = (msg) => {
     _listeners.forEach(fn => { try { fn({ data: msg }); } catch (e) { /* swallow */ } });
 };
 
-const __settings = JSON.stringify({ AutoLoadOnStartup: true, EnableChatLogging: true, AutoLoadLastHistory: true });
+const __settings = () => JSON.stringify({ AutoLoadOnStartup: true, EnableChatLogging: true, AutoLoadLastHistory: true, EnableAiWriteTools: window.__writeTools === true });
+
+const __getSettings = async () => {
+    if (window.__settingsFail) throw new Error('settings failed');
+    return __settings();
+};
 
 const __restoredSession = JSON.stringify({
     hasSession: true,
@@ -83,7 +90,7 @@ const __mockBridge = {
     CopyToClipboardAsync: async (text) => true,
     GetInstructionsAsync: async () => JSON.stringify({ tabs: [] }),
     UpdateInstructionsAsync: async (json) => true,
-    GetSettingsAsync: async () => __settings,
+    GetSettingsAsync: __getSettings,
     UpdateSettingsAsync: async (json) => true
 };
 
@@ -141,7 +148,7 @@ function __startMock() {
             FocusAsync: async () => {},
         };
         window.__settingsOverride = {
-            GetSettingsAsync: async () => __settings,
+            GetSettingsAsync: __getSettings,
             UpdateSettingsAsync: async (json) => true,
             TestConnectionAsync: async (json) => JSON.stringify({ success: true }),
         };

@@ -5,6 +5,7 @@ using EnvDTE;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 {
@@ -53,6 +54,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 InternalLogger.Warn($"DocumentSyncGuard: cannot read the editor buffer of '{absolutePath}'", ex);
                 return "Failed to read the editor buffer to verify synchronization.";
             }
+
+            await TaskScheduler.Default;
 
             string diskText;
             try

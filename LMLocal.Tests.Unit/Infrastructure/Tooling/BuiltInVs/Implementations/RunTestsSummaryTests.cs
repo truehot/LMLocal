@@ -1,9 +1,11 @@
+using LMLocal.Infrastructure.VisualStudio;
 using System;
 using System.Text;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using NUnit.Framework;
@@ -416,7 +418,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         private static RunTests CreateTool()
-            => new RunTests(Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
+            => new RunTests(Mock.Of<IVsDependencies>(), TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
 
         [Test]
         public void CompletionMessage_FilteredRun_NamesTheFilter()

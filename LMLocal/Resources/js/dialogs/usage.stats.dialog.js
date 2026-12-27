@@ -6,7 +6,8 @@ import { formatTokens as formatTokensShort } from '@app/lib/formatting.js';
 const SOURCE_LABELS = {
     main: 'Main',
     subagent: 'Subagents',
-    compaction: 'Compaction'
+    compaction: 'Compaction',
+    script: 'Scripts'
 };
 
 const PERIODS = ['current', 'today', 'yesterday', '3d', '7d', '30d'];
@@ -36,10 +37,7 @@ function formatDuration(ms) {
  * Token count with two decimals in millions (16.19m), so the figures of neighbouring rows still add up.
  */
 function formatTokens(n) {
-    const num = Number(n);
-    if (Number.isFinite(num) && Math.abs(num) >= 1_000_000)
-        return (num / 1_000_000).toFixed(2) + "m";
-    return formatTokensShort(n);
+    return formatTokensShort(n, 2);
 }
 
 /**
@@ -326,13 +324,13 @@ export class UsageStatsDialog {
         `;
     }
 
-    /** BY SOLUTION block, shown only when the selection holds more than one solution. */
+    /** BY WORKSPACE block, shown only when the selection holds more than one solution. */
     _renderSolutions(solutions) {
         const rows = Array.isArray(solutions) ? solutions : [];
         if (rows.length <= 1) return '';
 
         const body = rows.map(row => {
-            const name = row.name || 'No solution';
+            const name = row.name || 'No workspace';
             const nameTitle = row.path ? ` title="${escapeHtml(row.path)}"` : '';
             const duration = row.durationMs > 0 ? formatDuration(row.durationMs) : '—';
 
@@ -348,7 +346,7 @@ export class UsageStatsDialog {
 
         return `
             <div class="usage-block usage-card">
-                ${renderGridHead('BY SOLUTION', ['In', 'Out', 'Time'])}
+                ${renderGridHead('BY WORKSPACE', ['In', 'Out', 'Time'])}
                 ${body}
             </div>
         `;

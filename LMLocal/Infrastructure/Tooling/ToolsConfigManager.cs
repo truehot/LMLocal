@@ -129,7 +129,7 @@ namespace LMLocal.Infrastructure.Tooling
                 {
                     try
                     {
-                        loaded = fileContent.FromJson<ToolsConfigFile>() ?? defaultConfig;
+                        loaded = NormalizeLegacyToolNames(fileContent.FromJson<ToolsConfigFile>() ?? defaultConfig);
                     }
                     catch (Exception ex)
                     {
@@ -175,6 +175,46 @@ namespace LMLocal.Infrastructure.Tooling
             {
                 _saveSemaphore.Release();
             }
+        }
+
+        /// <summary>Applies renames through the tool ids, so a tools.json written with an old name keeps its enabled state; when both names are present, the entry written with the current name wins.</summary>
+        private static ToolsConfigFile NormalizeLegacyToolNames(ToolsConfigFile config)
+        {
+            if (config?.Tools == null)
+                return config;
+
+            var indexById = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var renamedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var tools = new List<ToolConfig>(config.Tools.Count);
+            foreach (ToolConfig tool in config.Tools)
+            {
+                if (tool == null)
+                    continue;
+
+                string writtenId = tool.Id;
+                tool.Id = LegacyToolNames.Normalize(tool.Id);
+                if (string.IsNullOrEmpty(tool.Id))
+                    continue;
+
+                bool wasRenamed = !string.Equals(writtenId, tool.Id, StringComparison.OrdinalIgnoreCase);
+                if (indexById.TryGetValue(tool.Id, out int index))
+                {
+                    if (wasRenamed || !renamedIds.Contains(tool.Id))
+                        continue;
+
+                    tools[index] = tool;
+                    renamedIds.Remove(tool.Id);
+                    continue;
+                }
+
+                indexById[tool.Id] = tools.Count;
+                tools.Add(tool);
+                if (wasRenamed)
+                    renamedIds.Add(tool.Id);
+            }
+
+            config.Tools = tools;
+            return config;
         }
 
         public void Dispose()

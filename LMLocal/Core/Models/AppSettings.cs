@@ -80,6 +80,12 @@ namespace LMLocal.Core.Models
         /// </summary>
         public bool EnableAiWriteTools { get; set; } = false;
 
+        /// <summary>When true, the AI may run dotnet, npm and npx commands with the run_command tool.</summary>
+        public bool EnableRunCommand { get; set; } = false;
+
+        /// <summary>When a run_command call needs confirmation: "ask" shows a card unless the same command is allowed for the chat session, "allow" runs without a card; any other value works as "ask".</summary>
+        public string RunCommandApprovalMode { get; set; } = "ask";
+
         /// <summary>
         /// When true, the SubAgent feature is enabled.
         /// </summary>
@@ -169,6 +175,8 @@ namespace LMLocal.Core.Models
                 && KeepChatOnSolutionChange == other.KeepChatOnSolutionChange
                 && EnableAiTools == other.EnableAiTools
                 && EnableAiWriteTools == other.EnableAiWriteTools
+                && EnableRunCommand == other.EnableRunCommand
+                && string.Equals(RunCommandApprovalMode, other.RunCommandApprovalMode, StringComparison.OrdinalIgnoreCase)
                 && EnableSubAgents == other.EnableSubAgents
                 && EnableCodeCollapse == other.EnableCodeCollapse
                 && OpenToolFilesInEditor == other.OpenToolFilesInEditor
@@ -206,6 +214,8 @@ namespace LMLocal.Core.Models
                 hash = hash * 23 + KeepChatOnSolutionChange.GetHashCode();
                 hash = hash * 23 + EnableAiTools.GetHashCode();
                 hash = hash * 23 + EnableAiWriteTools.GetHashCode();
+                hash = hash * 23 + EnableRunCommand.GetHashCode();
+                hash = hash * 23 + (RunCommandApprovalMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(RunCommandApprovalMode) : 0);
                 hash = hash * 23 + EnableSubAgents.GetHashCode();
                 hash = hash * 23 + EnableCodeCollapse.GetHashCode();
                 hash = hash * 23 + OpenToolFilesInEditor.GetHashCode();

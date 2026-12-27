@@ -1,10 +1,38 @@
 ﻿import settingsStore from '@app/store/settings.store.js';
 import providersStore from '@app/store/providers.store.js';
 
+export const normalizeUrl = (url) => (url || '').trim().replace(/\/+$/, '').toLowerCase();
+
+const matchesKey = (provider, apiKey) => !provider.customApiKey || provider.customApiKey === apiKey;
+
 /**
  * Resolves the human-readable display name of the currently active provider.
  */
 export const providerResolver = {
+
+    /**
+     * Finds the profile with the given type and ID: the only match, or the best of several by base URL and API key,
+     * then by a filled base URL when the address is unknown, then the first one in the list.
+     */
+    find(list, { type, id, baseUrl, apiKey } = {}) {
+        if (!Array.isArray(list) || id === null || id === undefined) return null;
+
+        const wantedType = (type || '').toLowerCase();
+        const candidates = list.filter(p => p && p.id === id
+            && (!wantedType || (p.providerType || '').toLowerCase() === wantedType));
+
+        if (candidates.length === 0) return null;
+        if (candidates.length === 1) return candidates[0];
+
+        const url = normalizeUrl(baseUrl);
+        if (url) {
+            const sameUrl = candidates.filter(p => normalizeUrl(p.customBaseUrl) === url);
+            if (sameUrl.length > 0) return sameUrl.find(p => matchesKey(p, apiKey)) || sameUrl[0];
+            return candidates[0];
+        }
+
+        return candidates.find(p => normalizeUrl(p.customBaseUrl) !== '') || candidates[0];
+    },
 
     getCurrentDisplayName() {
         const { Provider, ProviderId, LmStudioBaseUrl, ApiKey } = settingsStore.getState();
@@ -14,7 +42,7 @@ export const providerResolver = {
         const all = [...(defaultProviders || []), ...(providers || [])];
 
         if (ProviderId != null) {
-            const found = all.find(p => p && p.providerType === Provider && p.id === ProviderId);
+            const found = this.find(all, { type: Provider, id: ProviderId, baseUrl: LmStudioBaseUrl, apiKey: ApiKey });
             return found?.name || null;
         }
 

@@ -53,7 +53,13 @@ namespace LMLocal.ScriptHost.Api
 
         internal static IEnumerable<string> ReadLines(string prefix, string path)
         {
-            return new PagedLines(prefix, path ?? string.Empty, DefaultPageSize);
+            return new PagedLines(prefix, path ?? string.Empty, DefaultPageSize, null);
+        }
+
+        /// <summary>The first lines only: the host is never asked for more than <paramref name="count"/> lines.</summary>
+        internal static IEnumerable<string> ReadLines(string prefix, string path, int count)
+        {
+            return new PagedLines(prefix, path ?? string.Empty, DefaultPageSize, Math.Max(0, count));
         }
 
         internal static string[] ReadTailLines(string prefix, string path, int count)
@@ -104,6 +110,7 @@ namespace LMLocal.ScriptHost.Api
             private readonly string _prefix;
             private readonly string _path;
             private readonly int _pageSize;
+            private readonly int? _limit;
 
             private List<string> _page;
             private int _indexOnPage;
@@ -111,11 +118,12 @@ namespace LMLocal.ScriptHost.Api
             private bool _started;
             private bool _finished;
 
-            internal PagedLines(string prefix, string path, int pageSize)
+            internal PagedLines(string prefix, string path, int pageSize, int? limit)
             {
                 _prefix = prefix;
                 _path = path;
                 _pageSize = pageSize;
+                _limit = limit;
             }
 
             public string Current { get; private set; }
@@ -124,7 +132,7 @@ namespace LMLocal.ScriptHost.Api
 
             public IEnumerator<string> GetEnumerator()
             {
-                return new PagedLines(_prefix, _path, _pageSize);
+                return new PagedLines(_prefix, _path, _pageSize, _limit);
             }
 
             IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -140,7 +148,7 @@ namespace LMLocal.ScriptHost.Api
                         return true;
                     }
 
-                    if (_finished || !LoadNextPage())
+                    if (_finished || _offset >= _limit || !LoadNextPage())
                         return false;
                 }
             }
@@ -148,11 +156,12 @@ namespace LMLocal.ScriptHost.Api
             private bool LoadNextPage()
             {
                 _started = true;
+                int size = _limit.HasValue ? Math.Min(_pageSize, _limit.Value - _offset) : _pageSize;
                 BrokerReply reply = BrokerChannel.Send(
                     _prefix + ".read_lines",
                     _path,
                     _offset.ToString(CultureInfo.InvariantCulture),
-                    _pageSize.ToString(CultureInfo.InvariantCulture));
+                    size.ToString(CultureInfo.InvariantCulture));
 
                 _page = reply.Lines ?? new List<string>();
                 _indexOnPage = 0;

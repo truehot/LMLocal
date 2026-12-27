@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.HttpWrapper;
 using LMLocal.Infrastructure.Tooling.Mcp.Client;
+using LMLocal.Infrastructure.Tooling.Mcp.Models;
 using NUnit.Framework;
 using Newtonsoft.Json.Linq;
 
@@ -272,6 +273,47 @@ namespace LMLocal.Tests.Unit.Infrastructure.Mcp
             });
 
             Assert.That(initializeCount, Is.EqualTo(0), "a 404 without session id must not trigger recovery");
+        }
+
+        private static HttpMcpClient ClientAnswering(string body)
+        {
+            var wrapper = new FakeHttpClientWrapper(req => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+
+            return new HttpMcpClient("https://example.local/api", wrapper, requestTimeout: TimeSpan.FromSeconds(5));
+        }
+
+        [Test]
+        public void CallToolAsync_ProtocolError_ThrowsItsMessage()
+        {
+            var client = ClientAnswering("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}");
+
+            var ex = Assert.ThrowsAsync<InvalidOperationException>(
+                () => client.CallToolAsync("search", new Dictionary<string, object>(), CancellationToken.None));
+
+            Assert.That(ex.Message, Does.Contain("Unknown tool: search"));
+        }
+
+        [Test]
+        public void CallToolAsync_WithoutAResult_Throws()
+        {
+            var client = ClientAnswering("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}");
+
+            Assert.ThrowsAsync<InvalidOperationException>(
+                () => client.CallToolAsync("search", new Dictionary<string, object>(), CancellationToken.None));
+        }
+
+        [Test]
+        public async Task CallToolAsync_WithoutText_ReturnsTheWholeAnswer()
+        {
+            var client = ClientAnswering("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"image\"}]}}");
+
+            object result = await client.CallToolAsync("search", new Dictionary<string, object>(), CancellationToken.None);
+
+            Assert.That(result, Is.InstanceOf<ToolCallResponse>());
+            Assert.That(((ToolCallResponse)result).Content.Single().Type, Is.EqualTo("image"));
         }
 
         [Test]

@@ -8,6 +8,7 @@ using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -30,11 +31,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _tempDir = Path.Combine(Path.GetTempPath(), "LMLocalReadFiles", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
 
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(_tempDir);
+            var workspace = TestWorkspaceContext.ForSolution(_tempDir);
 
-            _reader = new ReadFileLines(vsMock.Object, new PathResolver(), new DefaultFileSystem());
+            _reader = new ReadFileLines(workspace, new PathResolver(), new DefaultFileSystem());
 
             File.WriteAllText(Path.Combine(_tempDir, "a.txt"), "a1\na2\na3\na4\na5\n");
             File.WriteAllText(Path.Combine(_tempDir, "b.txt"), "b1\nb2\nb3\n");
@@ -101,7 +100,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(response.Files[0].FilePath, Is.EqualTo(@"sub\c.txt"));
             Assert.That(response.Files[0].Content.Select(l => l.Text), Is.EqualTo(new[] { "c2" }));
             Assert.That(response.Files[0].Note, Is.EqualTo(
-                @"Path 'other\c.txt' does not exist; used 'sub\c.txt', the only file with that name in the solution. Cite this path."));
+                @"Path 'other\c.txt' does not exist; used 'sub\c.txt', the only file with that name in the workspace. Cite this path."));
             Assert.That(response.Files[1].Note, Is.Null, "a path that exists has no note");
         }
 

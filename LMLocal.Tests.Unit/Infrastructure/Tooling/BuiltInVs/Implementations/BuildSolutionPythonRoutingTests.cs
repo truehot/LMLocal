@@ -97,6 +97,34 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [Test]
+        public void ResolvePythonTargets_DriveRootIsOpen_FindsTheNestedProjectByItsPath()
+        {
+            _folder.CreateFile("pyproject.toml", "[project]\nname='demo'\n");
+            string driveRoot = Path.GetPathRoot(_folder.Path);
+            string relativePath = _folder.Path.Substring(driveRoot.Length);
+
+            BuildSolution.PythonTargetResolution folder = BuildSolution.ResolvePythonTargetsFromSnapshot(
+                relativePath, driveRoot, string.Empty, null, null);
+            BuildSolution.PythonTargetResolution marker = BuildSolution.ResolvePythonTargetsFromSnapshot(
+                Path.Combine(relativePath, "pyproject.toml"), driveRoot, string.Empty, null, null);
+
+            Assert.That(folder.Targets.Count, Is.EqualTo(1), folder.Error);
+            Assert.That(folder.Targets[0].Directory, Is.EqualTo(_folder.Path));
+            Assert.That(marker.Targets.Count, Is.EqualTo(1), marker.Error);
+            Assert.That(marker.Targets[0].Directory, Is.EqualTo(_folder.Path));
+        }
+
+        [TestCase(null, "root of the open folder")]
+        [TestCase("Api", "'Api' is not a Python project")]
+        public void DescribeMissingFolderTarget_SaysWhatToPassInsteadOfTheProject(string projectName, string expected)
+        {
+            string text = BuildSolution.DescribeMissingFolderTarget(projectName);
+
+            Assert.That(text, Does.Contain(expected).And.Contain("'project_name'"));
+            Assert.That(text, Does.Not.Contain("in the open solution"));
+        }
+
+        [Test]
         public void ResolvePythonTargets_ExplicitPyprojAndPyprojectToml_RouteToPython()
         {
             string pyproj = _folder.CreateFile(Path.Combine("Py", "Py.pyproj"), "<Project />");

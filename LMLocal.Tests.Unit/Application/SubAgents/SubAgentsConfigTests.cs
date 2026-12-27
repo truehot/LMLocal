@@ -1547,7 +1547,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             Assert.That(agent.ProviderType, Is.EqualTo("deepseek"));
             Assert.That(agent.Model, Is.EqualTo("deepseek-chat"));
             Assert.That(agent.Temperature, Is.EqualTo(0.3));
-            Assert.That(agent.AllowedTools, Is.EquivalentTo(new[] { "get_solution_overview" }));
+            Assert.That(agent.AllowedTools, Is.EquivalentTo(new[] { "get_workspace_overview" }));
         }
 
         [Test]

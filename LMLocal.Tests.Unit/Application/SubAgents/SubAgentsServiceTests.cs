@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -9,8 +10,10 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.SubAgents;
 using LMLocal.Application.Tool;
+using LMLocal.Application.Usage;
 using LMLocal.Core.Exceptions;
 using LMLocal.Core.Models;
+using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.LlmApi.Provider;
 using LMLocal.Infrastructure.Persistence;
 using Moq;
@@ -69,7 +72,7 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         /// configuration, so the suite covers what actually ships; tests that pin the hard-stop behaviour
         /// pass <c>false</c> explicitly.
         /// </summary>
-        private SubAgentsService CreateService(bool loopRecoveryEnabled = SubAgentsService.DefaultLoopRecoveryEnabled)
+        private SubAgentsService CreateService(bool loopRecoveryEnabled = SubAgentsService.DefaultLoopRecoveryEnabled, IUsageRecorder usageRecorder = null)
         {
             return new SubAgentsService(
                 _settingsManagerMock.Object,
@@ -79,7 +82,8 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
                 _queueProviderMock.Object,
                 _persistenceFactoryMock.Object,
                 new ProviderPolicy(),
-                loopRecoveryEnabled);
+                loopRecoveryEnabled,
+                usageRecorder);
         }
 
         private static SubAgentRunRequest BuildRequest(int? timeoutSeconds = null, int? maxRounds = null)
@@ -99,6 +103,76 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             _roundServiceMock
                 .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(exception);
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_WithASharedUsageAccumulator_WritesNoRecordAndLogsToTheGivenFolder()
+        {
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new StreamRoundResult
+                {
+                    Outcome = StreamRoundOutcome.Completed,
+                    Stream = new StreamCompletionResult
+                    {
+                        ContentResponse = "done",
+                        TokenUsage = new TokenUsageMetadata { PromptTokens = 10, CompletionTokens = 4, TotalTokens = 14 }
+                    }
+                });
+
+            var usageRecorder = new Mock<IUsageRecorder>();
+            var usage = new UsageAccumulator();
+            SubAgentRunRequest request = BuildRequest(maxRounds: 1);
+            request.Usage = usage;
+            request.LogsFolder = Path.Combine(Path.GetTempPath(), "lmlocal-script-llm-logs");
+
+            SubAgentsRunResponse response = await CreateService(usageRecorder: usageRecorder.Object).ExecutePromptAsync(request, CancellationToken.None);
+
+            Assert.That(response.Success, Is.True);
+            Assert.That(usage.Prompt, Is.EqualTo(10));
+            Assert.That(usage.Completion, Is.EqualTo(4));
+            usageRecorder.Verify(r => r.AppendAsync(It.IsAny<UsageRecord>(), It.IsAny<CancellationToken>()), Times.Never, "the owner of the accumulator writes the one record of the script run");
+            _persistenceFactoryMock.Verify(f => f.Create(request.LogsFolder), Times.Once, "model calls of scripts log into their own folder");
+        }
+
+        [Test]
+        public async Task ExecutePromptAsync_PassesHeadersAndSkipsTheChatModelSettings()
+        {
+            StreamRoundRequest captured = null;
+            _roundServiceMock
+                .Setup(r => r.RunAsync(It.IsAny<StreamRoundRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<StreamRoundRequest, CancellationToken>((roundRequest, token) => captured = roundRequest)
+                .ReturnsAsync(new StreamRoundResult
+                {
+                    Outcome = StreamRoundOutcome.Completed,
+                    Stream = new StreamCompletionResult { ContentResponse = "ok" }
+                });
+
+            var headers = new Dictionary<string, string> { ["X-Title"] = "scripts" };
+            SubAgentRunRequest request = BuildRequest(maxRounds: 1);
+            request.Headers = headers;
+            request.SkipModelProfile = true;
+
+            SubAgentsRunResponse response = await CreateService().ExecutePromptAsync(request, CancellationToken.None);
+
+            Assert.That(response.Success, Is.True);
+            Assert.That(captured.SkipModelProfile, Is.True);
+            Assert.That(captured.Provider.Headers, Is.SameAs(headers));
+        }
+
+        [Test]
+        public void SubAgentRunRequest_Copy_CarriesHeadersLogsFolderSharedUsageAndSkipModelProfile()
+        {
+            var headers = new Dictionary<string, string> { ["X-Title"] = "scripts" };
+            var usage = new UsageAccumulator();
+            var request = new SubAgentRunRequest { Headers = headers, LogsFolder = "logs", SkipModelProfile = true, Usage = usage };
+
+            SubAgentRunRequest copy = request.Copy();
+
+            Assert.That(copy.Headers, Is.SameAs(headers));
+            Assert.That(copy.LogsFolder, Is.EqualTo("logs"));
+            Assert.That(copy.SkipModelProfile, Is.True);
+            Assert.That(copy.Usage, Is.SameAs(usage));
         }
 
         /// <summary>Records every progress event the service reports, so its token events can be asserted.</summary>
@@ -625,6 +699,40 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             _queueProviderMock
                 .Setup(q => q.GetSubAgentQueue(It.IsAny<SubAgentRunRequest>()))
                 .Returns(ToolQueue.ForSubAgent("agent", definitions));
+        }
+
+        // =====================================================================
+        // get_symbol_info hidden in this run
+        // =====================================================================
+
+        [Test]
+        public async Task ExecutePromptAsync_SymbolToolHidden_PromptNamesItsReplacement()
+        {
+            AllowTool("search_file_content", "read_file_lines");
+            var requests = SetupRounds(CompletedRound("done"));
+            var request = BuildRequest();
+            request.System = "You are an explorer.\n";
+            request.AllowedTools = new List<string> { "get_symbol_info", "search_file_content", "read_file_lines" };
+
+            await CreateService().ExecutePromptAsync(request, CancellationToken.None);
+
+            Assert.That(requests[0].SystemPrompt, Is.EqualTo("You are an explorer.\n\n" + SubAgentsService.SymbolLookupFallbackRule));
+        }
+
+        [TestCase("get_symbol_info,search_file_content,read_file_lines", "get_symbol_info,search_file_content,read_file_lines", TestName = "the tool is available")]
+        [TestCase("search_file_content,read_file_lines", "search_file_content,read_file_lines", TestName = "the agent does not have the tool")]
+        [TestCase("get_symbol_info,read_file_lines", "read_file_lines", TestName = "the agent does not have the replacement")]
+        public async Task ExecutePromptAsync_NoReplacementNeededOrPossible_PromptIsNotChanged(string configured, string available)
+        {
+            AllowTool(available.Split(','));
+            var requests = SetupRounds(CompletedRound("done"));
+            var request = BuildRequest();
+            request.System = "You are an explorer.\n";
+            request.AllowedTools = configured.Split(',').ToList();
+
+            await CreateService().ExecutePromptAsync(request, CancellationToken.None);
+
+            Assert.That(requests[0].SystemPrompt, Is.EqualTo("You are an explorer.\n"));
         }
 
         // =====================================================================

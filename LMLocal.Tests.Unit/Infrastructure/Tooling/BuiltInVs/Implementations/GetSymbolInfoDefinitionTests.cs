@@ -18,11 +18,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private const string File = @"LMLocal\Application\Chat\ChatHistoryManager.cs";
 
-        private static GetSymbolInfo.DefinitionItem Def(int line, int endLine, bool hasBody) =>
-            new GetSymbolInfo.DefinitionItem { FilePath = File, Line = line, EndLine = endLine, SymbolKind = "Method", HasBody = hasBody };
+        private static DefinitionItem Def(int line, int endLine, bool hasBody) =>
+            new DefinitionItem { FilePath = File, Line = line, EndLine = endLine, SymbolKind = "Method", HasBody = hasBody };
 
-        private static GetSymbolInfo.SymbolInfoResponse Response(params GetSymbolInfo.DefinitionItem[] definitions) =>
-            new GetSymbolInfo.SymbolInfoResponse { Success = true, SymbolName = "M", Definitions = new List<GetSymbolInfo.DefinitionItem>(definitions) };
+        private static SymbolInfoResponse Response(params DefinitionItem[] definitions) =>
+            new SymbolInfoResponse { Success = true, SymbolName = "M", Definitions = new List<DefinitionItem>(definitions) };
 
         [Test]
         public void Definition_SkipsADeclarationWithoutBody()
@@ -51,7 +51,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void Definition_IsNullWithoutDefinitions()
         {
             Assert.That(Response().Definition, Is.Null);
-            Assert.That(new GetSymbolInfo.SymbolInfoResponse { Success = true }.Definition, Is.Null);
+            Assert.That(new SymbolInfoResponse { Success = true }.Definition, Is.Null);
         }
 
         [Test]
@@ -68,15 +68,15 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             var cache = new SearchResultCache();
             var tool = new GetSymbolInfo(Mock.Of<IPathResolver>(), cache, Mock.Of<IFileSystem>());
-            cache.Set(GetSymbolInfo.BuildCacheKey("M", null, false), "", new CachedToolResults<GetSymbolInfo.SymbolInfo>
+            cache.Set(GetSymbolInfo.BuildCacheKey("M", null, false), cache.Version, new CachedToolResults<SymbolInfo>
             {
-                AllResults = new List<GetSymbolInfo.SymbolInfo>
+                AllResults = new List<SymbolInfo>
                 {
-                    new GetSymbolInfo.SymbolInfo
+                    new SymbolInfo
                     {
                         SymbolName = "M",
-                        Definitions = new List<GetSymbolInfo.DefinitionItem> { Def(120, 120, false), Def(650, 723, true) },
-                        References = new List<GetSymbolInfo.ReferenceItem>()
+                        Definitions = new List<DefinitionItem> { Def(120, 120, false), Def(650, 723, true) },
+                        References = new List<ReferenceItem>()
                     }
                 },
                 ItemsScanned = 1
@@ -84,8 +84,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var result = await tool.ExecuteAsync(new Dictionary<string, object> { ["symbol_name"] = "M" });
 
-            Assert.That(result, Is.TypeOf<GetSymbolInfo.SymbolInfoResponse>());
-            Assert.That(((GetSymbolInfo.SymbolInfoResponse)result).Definition.Line, Is.EqualTo(650));
+            Assert.That(result, Is.TypeOf<SymbolInfoResponse>());
+            Assert.That(((SymbolInfoResponse)result).Definition.Line, Is.EqualTo(650));
         }
     }
 }

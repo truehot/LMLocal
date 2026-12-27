@@ -12,6 +12,9 @@
         Subagent,
 
         /// <summary>A single history compaction call (non-streaming, no generation speed).</summary>
-        Compaction
+        Compaction,
+
+        /// <summary>One C# script run: all <c>Llm.Ask</c> calls of the run summed into one record.</summary>
+        Script
     }
 }

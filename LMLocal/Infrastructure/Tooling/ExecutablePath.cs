@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace LMLocal.Infrastructure.Tooling
 {
@@ -19,8 +20,7 @@ namespace LMLocal.Infrastructure.Tooling
         /// <summary>First rooted PATH entry that contains <paramref name="fileName"/>; never the current or a relative directory. Null when absent.</summary>
         public static string FindInPath(string fileName)
         {
-            IReadOnlyList<string> matches = FindAllInPath(fileName);
-            return matches.Count > 0 ? matches[0] : null;
+            return EnumerateInPath(fileName).FirstOrDefault();
         }
 
         /// <summary>
@@ -30,9 +30,14 @@ namespace LMLocal.Infrastructure.Tooling
         /// </summary>
         public static IReadOnlyList<string> FindAllInPath(string fileName)
         {
-            var matches = new List<string>();
+            return EnumerateInPath(fileName).ToList();
+        }
+
+        /// <summary>The matches one by one, so a caller that needs only the first does not touch the rest of PATH.</summary>
+        private static IEnumerable<string> EnumerateInPath(string fileName)
+        {
             if (string.IsNullOrEmpty(fileName))
-                return matches;
+                yield break;
 
             string pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -50,10 +55,8 @@ namespace LMLocal.Infrastructure.Tooling
                 catch (ArgumentException) { continue; }
 
                 if (File.Exists(candidate) && seen.Add(candidate))
-                    matches.Add(candidate);
+                    yield return candidate;
             }
-
-            return matches;
         }
     }
 }

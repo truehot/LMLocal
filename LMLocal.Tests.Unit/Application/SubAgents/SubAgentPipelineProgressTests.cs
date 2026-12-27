@@ -54,6 +54,47 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
+        public void Step_Done_KeepsTheStepNumberOfTheRow()
+        {
+            var recorder = new Recorder();
+            var progress = new SubAgentPipelineProgress(recorder);
+            var first = progress.BeginStep("1/2 analyze", "Analyzer");
+            var second = progress.BeginStep("2/2 critique", "Critic");
+
+            first.Report(new ToolActivityEvent { ToolName = "find_files", Step = 1 });
+            second.Report(new ToolActivityEvent { ToolName = "read_file_lines", Step = 1 });
+            second.Report(new ToolActivityEvent { Message = "done", Step = 1 });
+
+            Assert.That(recorder.Last.Message, Is.EqualTo("done"), "The row already has the label, so done comes without it");
+            Assert.That(recorder.Last.Step, Is.EqualTo(2), "The number of the pipeline, not of the agent's own run");
+
+            second.Report(new ToolActivityEvent { ToolName = "find_files", Step = 2 });
+
+            Assert.That(recorder.Last.Step, Is.EqualTo(3), "done takes no step number");
+        }
+
+        [Test]
+        public void Parallel_Done_IsSentOnlyForTheBranchShownInTheRow()
+        {
+            var recorder = new Recorder();
+            var group = new SubAgentPipelineProgress(recorder).BeginGroup("1/1 review", 2);
+            var left = group.CreateBranchProgress("Reviewer");
+            var right = group.CreateBranchProgress("Plan critic");
+
+            left.Report(new ToolActivityEvent { ToolName = "find_files", Step = 1 });
+            right.Report(new ToolActivityEvent { ToolName = "read_file_lines", Step = 1 });
+            left.Report(new ToolActivityEvent { Message = "done", Step = 1 });
+
+            Assert.That(recorder.Events.Count, Is.EqualTo(2), "The row shows the other branch, which is still reading");
+
+            right.Report(new ToolActivityEvent { Message = "done", Step = 1 });
+
+            Assert.That(recorder.Events.Count, Is.EqualTo(3));
+            Assert.That(recorder.Last.Message, Is.EqualTo("done"));
+            Assert.That(recorder.Last.Step, Is.EqualTo(2));
+        }
+
+        [Test]
         public void Tokens_AreSummedOverTheStepsOfThePipeline()
         {
             var recorder = new Recorder();

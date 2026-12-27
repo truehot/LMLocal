@@ -163,7 +163,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             if (candidates.Count == 0)
             {
                 string typeHint = await BuildTypeDeclarationHintAsync(fileName, solutionDir, cancellationToken).ConfigureAwait(false);
-                return $"{message} No file named '{fileName}' exists anywhere in the solution.{typeHint}";
+                return $"{message} No file named '{fileName}' exists anywhere in the workspace.{typeHint}";
             }
 
             if (candidates.Count == 1)
@@ -277,7 +277,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             }
 
             if (candidates == null || candidates.Count == 0)
-                return $"{message} No folder whose path ends with that exists in the solution. A path starts with the project folder: 'MyApp/Services', not 'Services'.";
+                return $"{message} No folder whose path ends with that exists in the workspace. A path starts with the project folder: 'MyApp/Services', not 'Services'.";
 
             if (candidates.Count == 1)
                 return $"{message} The folder exists at '{candidates[0]}': call again with that path.";

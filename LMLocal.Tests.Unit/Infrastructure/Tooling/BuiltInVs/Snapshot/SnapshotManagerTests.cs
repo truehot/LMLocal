@@ -4,10 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -16,11 +18,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
     [TestFixture]
     public class SnapshotManagerTests
     {
-        private Mock<IVsDependencies> _vsDependenciesMock;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISnapshotPathsFactory> _pathsFactoryMock;
         private Mock<IFileLockManager> _lockManagerMock;
+        private Mock<ISearchResultCache> _searchCacheMock;
 
         private const string SolutionDir = @"C:\Solution";
         private SnapshotPaths _testPaths;
@@ -31,14 +34,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         [SetUp]
         public void SetUp()
         {
-            _vsDependenciesMock = new Mock<IVsDependencies>();
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
             _pathResolverMock = new Mock<IPathResolver>();
             _fileSystemMock = new Mock<IFileSystem>();
             _pathsFactoryMock = new Mock<ISnapshotPathsFactory>();
             _lockManagerMock = new Mock<IFileLockManager>();
+            _searchCacheMock = new Mock<ISearchResultCache>();
 
-            _vsDependenciesMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vsDependenciesMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
             _snapshotRoot = Path.Combine(Path.GetTempPath(), "LMLocalSnapshotTests", Guid.NewGuid().ToString("N"));
             string snapshotDir = Path.Combine(_snapshotRoot, "hash");
@@ -48,7 +50,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
                 tmpDirectory: Path.Combine(snapshotDir, "tmp"),
                 manifestPath: Path.Combine(snapshotDir, "manifest.json"));
 
-            _pathsFactoryMock.Setup(f => f.Create()).Returns(_testPaths);
+            _pathsFactoryMock.Setup(f => f.Create(It.IsAny<WorkspaceInfo>())).Returns(_testPaths);
 
             _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(false);
             _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -78,39 +80,39 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         {
             Assert.Throws<ArgumentNullException>(() =>
                 new SnapshotManager(null, _pathResolverMock.Object, _fileSystemMock.Object,
-                    _pathsFactoryMock.Object, _lockManagerMock.Object));
+                    _pathsFactoryMock.Object, _lockManagerMock.Object, _searchCacheMock.Object));
         }
 
         [Test]
         public void Constructor_ThrowsArgumentNullException_WhenPathResolverIsNull()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                new SnapshotManager(_vsDependenciesMock.Object, null, _fileSystemMock.Object,
-                    _pathsFactoryMock.Object, _lockManagerMock.Object));
+                new SnapshotManager(_workspace, null, _fileSystemMock.Object,
+                    _pathsFactoryMock.Object, _lockManagerMock.Object, _searchCacheMock.Object));
         }
 
         [Test]
         public void Constructor_ThrowsArgumentNullException_WhenFileSystemIsNull()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                new SnapshotManager(_vsDependenciesMock.Object, _pathResolverMock.Object, null,
-                    _pathsFactoryMock.Object, _lockManagerMock.Object));
+                new SnapshotManager(_workspace, _pathResolverMock.Object, null,
+                    _pathsFactoryMock.Object, _lockManagerMock.Object, _searchCacheMock.Object));
         }
 
         [Test]
         public void Constructor_ThrowsArgumentNullException_WhenPathsFactoryIsNull()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                new SnapshotManager(_vsDependenciesMock.Object, _pathResolverMock.Object, _fileSystemMock.Object,
-                    null, _lockManagerMock.Object));
+                new SnapshotManager(_workspace, _pathResolverMock.Object, _fileSystemMock.Object,
+                    null, _lockManagerMock.Object, _searchCacheMock.Object));
         }
 
         [Test]
         public void Constructor_ThrowsArgumentNullException_WhenLockManagerIsNull()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                new SnapshotManager(_vsDependenciesMock.Object, _pathResolverMock.Object, _fileSystemMock.Object,
-                    _pathsFactoryMock.Object, null));
+                new SnapshotManager(_workspace, _pathResolverMock.Object, _fileSystemMock.Object,
+                    _pathsFactoryMock.Object, null, _searchCacheMock.Object));
         }
 
         [Test]
@@ -124,31 +126,43 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         #region LoadSnapshotAsync Tests
 
         [Test]
-        public async Task LoadSnapshotAsync_WhenManifestAlreadyLoaded_DoesNothing()
+        public async Task LoadSnapshotAsync_WhenManifestAlreadyLoaded_AnnouncesTheListWithoutLoadingAgain()
         {
+            var manifestJson = @"{""solutionRoot"":""C:\\Solution"",""createdAt"":""2024-01-01T00:00:00Z"",""files"":[
+                {""relativePath"":""file1.txt"",""backupId"":""aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"",""existedAtSnapshot"":true,""fileSize"":100,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}]}";
+            _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(true);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(manifestJson);
+
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
-            // First call loads successfully
-            Assert.DoesNotThrowAsync(async () => await manager.LoadSnapshotAsync(CancellationToken.None));
-            // Create should only be called once
-            _pathsFactoryMock.Verify(f => f.Create(), Times.Once);
+
+            // The chat page subscribes only now: the solution was opened before its window.
+            var notifications = new List<IReadOnlyList<SnapshotFileChange>>();
+            manager.SnapshotChangedAsync += files => { notifications.Add(files); return Task.CompletedTask; };
+
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            Assert.That(notifications, Has.Count.EqualTo(1));
+            Assert.That(notifications[0].Select(f => f.RelativePath), Is.EqualTo(new[] { "file1.txt" }));
+            _pathsFactoryMock.Verify(f => f.Create(It.IsAny<WorkspaceInfo>()), Times.Once);
         }
 
         [Test]
         public async Task LoadSnapshotAsync_WhenSolutionNotOpen_ReturnsEarly()
         {
-            _vsDependenciesMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
 
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
 
-            _pathsFactoryMock.Verify(f => f.Create(), Times.Never);
+            _pathsFactoryMock.Verify(f => f.Create(It.IsAny<WorkspaceInfo>()), Times.Never);
         }
 
         [Test]
         public async Task LoadSnapshotAsync_WhenPathsFactoryReturnsNull_ReturnsEarly()
         {
-            _pathsFactoryMock.Setup(f => f.Create()).Returns((SnapshotPaths)null);
+            _pathsFactoryMock.Setup(f => f.Create(It.IsAny<WorkspaceInfo>())).Returns((SnapshotPaths)null);
 
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
@@ -189,7 +203,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
                 .ReturnsAsync("invalid json");
 
-            _pathsFactoryMock.SetupSequence(f => f.Create())
+            _pathsFactoryMock.SetupSequence(f => f.Create(It.IsAny<WorkspaceInfo>()))
                 .Returns(_testPaths)
                 .Returns(_testPaths);
 
@@ -254,10 +268,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         #endregion
 
-        #region ResetAsync Tests
+        #region Workspace change Tests
 
         [Test]
-        public async Task ResetAsync_ClearsStateAndFiresEvent()
+        public async Task LoadSnapshotAsync_WhenTheWorkspaceCloses_ClearsStateAndFiresEvent()
         {
             _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(false);
 
@@ -267,7 +281,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             IReadOnlyList<SnapshotFileChange> notifiedFiles = null;
             manager.SnapshotChangedAsync += files => { notifiedFiles = files; return Task.CompletedTask; };
 
-            await manager.ResetAsync(CancellationToken.None);
+            _workspace.Set(WorkspaceInfo.None);
+            await manager.LoadSnapshotAsync(CancellationToken.None);
 
             var changedFiles = await manager.GetChangedFilesWithStatusAsync(CancellationToken.None);
             Assert.That(changedFiles, Is.Empty);
@@ -280,10 +295,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         }
 
         [Test]
-        public void ResetAsync_WhenNotLoaded_DoesNotThrow()
+        public void LoadSnapshotAsync_WhenNothingIsOpenAndNeverLoaded_DoesNotThrow()
         {
+            _workspace.Set(WorkspaceInfo.None);
             var manager = CreateManager();
-            Assert.DoesNotThrowAsync(async () => await manager.ResetAsync(CancellationToken.None));
+            Assert.DoesNotThrowAsync(async () => await manager.LoadSnapshotAsync(CancellationToken.None));
         }
 
         #endregion
@@ -334,34 +350,34 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         #endregion
 
-        #region GetSnapshotFilePathAsync Tests
+        #region GetFilePathsAsync Tests
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsNull_WhenRelativePathIsNull()
+        public async Task GetFilePathsAsync_ReturnsNull_WhenRelativePathIsNull()
         {
             var manager = CreateManager();
-            var result = await manager.GetSnapshotFilePathAsync(null, CancellationToken.None);
+            var result = await manager.GetFilePathsAsync(null, CancellationToken.None);
             Assert.That(result, Is.Null);
         }
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsNull_WhenRelativePathIsEmpty()
+        public async Task GetFilePathsAsync_ReturnsNull_WhenRelativePathIsEmpty()
         {
             var manager = CreateManager();
-            var result = await manager.GetSnapshotFilePathAsync(string.Empty, CancellationToken.None);
+            var result = await manager.GetFilePathsAsync(string.Empty, CancellationToken.None);
             Assert.That(result, Is.Null);
         }
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsNull_WhenPathsNotLoaded()
+        public async Task GetFilePathsAsync_ReturnsNull_WhenPathsNotLoaded()
         {
             var manager = CreateManager();
-            var result = await manager.GetSnapshotFilePathAsync("test.txt", CancellationToken.None);
+            var result = await manager.GetFilePathsAsync("test.txt", CancellationToken.None);
             Assert.That(result, Is.Null);
         }
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsNull_WhenEntryNotFound()
+        public async Task GetFilePathsAsync_ReturnsNull_WhenEntryNotFound()
         {
             _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(false);
             SetupValidRelativePath("test.txt");
@@ -369,12 +385,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
 
-            var result = await manager.GetSnapshotFilePathAsync("test.txt", CancellationToken.None);
+            var result = await manager.GetFilePathsAsync("test.txt", CancellationToken.None);
             Assert.That(result, Is.Null);
         }
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsBackupPath_WhenEntryExistsAndBackupFileExists()
+        public async Task GetFilePathsAsync_ReturnsBackupPath_WhenEntryExistsAndBackupFileExists()
         {
             var backupId = Guid.NewGuid();
             var manifestJson = CreateManifestJsonWithFile(backupId, "test.txt", existedAtSnapshot: true);
@@ -390,12 +406,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
 
-            var result = await manager.GetSnapshotFilePathAsync("test.txt", CancellationToken.None);
-            Assert.That(result, Is.EqualTo(expectedBakPath));
+            var result = await manager.GetFilePathsAsync("test.txt", CancellationToken.None);
+            Assert.That(result.BackupPath, Is.EqualTo(expectedBakPath));
         }
 
         [Test]
-        public async Task GetSnapshotFilePathAsync_ReturnsNull_WhenBackupFileMissing()
+        public async Task GetFilePathsAsync_HasNoBackupPath_WhenBackupFileMissing()
         {
             var backupId = Guid.NewGuid();
             var manifestJson = CreateManifestJsonWithFile(backupId, "test.txt", existedAtSnapshot: true);
@@ -411,8 +427,46 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
 
-            var result = await manager.GetSnapshotFilePathAsync("test.txt", CancellationToken.None);
-            Assert.That(result, Is.Null);
+            var result = await manager.GetFilePathsAsync("test.txt", CancellationToken.None);
+            Assert.That(result.BackupPath, Is.Null);
+        }
+
+        [Test]
+        public async Task GetFilePathsAsync_WhenAnotherWorkspaceIsOpenAlready_DoesNotPairItsFileWithTheOldBackup()
+        {
+            const string manifest = @"{
+                ""solutionRoot"":""C:\\A"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[
+                    {""relativePath"":""a.cs"",""backupId"":""aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"",""existedAtSnapshot"":true,""fileSize"":10,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}
+                ]
+            }";
+
+            SnapshotPaths pathsB = UsePathsPerWorkspace(@"\B").Second;
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
+            _fileSystemMock.Setup(fs => fs.FileExists(pathsB.ManifestPath)).Returns(false);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(manifest);
+
+            foreach (string root in new[] { @"C:\A", @"C:\B" })
+            {
+                string resolved = Path.Combine(root, "a.cs");
+                _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", root, out resolved)).Returns(true);
+                _pathResolverMock.Setup(r => r.IsPathInsideDirectory(resolved, root)).Returns(true);
+            }
+
+            _workspace.Set(WorkspaceInfo.Folder(@"C:\A"));
+            var manager = CreateManager();
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            var opened = await manager.GetFilePathsAsync("a.cs", CancellationToken.None);
+            Assert.That(opened.BackupPath, Is.Not.Null);
+            Assert.That(opened.CurrentPath, Is.EqualTo(@"C:\A\a.cs"));
+
+            _workspace.Set(WorkspaceInfo.Folder(@"C:\B"));
+            Assert.That(await manager.GetFilePathsAsync("a.cs", CancellationToken.None), Is.Null, "the manifest of B is not loaded yet");
+
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await manager.GetFilePathsAsync("a.cs", CancellationToken.None), Is.Null, "a.cs is not a pending change of B");
         }
 
         #endregion
@@ -436,7 +490,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         [Test]
         public void GetCurrentFilePath_ReturnsNull_WhenSolutionNotOpen()
         {
-            _vsDependenciesMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
             var manager = CreateManager();
             Assert.That(manager.GetCurrentFilePath("test.txt"), Is.Null);
         }
@@ -1205,16 +1259,317 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         #endregion
 
+        #region Workspace change Tests (manager)
+
+        private SnapshotPaths PathsForName(string name)
+        {
+            string snapshotDir = Path.Combine(_snapshotRoot, name);
+            return new SnapshotPaths(
+                snapshotDir: snapshotDir,
+                filesDirectory: Path.Combine(snapshotDir, "files"),
+                tmpDirectory: Path.Combine(snapshotDir, "tmp"),
+                manifestPath: Path.Combine(snapshotDir, "manifest.json"));
+        }
+
+        private (SnapshotPaths First, SnapshotPaths Second) UsePathsPerWorkspace(string suffixOfTheSecondWorkspace)
+        {
+            SnapshotPaths first = PathsForName("first");
+            SnapshotPaths second = PathsForName("second");
+
+            _pathsFactoryMock.Setup(f => f.Create(It.IsAny<WorkspaceInfo>()))
+                .Returns((WorkspaceInfo workspace) =>
+                    workspace != null && workspace.RootDirectory != null && workspace.RootDirectory.EndsWith(suffixOfTheSecondWorkspace, StringComparison.OrdinalIgnoreCase)
+                        ? second
+                        : first);
+
+            return (first, second);
+        }
+
+        [Test]
+        public async Task LoadSnapshotAsync_AfterSeveralChanges_LoadsTheManifestOfTheLastWorkspace()
+        {
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(false);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("{}");
+
+            SnapshotPaths pathsA = PathsForName("A");
+            SnapshotPaths pathsB = PathsForName("B");
+            SnapshotPaths pathsC = PathsForName("C");
+            _pathsFactoryMock.Setup(f => f.Create(It.IsAny<WorkspaceInfo>()))
+                .Returns((WorkspaceInfo workspace) => workspace.RootDirectory == @"C:\A" ? pathsA : workspace.RootDirectory == @"C:\B" ? pathsB : pathsC);
+
+            var manager = CreateManager();
+
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\A", @"C:\A\A.sln"));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\B", @"C:\B\B.sln"));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\C", @"C:\C\C.sln"));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsA.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsB.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsC.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task LoadSnapshotAsync_WhenTheWorkspaceChangesMidBatch_WritesTheManifestOfTheOldWorkspaceAndDropsTheBatch()
+        {
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(false);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("{}");
+            _fileSystemMock.Setup(fs => fs.CopyFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _fileSystemMock.Setup(fs => fs.GetFileInfo(It.IsAny<string>())).Returns((10L, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+            var paths = UsePathsPerWorkspace(@"\B");
+            SnapshotPaths pathsA = paths.First;
+            SnapshotPaths pathsB = paths.Second;
+
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\A", @"C:\A\A.sln"));
+            var manager = CreateManager();
+            await manager.BeginBatchAsync(CancellationToken.None);
+
+            string file = Path.Combine(@"C:\A", "a.cs");
+            string relative = "a.cs";
+            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(file, @"C:\A")).Returns(true);
+            _pathResolverMock.Setup(r => r.TryGetRelativePath(file, @"C:\A", out relative)).Returns(true);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\B", @"C:\B\B.sln"));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsA.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce,
+                "the changes of the workspace that was open are on disk before its state is dropped");
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsB.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(manager.IsBatchActive, Is.False, "a batch of the closed workspace is not carried into the next one");
+        }
+
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        public async Task LoadSnapshotAsync_WhenTheWorkspaceChangesDuringAnOperation_LoadsTheNewWorkspaceAfterItEnds(string operationName)
+        {
+            const string rootA = @"C:\A";
+            const string manifestA = @"{
+                ""solutionRoot"":""C:\\A"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[
+                    {""relativePath"":""a.cs"",""backupId"":""aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"",""existedAtSnapshot"":true,""fileSize"":10,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}
+                ]
+            }";
+
+            var paths = UsePathsPerWorkspace(@"\B");
+            SnapshotPaths pathsA = paths.First;
+            SnapshotPaths pathsB = paths.Second;
+
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
+            _fileSystemMock.Setup(fs => fs.FileExists(pathsB.ManifestPath)).Returns(false);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(pathsA.ManifestPath, It.IsAny<CancellationToken>())).ReturnsAsync(manifestA);
+
+            string resolved = Path.Combine(rootA, "a.cs");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", rootA, out resolved)).Returns(true);
+            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(resolved, rootA)).Returns(true);
+
+            // Every operation takes the lock of the file it works on, so it stops there.
+            var fileWorkStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _lockManagerMock.Setup(l => l.WaitAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns(async () => { fileWorkStarted.TrySetResult(true); await release.Task; });
+
+            _workspace.Set(WorkspaceInfo.Solution(rootA, @"C:\A\A.sln"));
+            var manager = CreateManager();
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            Task operation = StartOperation(manager, operationName, "a.cs");
+            await fileWorkStarted.Task;
+
+            _workspace.Set(WorkspaceInfo.Solution(@"C:\B", @"C:\B\B.sln"));
+            Task load = manager.LoadSnapshotAsync(CancellationToken.None);
+            await Task.Delay(50);
+            Assert.That(load.IsCompleted, Is.False, "loading another workspace waits for the operation to end");
+
+            release.SetResult(true);
+            await Task.WhenAll(operation, load);
+
+            _fileSystemMock.Verify(fs => fs.WriteAllBytesAsync(pathsB.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(Directory.Exists(pathsA.SnapshotDir), Is.False, "the finished operation removes the snapshot folder of its own workspace");
+            Assert.That(Directory.Exists(pathsB.SnapshotDir), Is.True, "the snapshot folder of the new workspace stays");
+            Assert.That(manager.GetTmpDirectoryPath(), Is.EqualTo(pathsB.TmpDirectory), "the manifest of the new workspace stays loaded");
+        }
+
+        private static Task StartOperation(SnapshotManager manager, string name, params string[] relativePaths)
+        {
+            switch (name)
+            {
+                case "RollbackAll":
+                    return manager.RollbackAllAsync(CancellationToken.None);
+                case "RollbackFiles":
+                    return manager.RollbackFilesAsync(relativePaths, CancellationToken.None);
+                case "CommitAll":
+                    return manager.CommitAllAsync(CancellationToken.None);
+                case "CommitFiles":
+                    return manager.CommitFilesAsync(relativePaths, CancellationToken.None);
+                default:
+                    throw new ArgumentException($"Unknown operation '{name}'.", nameof(name));
+            }
+        }
+
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        public async Task Operation_WhenOneFileFails_KeepsItWithItsBackupAndCanBeRepeated(string operationName)
+        {
+            var goodId = Guid.NewGuid();
+            var lockedId = Guid.NewGuid();
+            string manifest = $@"{{
+                ""solutionRoot"":""C:\\Solution"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[
+                    {{""relativePath"":""locked.cs"",""backupId"":""{lockedId:N}"",""existedAtSnapshot"":true,""fileSize"":10,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}},
+                    {{""relativePath"":""good.cs"",""backupId"":""{goodId:N}"",""existedAtSnapshot"":true,""fileSize"":10,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}}
+                ]
+            }}";
+
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>())).ReturnsAsync(manifest);
+            SetupValidRelativePath("locked.cs");
+            SetupValidRelativePath("good.cs");
+
+            // A rollback works on the file itself, an accept on its backup.
+            string lockedFile = Path.Combine(SolutionDir, "locked.cs");
+            string lockedBackup = _testPaths.GetBackupPath(lockedId);
+            bool locked = true;
+            _lockManagerMock.Setup(l => l.WaitAsync(It.Is<string>(p => p == lockedFile || p == lockedBackup), It.IsAny<CancellationToken>()))
+                .Returns(() => locked ? Task.FromException(new IOException("The file is in use.")) : Task.CompletedTask);
+
+            var manager = CreateManager();
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            IReadOnlyList<SnapshotFileChange> notified = null;
+            manager.SnapshotChangedAsync += files => { notified = files; return Task.CompletedTask; };
+
+            Assert.ThrowsAsync<AggregateException>(() => StartOperation(manager, operationName, "locked.cs", "good.cs"));
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "locked.cs" }), "only the file that failed stays");
+            Assert.That(notified.Select(f => f.RelativePath), Is.EqualTo(new[] { "locked.cs" }));
+            _fileSystemMock.Verify(fs => fs.Delete(lockedBackup), Times.Never);
+            Assert.That(Directory.Exists(_testPaths.SnapshotDir), Is.True, "the backups stay on disk");
+
+            bool changesFiles = operationName.StartsWith("Rollback", StringComparison.Ordinal);
+            _searchCacheMock.Verify(c => c.Clear(), Times.Exactly(changesFiles ? 1 : 0), "a rollback changes files on disk even when one of them failed, an accept does not");
+
+            locked = false;
+            await StartOperation(manager, operationName, "locked.cs");
+            _searchCacheMock.Verify(c => c.Clear(), Times.Exactly(changesFiles ? 2 : 0));
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            Assert.That(Directory.Exists(_testPaths.SnapshotDir), Is.False);
+        }
+
+        [Test]
+        public async Task CommitAllAsync_WhenTheSnapshotDirectoryCannotBeRemoved_StillFinishesAndRemovesTheManifest()
+        {
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateManifestJsonWithFile(Guid.NewGuid(), "a.cs", existedAtSnapshot: true));
+
+            var manager = CreateManager();
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            IReadOnlyList<SnapshotFileChange> notified = null;
+            manager.SnapshotChangedAsync += files => { notified = files; return Task.CompletedTask; };
+
+            using (new FileStream(Path.Combine(_testPaths.TmpDirectory, "open.cs"), FileMode.Create, FileAccess.Write, FileShare.None))
+                await manager.CommitAllAsync(CancellationToken.None);
+
+            Assert.That(notified, Is.Empty);
+            _fileSystemMock.Verify(fs => fs.Delete(_testPaths.ManifestPath), Times.Once, "the accepted files must not come back from an old manifest");
+        }
+
+        [Test]
+        public async Task RollbackAllAsync_OldManifestWithADriveRootWithoutSeparator_RestoresUnderTheWorkspaceRoot()
+        {
+            const string manifest = @"{
+                ""solutionRoot"":""D:"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[
+                    {""relativePath"":""src\\a.cs"",""backupId"":""aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"",""existedAtSnapshot"":true,""fileSize"":10,""lastWriteTimeUtc"":""2024-01-01T00:00:00Z""}
+                ]
+            }";
+
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>())).ReturnsAsync(manifest);
+            _workspace.Set(WorkspaceInfo.Solution(@"D:\", @"D:\App.sln"));
+
+            var manager = CreateManager();
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            _fileSystemMock.Verify(fs => fs.CopyFileAsync(It.IsAny<string>(), @"D:\src\a.cs", It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task BeginBatchAsync_WhenAnAcceptArrivesWhileTheManifestLoads_KeepsTheManifestForTheBatch()
+        {
+            _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(true);
+
+            var readStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    readStarted.TrySetResult(true);
+                    await release.Task;
+                    return CreateManifestJsonWithFile(Guid.NewGuid(), "old.cs", true);
+                });
+
+            var manager = CreateManager();
+            Task begin = manager.BeginBatchAsync(CancellationToken.None);
+            await readStarted.Task;
+            Task accept = manager.CommitAllAsync(CancellationToken.None);
+
+            release.SetResult(true);
+            await begin;
+
+            Assert.ThrowsAsync<InvalidOperationException>(() => accept, "the accept finds the batch already open");
+
+            string relative = "new.cs";
+            string file = Path.Combine(SolutionDir, relative);
+            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(file, SolutionDir)).Returns(true);
+            _pathResolverMock.Setup(r => r.TryGetRelativePath(file, SolutionDir, out relative)).Returns(true);
+            Assert.DoesNotThrowAsync(() => manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeCreate, CancellationToken.None));
+        }
+
+        [Test]
+        public async Task BeginAndEndBatch_WithoutAnOpenWorkspace_AlwaysClosesTheBatchAndSnapshottingAFileFails()
+        {
+            _workspace.Set(WorkspaceInfo.None);
+            _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(false);
+
+            var manager = CreateManager();
+            await manager.BeginBatchAsync(CancellationToken.None);
+            Assert.That(manager.IsBatchActive, Is.True);
+
+            var ex = Assert.ThrowsAsync<InvalidOperationException>(
+                () => manager.SnapshotFileAsync(Path.Combine(@"C:\A", "a.cs"), SnapshotChangeStatus.BeforeModify, CancellationToken.None));
+            Assert.That(ex.Message, Does.Contain("no snapshot manifest"));
+
+            await manager.EndBatchAsync(CancellationToken.None);
+            Assert.That(manager.IsBatchActive, Is.False, "a batch always closes, manifest or not");
+        }
+
+        #endregion
+
         #region Helpers
 
         private SnapshotManager CreateManager()
         {
             return new SnapshotManager(
-                _vsDependenciesMock.Object,
+                _workspace,
                 _pathResolverMock.Object,
                 _fileSystemMock.Object,
                 _pathsFactoryMock.Object,
-                _lockManagerMock.Object);
+                _lockManagerMock.Object, _searchCacheMock.Object);
         }
 
         private async Task<SnapshotManager> SetupManagerWithManifestLoaded()

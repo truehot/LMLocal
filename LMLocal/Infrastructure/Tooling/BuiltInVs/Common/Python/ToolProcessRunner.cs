@@ -51,16 +51,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             string standardInput = null,
             int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
 
-        /// <summary>
-        /// Runs an executable that is not the interpreter itself (ruff.exe) in the same environment.
-        /// </summary>
+        /// <summary>Runs an executable that is not the interpreter itself (ruff.exe, dotnet.exe, node.exe) in the same environment, with optional extra variables; a working directory that does not exist is a failed start.</summary>
         Task<ToolProcessResult> RunExecutableAsync(
             string executablePath,
             IReadOnlyList<string> arguments,
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
-            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars);
+            int maxOutputChars = ToolProcessRunner.DefaultMaxOutputChars,
+            IReadOnlyDictionary<string, string> environmentVariables = null);
 
         /// <summary>
         /// Blocking run for the syntax check, which the file tools call synchronously.
@@ -110,7 +109,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             if (python == null)
                 throw new ArgumentNullException(nameof(python));
 
-            return RunProcessAsync(python.ExecutablePath, MergeArguments(python.PrefixArgs, arguments), workingDirectory, timeout, cancellationToken, standardInput, maxOutputChars);
+            return RunProcessAsync(python.ExecutablePath, MergeArguments(python.PrefixArgs, arguments), workingDirectory, timeout, cancellationToken, standardInput, maxOutputChars, null, false);
         }
 
         public Task<ToolProcessResult> RunExecutableAsync(
@@ -119,9 +118,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             string workingDirectory,
             TimeSpan timeout,
             CancellationToken cancellationToken,
-            int maxOutputChars = DefaultMaxOutputChars)
+            int maxOutputChars = DefaultMaxOutputChars,
+            IReadOnlyDictionary<string, string> environmentVariables = null)
         {
-            return RunProcessAsync(executablePath, arguments, workingDirectory, timeout, cancellationToken, null, maxOutputChars);
+            return RunProcessAsync(executablePath, arguments, workingDirectory, timeout, cancellationToken, null, maxOutputChars, environmentVariables, true);
         }
 
         public ToolProcessResult RunSync(
@@ -229,7 +229,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             TimeSpan timeout,
             CancellationToken cancellationToken,
             string standardInput,
-            int maxOutputChars)
+            int maxOutputChars,
+            IReadOnlyDictionary<string, string> environmentVariables,
+            bool exactWorkingDirectory)
         {
             if (string.IsNullOrEmpty(executablePath))
                 throw new ArgumentException("The executable path is empty.", nameof(executablePath));
@@ -241,6 +243,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             cancellationToken.ThrowIfCancellationRequested();
 
             ProcessStartInfo startInfo = CreateStartInfo(executablePath, arguments, workingDirectory);
+            ApplyEnvironment(startInfo, environmentVariables);
+            if (exactWorkingDirectory && !string.IsNullOrWhiteSpace(workingDirectory))
+                startInfo.WorkingDirectory = workingDirectory;
 
             using (var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true })
             {
@@ -331,6 +336,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python
             startInfo.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
             startInfo.EnvironmentVariables["LANG"] = "C.UTF-8";
             return startInfo;
+        }
+
+        /// <summary>Adds or replaces the variables of one run, such as the language of dotnet and NO_COLOR.</summary>
+        internal static void ApplyEnvironment(ProcessStartInfo startInfo, IReadOnlyDictionary<string, string> environmentVariables)
+        {
+            if (startInfo == null || environmentVariables == null)
+                return;
+
+            foreach (var variable in environmentVariables)
+                startInfo.EnvironmentVariables[variable.Key] = variable.Value;
         }
 
         private static string ResolveWorkingDirectory(string workingDirectory)

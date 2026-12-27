@@ -5,7 +5,7 @@ import { escapeHtml } from '@app/lib/escape.js';
 /** Request value that makes the backend read the folder of the solution open in Visual Studio, which the page does not know. */
 const CURRENT_SOLUTION = '*';
 
-/** Request value and select value of "All solutions": every solution folder is read. */
+/** Request value and select value of "All workspaces": every solution folder is read. */
 const ALL_SOLUTIONS = '';
 
 export class ChatHistoryDialog {
@@ -143,7 +143,7 @@ export class ChatHistoryDialog {
             options.push(this._renderSolutionOption(currentKey, `${this.currentSolution.name || currentKey} (current)`, this.currentSolution.path));
         }
 
-        options.push(this._renderSolutionOption(ALL_SOLUTIONS, 'All solutions', ''));
+        options.push(this._renderSolutionOption(ALL_SOLUTIONS, 'All workspaces', ''));
 
         this.solutions
             .filter(solution => solution?.key && solution.key !== currentKey)

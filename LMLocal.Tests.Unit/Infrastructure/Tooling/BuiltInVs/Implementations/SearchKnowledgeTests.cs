@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.Knowledge;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -17,7 +18,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     [TestFixture]
     public class SearchKnowledgeTests
     {
-        private Mock<IVsDependencies> _vsMock;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<IFileSystem> _fileSystemMock;
         private Mock<ISettingsManager> _settingsManagerMock;
@@ -42,7 +43,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [SetUp]
         public void SetUp()
         {
-            _vsMock = new Mock<IVsDependencies>();
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
             _pathResolverMock = new Mock<IPathResolver>();
             _fileSystemMock = new Mock<IFileSystem>();
             _settingsManagerMock = new Mock<ISettingsManager>();
@@ -50,8 +51,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             _settingsManagerMock.Setup(s => s.Current).Returns(new AppSettings { KnowledgeBasePaths = "./; ./docs" });
 
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
             // Resolve "./" -> SolutionDir
             string resolvedRoot = SolutionDir;
@@ -89,7 +88,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 .Setup(p => p.TryGetRelativePath(RootMdPath, SolutionDir, out relativeRoot))
                 .Returns(true);
 
-            _tool = new SearchKnowledge(_vsMock.Object, _pathResolverMock.Object, _fileSystemMock.Object, _settingsManagerMock.Object, _searchCache);
+            _tool = new SearchKnowledge(_workspace, _pathResolverMock.Object, _fileSystemMock.Object, _settingsManagerMock.Object, _searchCache);
         }
 
         [Test]
@@ -120,7 +119,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task Execute_WithNoSolutionOpen_ReturnsError()
         {
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
             var parameters = new Dictionary<string, object> { { "query", "ChatHistory" } };
 
             var result = await _tool.ExecuteAsync(parameters, CancellationToken.None);

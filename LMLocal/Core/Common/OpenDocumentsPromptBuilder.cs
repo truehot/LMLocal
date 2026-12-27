@@ -34,7 +34,9 @@ namespace LMLocal.Core.Common
         /// <summary>
         /// Builds the combined Markdown for the given documents, or null when nothing can be included.
         /// </summary>
-        public static string Build(IEnumerable<DocumentItem> items)
+        /// <param name="items">Documents to combine.</param>
+        /// <param name="rootDirectory">Workspace root: directories with excluded names are looked for only below it, so a project under such a folder keeps its files.</param>
+        public static string Build(IEnumerable<DocumentItem> items, string rootDirectory = null)
         {
             if (items == null)
                 return null;
@@ -54,7 +56,7 @@ namespace LMLocal.Core.Common
                     continue;
                 }
 
-                if (SourceFileFilter.ShouldExclude(item.Path))
+                if (SourceFileFilter.ShouldExclude(item.Path, rootDirectory))
                 {
                     InternalLogger.Warn($"SendAll: skipping excluded file '{item.Path}'.");
                     continue;

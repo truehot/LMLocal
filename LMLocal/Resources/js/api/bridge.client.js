@@ -261,7 +261,8 @@ class BridgeClient {
 
     async updateMcpConfigAsync(mcpConfig) {
         const payload = JSON.stringify(mcpConfig);
-        return await this._callMcp("UpdateMcpConfigAsync", payload);
+        const result = await this._callMcp("UpdateMcpConfigAsync", payload);
+        return JSON.parse(result);
     }
 
     async testMcpConnectionAsync(payload) {
@@ -306,6 +307,11 @@ class BridgeClient {
     /** Always passes a string, as the other host calls do; an empty folder is Off. */
     async listScriptsAsync(folder) {
         return await this._callScripts("ListScriptsAsync", String(folder ?? ""));
+    }
+
+    /** Models of the connection typed in the C# Scripts dialog: the host uses only these values, not the chat connection. */
+    async listScriptsModelsAsync(payload) {
+        return await this._callScripts("ListModelsAsync", JSON.stringify(payload ?? {}));
     }
 
     _getProvidersHost() {

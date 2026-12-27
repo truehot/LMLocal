@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -21,7 +22,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class DeleteFile : IDeleteFile
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -30,10 +31,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "delete_file";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public DeleteFile(IVsDependencies vsDependencies, IPathResolver pathResolver,
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public DeleteFile(IWorkspaceContext workspace, IPathResolver pathResolver,
             ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -45,7 +48,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Deletes a file from disk. Fails if the file does not exist. The file is permanently removed. Path relative to solution root. For files referenced in a project, use set_file_project_status with include=false instead - it removes the project reference and deletes the file in one step.",
+                Description = "Deletes a file from disk. Fails if the file does not exist. The file is permanently removed. Path relative to the workspace root. For files referenced in a project, use set_file_project_status with include=false instead, if that tool is available - it removes the project reference and deletes the file in one step.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -66,10 +69,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!string.IsNullOrEmpty(error))
                     return Error(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);

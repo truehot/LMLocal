@@ -5,7 +5,6 @@ using EnvDTE;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.VisualStudio.DebuggerContext;
 using Microsoft.VisualStudio.Shell;
 

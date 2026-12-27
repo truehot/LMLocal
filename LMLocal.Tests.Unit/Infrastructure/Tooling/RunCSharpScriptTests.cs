@@ -4,12 +4,15 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Application.SubAgents;
 using LMLocal.Core.Models;
+using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.Tooling.Scripts;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -31,6 +34,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         private ScriptsConfigFile _config;
         private Mock<IScriptSandbox> _sandbox;
         private Mock<ISnapshotManager> _snapshots;
+        private Mock<ISubAgentsService> _subAgents;
+        private List<UsageRecord> _usage;
         private ScriptHostRunResult _run;
         private RunCSharpScript _tool;
 
@@ -62,9 +67,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             configManager.Setup(c => c.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => _config);
             configManager.SetupGet(c => c.ChatFolder).Returns(Path.Combine(_root, "chat"));
 
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(_solution);
+            var workspace = TestWorkspaceContext.ForSolution(_solution);
 
             var chatPersistence = new Mock<IChatPersistenceService>();
             chatPersistence.SetupGet(c => c.CurrentSessionId).Returns(Guid.NewGuid());
@@ -72,7 +75,27 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             _snapshots = new Mock<ISnapshotManager>();
             _snapshots.SetupGet(s => s.IsBatchActive).Returns(true);
 
-            _tool = new RunCSharpScript(configManager.Object, _sandbox.Object, new ScriptPreparer(), vs.Object, chatPersistence.Object, _snapshots.Object);
+            _subAgents = new Mock<ISubAgentsService>();
+            _subAgents
+                .Setup(s => s.ExecutePromptAsync(It.IsAny<SubAgentRunRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SubAgentsRunResponse { Success = true, Content = "answer" });
+
+            _usage = new List<UsageRecord>();
+            var usageRecorder = new Mock<IUsageRecorder>();
+            usageRecorder
+                .Setup(r => r.AppendAsync(It.IsAny<UsageRecord>(), It.IsAny<CancellationToken>()))
+                .Callback<UsageRecord, CancellationToken>((record, token) => _usage.Add(record))
+                .Returns(Task.CompletedTask);
+
+            _tool = new RunCSharpScript(
+                configManager.Object,
+                _sandbox.Object,
+                new ScriptPreparer(),
+                workspace,
+                chatPersistence.Object,
+                _snapshots.Object,
+                subAgentsServiceResolver: () => _subAgents.Object,
+                usageRecorder: usageRecorder.Object);
         }
 
         [TearDown]
@@ -227,6 +250,32 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
             Assert.That(response.Success, Is.False);
             Assert.That(response.ErrorMessage, Does.Contain(ScriptPreparer.RunAndSaveAction));
+        }
+
+        [Test]
+        public async Task Save_InsideTheWorkspaceWithoutAnActiveBatch_SavesNothingAndReportsTheReason()
+        {
+            _snapshots.Setup(s => s.SnapshotFileAsync(It.IsAny<string>(), It.IsAny<SnapshotChangeStatus>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Cannot perform snapshot while a batch is not active."));
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.SaveAction, code: HeaderCode, path: "new.cs"));
+
+            Assert.That(response.Success, Is.False);
+            Assert.That(response.SaveError, Does.Contain("batch is not active"));
+            Assert.That(File.Exists(Path.Combine(_scriptFolder, "new.cs")), Is.False, "a script in the workspace is never saved without a snapshot");
+        }
+
+        [Test]
+        public async Task Save_InTheScriptLibrary_NeedsNoSnapshot()
+        {
+            string library = Path.Combine(_root, "library");
+            _config.ScriptFolder = library;
+
+            var response = (RunCSharpScriptResponse)await _tool.ExecuteAsync(Parameters(ScriptPreparer.SaveAction, code: HeaderCode, path: "new.cs"));
+
+            Assert.That(response.Success, Is.True, response.ErrorMessage);
+            Assert.That(File.Exists(Path.Combine(library, "new.cs")), Is.True);
+            _snapshots.Verify(s => s.SnapshotFileAsync(It.IsAny<string>(), It.IsAny<SnapshotChangeStatus>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]
@@ -407,6 +456,89 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(response.Success, Is.False);
             Assert.That(response.Executed, Is.False, "no script process was created");
             Assert.That(_tool.GetCompletionMessage(response), Does.StartWith("Failed: "), "a run that did not start is not reported as a failed save");
+        }
+
+        [Test]
+        public async Task Run_WithAModelCall_RecordsTheUsageAsOk()
+        {
+            SetupRunThatAsksTheModel(token => _run);
+
+            await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(_usage, Has.Count.EqualTo(1));
+            Assert.That(_usage[0].Source, Is.EqualTo(UsageSource.Script));
+            Assert.That(_usage[0].Outcome, Is.EqualTo(UsageOutcome.Ok));
+        }
+
+        [Test]
+        public void Run_StoppedDuringAModelCall_RecordsTheUsageAsCancelled()
+        {
+            using (var source = new CancellationTokenSource())
+            {
+                _subAgents
+                    .Setup(s => s.ExecutePromptAsync(It.IsAny<SubAgentRunRequest>(), It.IsAny<CancellationToken>()))
+                    .Callback(() => source.Cancel())
+                    .ReturnsAsync(new SubAgentsRunResponse { Success = false, Error = "Cancelled" });
+                SetupRunThatAsksTheModel(token => throw new OperationCanceledException(token));
+
+                Assert.CatchAsync<OperationCanceledException>(async () => await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code), source.Token));
+            }
+
+            Assert.That(_usage, Has.Count.EqualTo(1));
+            Assert.That(_usage[0].Outcome, Is.EqualTo(UsageOutcome.Cancelled));
+            Assert.That(_usage[0].Error, Is.Null);
+        }
+
+        [Test]
+        public async Task Run_OverTheTimeLimitAfterAModelCall_RecordsTheUsageAsTimeout()
+        {
+            SetupRunThatAsksTheModel(token => new ScriptHostRunResult { TimedOut = true, ProcessStarted = true });
+
+            await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(_usage, Has.Count.EqualTo(1));
+            Assert.That(_usage[0].Outcome, Is.EqualTo(UsageOutcome.Timeout));
+        }
+
+        [Test]
+        public async Task Run_ScriptThatThrewAfterAModelCall_RecordsTheUsageAsError()
+        {
+            SetupRunThatAsksTheModel(token => new ScriptHostRunResult
+            {
+                Completion = new ScriptCompletionMessage { Done = true, Output = string.Empty, Error = new ScriptErrorMessage { Type = "System.InvalidOperationException", Message = "boom", Line = 1 } },
+                ProcessStarted = true
+            });
+
+            await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(_usage, Has.Count.EqualTo(1));
+            Assert.That(_usage[0].Outcome, Is.EqualTo(UsageOutcome.Error));
+        }
+
+        [Test]
+        public async Task Run_ProcessThatCrashedAfterAModelCall_RecordsTheUsageAsError()
+        {
+            SetupRunThatAsksTheModel(token => new ScriptHostRunResult { ExitCode = 1, ProcessStarted = true });
+
+            await _tool.ExecuteAsync(Parameters(ScriptPreparer.RunAction, code: Code));
+
+            Assert.That(_usage, Has.Count.EqualTo(1));
+            Assert.That(_usage[0].Outcome, Is.EqualTo(UsageOutcome.Error));
+        }
+
+        /// <summary>The fake sandbox sends one <c>llm.ask</c> to the handler of the run and then ends it with <paramref name="end"/>.</summary>
+        private void SetupRunThatAsksTheModel(Func<CancellationToken, ScriptHostRunResult> end)
+        {
+            _config.EnableModelCalls = true;
+            _config.Model = new ScriptsModelConfig { ProviderType = "lmstudio", BaseUrl = "http://localhost:1234", ModelId = "gemma4" };
+
+            _sandbox
+                .Setup(s => s.RunAsync(It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<long>(), It.IsAny<IScriptCallHandler>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+                .Returns(async (byte[] image, byte[] pdb, IReadOnlyList<string> args, long memory, IScriptCallHandler handler, TimeSpan limit, CancellationToken token) =>
+                {
+                    await handler.HandleAsync(new ScriptCallMessage { Call = ScriptLlmService.AskCall, Id = 1, Arguments = new List<string> { "sys", "text", "{}" } }, token);
+                    return end(token);
+                });
         }
 
         private static Dictionary<string, object> Parameters(string action, string code = null, string path = null)

@@ -321,6 +321,12 @@
     font-family: Consolas, "Courier New", monospace;
 }
 
+/* A command line is one long line: it wraps, so its end is visible without scrolling. */
+.tool-approval-command {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .tool-approval-code-details {
     margin: -4px 0 8px 0;
     font-size: 11px;

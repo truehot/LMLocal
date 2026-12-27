@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace LMLocal.Infrastructure.LlmApi
 {
     /// <summary>
@@ -13,5 +15,8 @@ namespace LMLocal.Infrastructure.LlmApi
 
         /// <summary>API key override for authentication.</summary>
         public string ApiKey { get; set; }
+
+        /// <summary>Extra request headers by name; null or empty sends none.</summary>
+        public IReadOnlyDictionary<string, string> Headers { get; set; }
     }
 }

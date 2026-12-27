@@ -1,7 +1,9 @@
+using LMLocal.Infrastructure.VisualStudio;
 using System.Collections.Generic;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -178,7 +180,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [TestCase(1, false)]
         public void RunTests_ProcessingMessage_ReadsIncludeFullOutput(object value, bool shown)
         {
-            var tool = new RunTests(Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
+            var tool = new RunTests(Mock.Of<IVsDependencies>(), TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
             var parameters = new Dictionary<string, object> { ["project_path"] = "A.csproj", ["filter"] = "Name", ["include_full_output"] = value };
 
             Assert.That(tool.GetProcessingMessage(parameters).Contains("(full output enabled)"), Is.EqualTo(shown));

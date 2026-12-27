@@ -110,6 +110,9 @@ namespace LMLocal.Tests.Unit
             public Task<string> ListModelsRawAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, string certificatePath = null, IReadOnlyDictionary<string, string> headers = null)
                 => Task.FromResult(string.Empty);
 
+            public Task<string> ListModelsForScriptsAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
+                => Task.FromResult(string.Empty);
+
             public Task<StreamingResponse> SendChatStreamingAsync(MessageContext messageContext, ModelContext modelContext, CancellationToken cancellationToken)
             {
                 var response = new System.Net.Http.HttpResponseMessage();

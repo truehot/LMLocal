@@ -8,6 +8,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -106,10 +107,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private async Task<SearchResultsResponse> RunAsync(Dictionary<string, object> parameters)
         {
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(_solutionDir);
-            var tool = new SearchFileContent(vs.Object, new PathResolver(), Mock.Of<IVsSolutionFilesScanner>(), new SearchResultCache(), new DefaultFileSystem());
+            var workspace = TestWorkspaceContext.ForSolution(_solutionDir);
+            var tool = new SearchFileContent(workspace, Mock.Of<LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.IWorkspaceSourceFactory>(), new PathResolver(), Mock.Of<IVsSolutionFilesScanner>(), new SearchResultCache(), new DefaultFileSystem());
 
             var result = await tool.ExecuteAsync(parameters);
 

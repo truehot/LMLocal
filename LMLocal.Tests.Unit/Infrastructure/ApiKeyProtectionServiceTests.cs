@@ -228,6 +228,30 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(status.Files.Find(file => file.FileName == ProvidersFile).UnreadableKeys, Is.EqualTo(1));
         }
 
+        [Test]
+        public async Task SetModeAsync_EncryptsAndDecryptsTheModelKeyOfScriptsJson()
+        {
+            var settingsManager = new Moq.Mock<LMLocal.Application.Abstractions.Ports.ISettingsManager>();
+            settingsManager.SetupGet(s => s.LocalAppDataFolder).Returns("LMLocalChatServiceTests");
+            var scripts = new LMLocal.Infrastructure.Tooling.Scripts.ScriptsConfigManager(_fs, settingsManager.Object, null, SettingsFile);
+            await WriteAsync(SettingsFile, "{\"ApiKey\":\"sk-main\",\"ProtectApiKeysOnDisk\":false}");
+            await WriteAsync(scripts.FilePath, "{\"EnableScripts\":true,\"Model\":{\"providerType\":\"lmstudio\",\"baseUrl\":\"http://localhost:1234\",\"apiKey\":\"sk-script\",\"modelId\":\"m\"}}");
+
+            var service = new ApiKeyProtectionService(CreateLock(), _settings, _providers, _subAgents, scripts);
+
+            ApiKeyProtectionResult result = await service.SetModeAsync(true);
+
+            Assert.That(result.Success, Is.True, result.Error);
+            string protectedJson = await _fs.ReadAllTextAsync(scripts.FilePath);
+            Assert.That(protectedJson, Does.Contain(ApiKeyProtection.ValuePrefix));
+            Assert.That(protectedJson, Does.Not.Contain("sk-script"));
+
+            ApiKeyProtectionResult back = await service.SetModeAsync(false);
+
+            Assert.That(back.Success, Is.True, back.Error);
+            Assert.That(await _fs.ReadAllTextAsync(scripts.FilePath), Does.Contain("sk-script"));
+        }
+
         private class InMemoryKeyFile : IApiKeyFile
         {
             private readonly InMemoryFileSystem _fs;

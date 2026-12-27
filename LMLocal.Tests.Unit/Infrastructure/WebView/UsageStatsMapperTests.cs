@@ -157,7 +157,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.WebView
                 "the folder tells two clones of one repository apart");
             Assert.That(response.Solutions[0].Path, Is.EqualTo(@"D:\Work\lmlocal\LMLocal.sln"),
                 "the tooltip carries the full path");
-            Assert.That(response.Solutions[2].Name, Is.Null, "the dialog shows 'No solution' for the records without a solution");
+            Assert.That(response.Solutions[2].Name, Is.Null, "the dialog shows 'No workspace' for the records made with nothing open");
         }
 
         [Test]

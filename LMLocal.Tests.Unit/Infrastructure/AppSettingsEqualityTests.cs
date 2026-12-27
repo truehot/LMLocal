@@ -162,5 +162,32 @@ namespace LMLocal.Tests.Unit.Infrastructure
             b.KeepChatOnSolutionChange = false;
             Assert.That(a.Equals(b), Is.True);
         }
+
+        [Test]
+        public void AppSettings_Equals_IncludesRunCommandSettings()
+        {
+            var a = new AppSettings();
+            var b = new AppSettings();
+
+            Assert.That(a.EnableRunCommand, Is.False, "running commands is off by default");
+            Assert.That(a.RunCommandApprovalMode, Is.EqualTo("ask"), "every command is confirmed by default");
+            Assert.That(a.Equals(b), Is.True);
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.EnableRunCommand = true;
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.EnableRunCommand = false;
+            Assert.That(a.Equals(b), Is.True);
+
+            b.RunCommandApprovalMode = "allow";
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.RunCommandApprovalMode = "ASK";
+            Assert.That(a.Equals(b), Is.True, "the mode is compared without case");
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+        }
     }
 }

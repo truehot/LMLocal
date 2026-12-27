@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -11,7 +12,9 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Infrastructure.VisualStudio;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -24,6 +27,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             "The project had unsaved changes in Visual Studio; they were discarded because the project was reloaded from disk before this change.";
 
         private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -33,9 +37,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "set_file_project_status";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public SetFileProjectStatus(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.Solution;
+
+        public SetFileProjectStatus(IVsDependencies vsDependencies, IWorkspaceContext workspace, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -45,9 +52,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            string solutionDir = _workspace.Current.RootDirectory;
 
-            if (!FilePathList.TryParse(parameters, out List<string> filePaths, out string pathsError, ExistingFileCheck()))
+            if (!FilePathList.TryParse(parameters, out List<string> filePaths, out string pathsError, ExistingFileCheck(solutionDir)))
                 return ErrorResponse(pathsError);
 
             if (parameters?.TryGetValue("project_path", out var pp) != true || !(pp is string projectPathParam) || string.IsNullOrEmpty(projectPathParam))
@@ -60,7 +67,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (settings.HasAny && !include)
                 return ErrorResponse($"'{FileProjectSettings.BuildActionParameter}', '{FileProjectSettings.CopyToOutputParameter}' and '{FileProjectSettings.IncludeInVsixParameter}' apply only when include is true.");
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
             if (string.IsNullOrEmpty(solutionDir))
                 return ErrorResponse("Solution directory not available.");
 
@@ -70,14 +76,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse(resolvedProject.Error);
 
             string absoluteProjectPath = resolvedProject.AbsolutePath;
-
-            var dte = _vsDependencies.GetDTE();
-            if (dte == null)
-                return ErrorResponse("DTE service not available.");
-
-            Project targetProject = ProjectFinder.FindByPathSafe(dte.Solution, absoluteProjectPath);
-            if (targetProject == null)
-                return ErrorResponse($"Project not found in solution: {absoluteProjectPath}");
 
             var results = new IncludeExcludeResponse[filePaths.Count];
             var absolutePaths = new string[filePaths.Count];
@@ -94,11 +92,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     absolutePaths[i] = resolvedFile.AbsolutePath;
             }
 
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            var dte = _vsDependencies.GetDTE();
+            if (dte == null)
+                return ErrorResponse("DTE service not available.");
+
+            Project targetProject = ProjectFinder.FindByPathSafe(dte.Solution, absoluteProjectPath);
+            if (targetProject == null)
+                return ErrorResponse($"Project not found in solution: {absoluteProjectPath}");
+
             if (Array.TrueForAll(absolutePaths, p => p == null))
                 return Combine(results);
 
             try
             {
+                await TaskScheduler.Default;
                 await _snapshotManager.SnapshotFileAsync(absoluteProjectPath, SnapshotChangeStatus.BeforeModify, cancellationToken).ConfigureAwait(false);
 
                 string filtersPath = absoluteProjectPath + ".filters";
@@ -192,9 +201,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Lets <see cref="FilePathList"/> keep a single path that contains a comma when that path is an existing file.
         /// </summary>
-        private Func<string, bool> ExistingFileCheck()
+        private Func<string, bool> ExistingFileCheck(string solutionDir)
         {
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
             if (string.IsNullOrEmpty(solutionDir))
                 return null;
 
@@ -246,6 +254,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             ProjectItem item = FindProjectItem(project, absolutePath);
             if (item == null)
                 return ErrorResponse("File is not part of the project.", absolutePath);
+
+            await TaskScheduler.Default;
 
             bool existedOnDisk = _fileSystem.FileExists(absolutePath);
             try

@@ -10,6 +10,7 @@ namespace LMLocal.Core.Common
     {
         /// <summary>
         /// Formats a token count as a short human-readable value (e.g. "950", "12.5k", "3.2M").
+        /// From 999 950 up it would round to "1000.0k", so it is shown in millions.
         /// </summary>
         public static string FormatTokens(int? tokens)
         {
@@ -20,7 +21,7 @@ namespace LMLocal.Core.Common
             if (value < 1000)
                 return value.ToString(CultureInfo.InvariantCulture);
 
-            if (value < 1_000_000)
+            if (value < 999_950)
             {
                 var k = value / 1000.0;
                 var format = value % 1000 == 0 ? "0" : "0.0";
@@ -32,6 +33,7 @@ namespace LMLocal.Core.Common
 
         /// <summary>
         /// Formats a duration in milliseconds as a human-readable string (e.g. "4.2s", "1m 30s", "2h 15m").
+        /// From 59.95 seconds up it would round to "60.0s", so it is shown as "1m 0s".
         /// </summary>
         public static string FormatDuration(long ms)
         {
@@ -39,7 +41,7 @@ namespace LMLocal.Core.Common
                 ms = 0;
 
             var totalSeconds = ms / 1000.0;
-            if (totalSeconds < 60)
+            if (ms < 59_950)
                 return $"{totalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s";
 
             var roundedTotalSeconds = (int)Math.Round(totalSeconds, MidpointRounding.AwayFromZero);

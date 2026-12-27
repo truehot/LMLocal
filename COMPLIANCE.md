@@ -28,7 +28,7 @@ LMLocal voluntarily adheres to the following key obligations:
 
 - **Article 12 (Record‑Keeping)**: LMLocal logs conversations and AI tool actions (file reads/writes, snapshots) locally to enable full auditability.
 
-- **Article 14 (Human Oversight)**: Users can interrupt AI execution at any time (**Stop** button) and review or roll back all file modifications via the **Changes** panel (snapshot + discard functionality).
+- **Article 14 (Human Oversight)**: Users can interrupt AI execution at any time (**Stop** button) and review or roll back edits made by the built‑in file tools via the **Changes** panel (snapshot + discard functionality). Running `dotnet`, `npm` and `npx` commands is off by default, and by default each command requires the user's confirmation; changes made by commands are not covered by the **Changes** panel.
 
 ---
 
@@ -42,7 +42,7 @@ LMLocal is designed with privacy in mind:
 
 - **Telemetry**: LMLocal does **not** collect any telemetry, usage statistics, or personal data.
 
-- **API Keys**: API keys are stored locally in three configuration files (`settings.json`, `providers.json` and `subagents.json`) and are never transmitted or shared by LMLocal itself. In **Settings → API Keys** they are stored either as plain text or encrypted with Windows DPAPI of the current user, so a copied file cannot be read on another computer or account. They are sent only to the configured provider's API endpoint (as an `Authorization: Bearer` header) when making requests.
+- **API Keys**: API keys are stored locally in four configuration files (`settings.json`, `providers.json`, `subagents.json` and `scripts.json`) and are never transmitted or shared by LMLocal itself. In **Settings → API Keys** they are stored either as plain text or encrypted with Windows DPAPI of the current user, so a copied file cannot be read on another computer or account. They are sent only to the configured provider's API endpoint (as an `Authorization: Bearer` header) when making requests.
 
 - **GDPR Notice**: LMLocal runs entirely on the client side and does not process, store, or transmit personal data to any central server maintained by the developers. The end‑user or their organization acts as the **Data Controller** under GDPR for any personal data processed through the software. When using cloud backends, users are responsible for establishing a lawful basis for data transfer to the chosen AI provider.
 

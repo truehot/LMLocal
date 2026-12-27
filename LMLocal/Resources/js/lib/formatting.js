@@ -1,38 +1,39 @@
 import { UIText } from '@app/constants/app.globals.js';
+
+const BYTE_UNITS = ['KB', 'MB', 'GB', 'TB'];
+
+/**
+ * Formats a size in bytes; a value that would round to 1024 moves to the next unit (`1.00 MB`, not `1024 KB`).
+ */
 export function formatBytes(bytes) {
     const num = Number(bytes);
     if (!Number.isFinite(num) || num < 0) return "";
     if (num < 1024) return `${num} B`;
 
-    let value, unit;
+    let value = num / 1024;
+    let unitIndex = 0;
 
-    if (num < 1_048_576) {
-        value = num / 1024;
-        unit = 'KB';
-    } else if (num < 1_073_741_824) {
-        value = num / 1_048_576;
-        unit = 'MB';
-    } else if (num < 1_099_511_627_776) {
-        value = num / 1_073_741_824;
-        unit = 'GB';
-    } else {
-        value = num / 1_099_511_627_776;
-        unit = 'TB';
+    while (Math.round(value) >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+        value /= 1024;
+        unitIndex++;
     }
 
     const decimals = value < 10
         ? 2
         : value < 100 ? 1 : 0;
-    return `${value.toFixed(decimals)} ${unit}`;
+    return `${value.toFixed(decimals)} ${BYTE_UNITS[unitIndex]}`;
 }
 
-export function formatTokens(n) {
+/**
+ * Formats a token count, e.g. `950`, `12.5k`, `3.2m`. From 999 950 up it would round to `1000.0k`, so it is shown in millions.
+ */
+export function formatTokens(n, millionDecimals = 1) {
     const num = Number(n);
     if (!Number.isFinite(num)) return "";
     const abs = Math.abs(num);
     if (abs < 1000) return String(num);
-    if (abs < 1_000_000) return (num / 1000).toFixed(num % 1000 === 0 ? 0 : 1) + 'k';
-    return (num / 1_000_000).toFixed(1) + 'm';
+    if (abs < 999_950) return (num / 1000).toFixed(num % 1000 === 0 ? 0 : 1) + 'k';
+    return (num / 1_000_000).toFixed(millionDecimals) + 'm';
 }
 
 /**
@@ -69,11 +70,12 @@ export function formatPrice(value, curr = '$') {
 /**
 * Formats a duration in milliseconds as a compact human-readable string. Below a minute it keeps one decimal
 * (`12.3s`) for the answer stats; `wholeSeconds` gives whole values (`12s`) for the live counter.
+* From 59.95 seconds up the decimal form would round to `60.0s`, so it is shown as `1m 0s`.
 */
 export function formatDuration(ms, wholeSeconds = false) {
     const totalSeconds = Math.max(0, ms) / 1000;
 
-    if (totalSeconds < 60) {
+    if (totalSeconds < (wholeSeconds ? 60 : 59.95)) {
         const seconds = wholeSeconds ? Math.floor(totalSeconds) : totalSeconds.toFixed(1);
         return `${seconds}${UIText.TEXT_TIME_SECONDS}`;
     }

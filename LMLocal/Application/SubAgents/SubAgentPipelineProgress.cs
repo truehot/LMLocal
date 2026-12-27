@@ -10,8 +10,10 @@ namespace LMLocal.Application.SubAgents
     {
         private readonly IProgress<ToolActivityEvent> _inner;
         private readonly object _tokenLock = new object();
+        private readonly object _stepLock = new object();
         private readonly Dictionary<object, TokenSlot> _slots = new Dictionary<object, TokenSlot>();
         private int _step;
+        private object _rowOwner;
 
         internal SubAgentPipelineProgress(IProgress<ToolActivityEvent> inner)
         {
@@ -31,17 +33,41 @@ namespace LMLocal.Application.SubAgents
             return new SubAgentGroupProgress(this, stepLabel, total);
         }
 
-        internal void Report(string label, string agent, string payload)
+        /// <summary>Gives the step or branch a new numbered row line and makes it the owner of the row.</summary>
+        internal void Report(object owner, string label, string agent, string payload)
         {
             if (_inner == null)
                 return;
 
             var prefix = "[" + (label ?? string.Empty) + "] " + (agent ?? string.Empty) + " · ";
-            _inner.Report(new ToolActivityEvent
+            lock (_stepLock)
             {
-                Message = string.IsNullOrEmpty(payload) ? prefix + "step" : prefix + payload,
-                Step = Interlocked.Increment(ref _step)
-            });
+                _rowOwner = owner;
+                _inner.Report(new ToolActivityEvent
+                {
+                    Message = string.IsNullOrEmpty(payload) ? prefix + "step" : prefix + payload,
+                    Step = ++_step
+                });
+            }
+        }
+
+        /// <summary>Adds text to the row under its current step number, only while the row belongs to the same step or branch.</summary>
+        internal void ReportDone(object owner, string message)
+        {
+            if (_inner == null)
+                return;
+
+            lock (_stepLock)
+            {
+                if (!ReferenceEquals(_rowOwner, owner))
+                    return;
+
+                _inner.Report(new ToolActivityEvent
+                {
+                    Message = message,
+                    Step = _step
+                });
+            }
         }
 
         /// <summary>Stores the tokens of one step or branch and reports the sum over all of them.</summary>
@@ -104,6 +130,7 @@ namespace LMLocal.Application.SubAgents
             _agent = agent;
         }
 
+        /// <summary>Tool events open a numbered row line; an event without a tool name, such as "done", only extends the line this step or branch owns.</summary>
         public void Report(ToolActivityEvent value)
         {
             if (value != null && value.IsTokenEvent)
@@ -113,13 +140,14 @@ namespace LMLocal.Application.SubAgents
                 return;
             }
 
-            string payload;
-            if (value == null)
-                payload = "step";
-            else
-                payload = !string.IsNullOrWhiteSpace(value.ToolName) ? value.ToolName : value.Message;
+            if (value != null && string.IsNullOrWhiteSpace(value.ToolName))
+            {
+                _sink.ReportDone(this, value.Message);
+                return;
+            }
 
-            _sink.Report(_label == null ? null : _label(), _agent, payload);
+            var payload = value == null ? "step" : value.ToolName;
+            _sink.Report(this, _label == null ? null : _label(), _agent, payload);
         }
 
         /// <summary>
@@ -131,7 +159,7 @@ namespace LMLocal.Application.SubAgents
             _attemptTokens = 0;
 
             var payload = string.IsNullOrWhiteSpace(extra) ? "starting" : extra.Trim() + " · starting";
-            _sink.Report(_label == null ? null : _label(), _agent, payload);
+            _sink.Report(this, _label == null ? null : _label(), _agent, payload);
         }
     }
 

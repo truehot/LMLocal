@@ -92,6 +92,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         internal const string FilesSection = "files";
         internal const string DataSection = "data";
         internal const string BenchSection = "bench";
+        internal const string LlmSection = "llm";
         internal const string LimitsSection = "limits";
 
         /// <summary>Deepest JSON nesting of <c>Json.Parse</c>; the script process is not referenced here, so a test keeps the two equal.</summary>
@@ -100,8 +101,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>The saved script the <c>authoring</c> section shows; the tests parse its header, compile it and check it against the allow-list.</summary>
         internal static readonly string[] AuthoringTemplateLines =
         {
-            "/// <summary>Counts the lines of a solution file that contain a text.</summary>",
-            "/// <param name=\"file\" type=\"solution-path\">Path relative to the solution root.</param>",
+            "/// <summary>Counts the lines of a workspace file that contain a text.</summary>",
+            "/// <param name=\"file\" type=\"solution-path\">Path relative to the workspace root.</param>",
             "/// <param name=\"text\" default=\"TODO\">Text to look for.</param>",
             "/// <returns>The number of matching lines, printed.</returns>",
             "/// <example><arg>README.md</arg><arg>known issues</arg></example>",
@@ -112,7 +113,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         };
 
         /// <summary>The sections <c>get_api</c> accepts, in the order the overview lists them.</summary>
-        internal static readonly string[] Sections = { AuthoringSection, FilesSection, DataSection, BenchSection, LimitsSection };
+        internal static readonly string[] Sections = { AuthoringSection, FilesSection, DataSection, BenchSection, LlmSection, LimitsSection };
 
         /// <summary>Every documented method of the script API; the tests resolve each of them on the host assembly.</summary>
         internal static readonly IReadOnlyList<ScriptApiMember> Members = CreateMembers();
@@ -146,6 +147,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (string.Equals(section, BenchSection, StringComparison.OrdinalIgnoreCase))
                 return Bench();
 
+            if (string.Equals(section, LlmSection, StringComparison.OrdinalIgnoreCase))
+                return Llm(config);
+
             return Limits(config);
         }
 
@@ -161,6 +165,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             text.AppendLine("- 'files': Solution, Files, Scratch and FileEntry, with path formats and read limits.");
             text.AppendLine("- 'data': Json, Csv and LINQ to XML.");
             text.AppendLine("- 'bench': how to time an operation with Bench.Measure, compare alternatives with Bench.Compare and interpret the results.");
+            text.AppendLine("- 'llm': Llm.Ask, the model of the C# Scripts settings, with LlmOptions, read-only tools and the call limit.");
             text.AppendLine("- 'limits': compiler, allow-list, broker, output, time and memory limits.");
             return text.ToString().TrimEnd();
         }
@@ -170,7 +175,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             var text = new StringBuilder();
             text.AppendLine("Header of a saved script: an initial /// block whose first tag is <summary>. The code itself is never rewritten.");
             text.AppendLine("- <summary> is required and says what the script does, including a side effect such as a report written to Scratch.");
-            text.AppendLine("- One <param> per argument, in the order the script reads 'args': <param name=\"file\" type=\"solution-path\">Path relative to the solution root.</param>.");
+            text.AppendLine("- One <param> per argument, in the order the script reads 'args': <param name=\"file\" type=\"solution-path\">Path relative to the workspace root.</param>.");
             text.AppendLine("- <param> types: " + string.Join(", ", ScriptParameterTypes.All) + "; without a type the argument is a string. The script still receives string[].");
             text.AppendLine("- Without 'default' the argument is required; required=\"false\" needs a default, an empty one included; a required argument may not follow an optional one.");
             text.AppendLine("- <returns> and <example> are optional. <example><arg>README.md</arg><arg>known issues</arg></example> is one ready call, checked against the header.");
@@ -190,7 +195,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         {
             var limits = new ScriptBrokerOptions();
             var text = new StringBuilder();
-            text.AppendLine("Files of the open solution, read-only folders of the C# Scripts settings and the session scratch folder.");
+            text.AppendLine("Files of the open workspace (Solution.*, for an open solution or folder), read-only folders of the C# Scripts settings and the session scratch folder.");
             text.AppendLine();
             text.AppendLine("Signatures:");
             foreach (ScriptApiMember member in Members)
@@ -205,14 +210,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
             text.AppendLine();
             text.AppendLine("FileEntry: Path (string, as resolved), Size (long, bytes) and ModifiedUtc (string, yyyy-MM-dd HH:mm:ss, UTC); ToString() gives one line.");
-            text.AppendLine("Paths: Solution.* takes a path relative to the solution root ('src/Program.cs', either separator; '..' is refused).");
+            text.AppendLine("Paths: Solution.* takes a path relative to the workspace root ('src/Program.cs', either separator; '..' is refused).");
             text.AppendLine("Files.* takes 'alias:relative/path' ('bench:2026/results.csv'); the aliases come from script_files action 'list_folders'.");
             text.AppendLine("Scratch.* takes a plain file name without folders; the scratch folder belongs to this session and survives the run.");
             text.AppendLine("FindFiles matches names with a glob: '*.cs' anywhere, 'src/**/*Tests.cs' across folders; bin, obj, .git and the like are skipped, newest first, at most " + Count(limits.MaxFoundFiles) + " files.");
-            text.AppendLine("Large files: ReadLines streams a file page by page and stops as soon as the loop ends; ReadTailLines reads from the end. ReadAllText refuses a file over " + Megabytes(limits.MaxFileBytes) + ".");
+            text.AppendLine("Large files: ReadLines streams a file page by page and stops as soon as the loop ends; for the first lines pass the count, ReadLines(path, 40), which reads only them, while Take(40) still reads a page of 1000; ReadTailLines reads from the end. ReadAllText refuses a file over " + Megabytes(limits.MaxFileBytes) + ".");
             text.AppendLine("Reads are limited in total per run, and every path is checked as text and again as the real path of the opened file, so a link cannot lead outside its folder.");
             text.AppendLine("Writes: only Scratch.WriteAllText, AppendAllText and Delete; a scratch file is limited to " + Megabytes(limits.MaxScratchFileBytes) + " and " + Count(limits.MaxScratchFiles) + " files, and each write is atomic.");
-            text.AppendLine("A forbidden member or a wrong path fails that call with its message; nothing can write into the solution.");
+            text.AppendLine("A forbidden member or a wrong path fails that call with its message; nothing can write into the workspace.");
             return text.ToString().TrimEnd();
         }
 
@@ -289,6 +294,67 @@ Bench.Compare<bool>(
             return text.ToString().TrimEnd();
         }
 
+        internal const string LlmCsvExample =
+@"var labels = new[] { ""offer"", ""invoice"", ""price_list"", ""other"" };
+var done = Scratch.Exists(""results.csv"")
+    ? new HashSet<string>(Scratch.ReadAllLines(""results.csv"").Select(l => l.Split(';')[0]))
+    : new HashSet<string>();
+
+foreach (var f in Files.FindFiles(""csv:*.csv""))
+{
+    if (done.Contains(f.Path)) continue;
+
+    string sample = string.Join(""\n"", Files.ReadLines(f.Path, 40));
+    string answer = Llm.Ask(""Answer with one word: "" + string.Join("", "", labels), sample).Trim();
+    if (!labels.Contains(answer)) answer = ""unsure"";
+    Scratch.AppendAllText(""results.csv"", f.Path + "";"" + answer + ""\n"");
+}";
+
+        private static string Llm(ScriptsConfigFile config)
+        {
+            var text = new StringBuilder();
+            text.AppendLine("Asking a model from a script: the host sends the request to the model chosen in the C# Scripts settings; the address, the key and the headers never reach the script, and the script process stays without network.");
+            text.AppendLine();
+            text.AppendLine("Signatures:");
+            foreach (ScriptApiMember member in Members)
+            {
+                if (string.Equals(member.Type, "Llm", StringComparison.Ordinal))
+                    text.AppendLine("- " + member.Line);
+            }
+
+            text.AppendLine();
+            text.AppendLine("Ask returns the text of the answer. A provider error, a timeout, a stop at the token limit or the end of rounds throws ScriptApiException with the message of the error, so the script may catch it and go on with the next file.");
+            text.AppendLine("LlmOptions: Temperature (double?), ReasoningEffort (\"none\", \"low\", \"medium\", \"high\"), MaxTokens (int?), MaxRounds (int?, 1 to 100) and TimeoutSeconds (int?, 1 to 3600); an unset value follows the settings or the provider, and without TimeoutSeconds only the time limit of the run applies.");
+            text.AppendLine("Tools: the names passed to Ask are read-only built-in tools; the host runs their calls itself and returns the final answer. The model may call only the named tools; 'todo_write' and 'get_active_document' are never allowed.");
+            text.AppendLine("When the user stops the run or its time limit expires, the script ends at once, also inside Ask: write each result to Scratch as soon as you have it.");
+            text.AppendLine();
+
+            if (config?.EnableModelCalls != true)
+            {
+                text.AppendLine("Model calls are switched off in the C# Scripts settings: Ask throws ScriptApiException until the user turns them on.");
+            }
+            else
+            {
+                text.AppendLine("Model: " + ModelName(config) + ".");
+                text.AppendLine("Tools for script models: " + (string.Equals(ScriptsModelToolAccess.Normalize(config.ModelToolAccess), ScriptsModelToolAccess.Read, StringComparison.Ordinal)
+                    ? "Read only, so read-only built-in tools can be called."
+                    : "No tools, so passing a tool name is an error."));
+                int limit = config.MaxModelCalls > 0 ? config.MaxModelCalls : ScriptsConfigFile.DefaultMaxModelCalls;
+                text.AppendLine("Calls per run: at most " + Count(limit) + "; the next Ask throws ScriptApiException.");
+            }
+
+            text.AppendLine();
+            text.AppendLine("Example: label CSV files with one model call per file; the results go to Scratch and the run continues after a stop.");
+            text.AppendLine(LlmCsvExample);
+            return text.ToString().TrimEnd();
+        }
+
+        private static string ModelName(ScriptsConfigFile config)
+        {
+            string model = config?.Model?.ModelId;
+            return string.IsNullOrWhiteSpace(model) ? "not chosen yet" : model.Trim();
+        }
+
         private static string Limits(ScriptsConfigFile config)
         {
             int timeoutSeconds = config?.TimeoutSeconds ?? ScriptsConfigFile.DefaultTimeoutSeconds;
@@ -326,6 +392,7 @@ Bench.Compare<bool>(
                 members.Add(new ScriptApiMember(type, "ReadAllText", "string path", "string"));
                 members.Add(new ScriptApiMember(type, "ReadAllLines", "string path", "string[]"));
                 members.Add(new ScriptApiMember(type, "ReadLines", "string path", "IEnumerable<string>"));
+                members.Add(new ScriptApiMember(type, "ReadLines", "string path, int count", "IEnumerable<string>"));
                 members.Add(new ScriptApiMember(type, "ReadTailLines", "string path, int count", "string[]"));
                 members.Add(new ScriptApiMember(type, "Exists", "string path", "bool"));
                 members.Add(new ScriptApiMember(type, "GetInfo", "string path", "FileEntry"));
@@ -335,6 +402,7 @@ Bench.Compare<bool>(
             members.Add(new ScriptApiMember("Scratch", "ReadAllText", "string name", "string"));
             members.Add(new ScriptApiMember("Scratch", "ReadAllLines", "string name", "string[]"));
             members.Add(new ScriptApiMember("Scratch", "ReadLines", "string name", "IEnumerable<string>"));
+            members.Add(new ScriptApiMember("Scratch", "ReadLines", "string name, int count", "IEnumerable<string>"));
             members.Add(new ScriptApiMember("Scratch", "ReadTailLines", "string name, int count", "string[]"));
             members.Add(new ScriptApiMember("Scratch", "Exists", "string name", "bool"));
             members.Add(new ScriptApiMember("Scratch", "GetInfo", "string name", "FileEntry"));
@@ -351,6 +419,10 @@ Bench.Compare<bool>(
             members.Add(new ScriptApiMember("Bench", "Measure<T>", "string name, Func<T> func, int iterations = 0", "BenchResult"));
             members.Add(new ScriptApiMember("Bench", "Compare", "params (string name, Action action)[] cases", "void"));
             members.Add(new ScriptApiMember("Bench", "Compare<T>", "params (string name, Func<T> func)[] cases", "void"));
+
+            members.Add(new ScriptApiMember("Llm", "Ask", "string system, string text", "string"));
+            members.Add(new ScriptApiMember("Llm", "Ask", "string system, string text, params string[] tools", "string"));
+            members.Add(new ScriptApiMember("Llm", "Ask", "string system, string text, LlmOptions options, params string[] tools", "string"));
 
             return members;
         }

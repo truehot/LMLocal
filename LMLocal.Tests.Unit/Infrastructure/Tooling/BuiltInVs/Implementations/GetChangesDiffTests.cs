@@ -8,6 +8,7 @@ using LMLocal.Application.Changes.Models;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -18,7 +19,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private const string SolutionDir = @"C:\solution";
 
-        private Mock<IVsDependencies> _vsMock;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolverMock;
         private Mock<IChangesReader> _readerMock;
         private GetChangesDiff _tool;
@@ -26,12 +27,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [SetUp]
         public void SetUp()
         {
-            _vsMock = new Mock<IVsDependencies>();
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
             _pathResolverMock = new Mock<IPathResolver>();
             _readerMock = new Mock<IChangesReader>();
 
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vsMock.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
 
             string resolvedPath = @"C:\solution\src\Foo.cs";
             _pathResolverMock
@@ -56,7 +55,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChangesResult { Success = true, Files = new List<ChangesFile>() });
 
-            _tool = new GetChangesDiff(_vsMock.Object, _pathResolverMock.Object, _readerMock.Object);
+            _tool = new GetChangesDiff(_workspace, _pathResolverMock.Object, _readerMock.Object);
         }
 
         // ── Tool definition ──────────────────────────────────────────────────
@@ -84,13 +83,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public async Task ExecuteAsync_NoSolutionOpen_ReturnsFailure()
         {
-            _vsMock.Setup(v => v.IsSolutionOpen).Returns(false);
+            _workspace.Set(WorkspaceInfo.None);
 
             var result = await _tool.ExecuteAsync(new Dictionary<string, object>()) as ChangesResult;
 
             Assert.That(result, Is.Not.Null);
             Assert.That(result.Success, Is.False);
-            Assert.That(result.ErrorMessage, Is.EqualTo("No solution is currently open."));
+            Assert.That(result.ErrorMessage, Is.EqualTo(WorkspaceMessages.NothingOpen));
             VerifyReaderNeverCalled();
         }
 
@@ -308,7 +307,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var result = await _tool.ExecuteAsync(parameters) as ChangesResult;
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.ErrorMessage, Does.Contain("outside the solution directory"));
+            Assert.That(result.ErrorMessage, Does.Contain("outside the workspace root"));
             VerifyReaderNeverCalled();
         }
 
@@ -407,6 +406,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             };
 
             Assert.That(_tool.GetCompletionMessage(result), Is.EqualTo("No pending file changes."));
+        }
+
+        [Test]
+        public async Task ExecuteAsync_WhenTheWorkspaceChangesDuringTheCall_ReturnsAnError()
+        {
+            _readerMock
+                .Setup(r => r.GetChangesAsync(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<bool>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => _workspace.Set(WorkspaceInfo.Folder(@"C:\other")))
+                .ReturnsAsync(new ChangesResult { Success = true, Files = new List<ChangesFile>() });
+
+            var result = (ChangesResult)await _tool.ExecuteAsync(new Dictionary<string, object>());
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.ErrorMessage, Is.EqualTo(WorkspaceMessages.ChangedDuringCall));
         }
 
         [Test]

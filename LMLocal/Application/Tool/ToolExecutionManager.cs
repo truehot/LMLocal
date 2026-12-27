@@ -34,6 +34,11 @@ namespace LMLocal.Application.Tool
         string GetProcessingMessage(ToolCallRecord toolCall);
 
         /// <summary>
+        /// The tool in a message for the user; see <see cref="IToolRouter.GetToolLabel"/>.
+        /// </summary>
+        string GetToolLabel(string toolName);
+
+        /// <summary>
         /// Returns the maximum execution time for a tool.
         /// </summary>
         TimeSpan? GetToolTimeout(string toolName);
@@ -84,8 +89,8 @@ namespace LMLocal.Application.Tool
 
             if (toolCall.IsInvalid)
             {
-                var userMsg = $"Tool '{toolCall.FunctionName}' call '{toolCall.CallId}': arguments are not valid JSON, tool was not executed.";
-                var errorMsg = userMsg + " Do not repeat the same full request; split large changes into smaller patches/chunks.";
+                var userMsg = $"Tool {GetToolLabel(toolCall.FunctionName)}: arguments are not valid JSON, tool was not executed.";
+                var errorMsg = $"Tool '{toolCall.FunctionName}' call '{toolCall.CallId}': arguments are not valid JSON, tool was not executed. Do not repeat the same full request; split large changes into smaller patches/chunks.";
                 InternalLogger.Warn($"[ToolExecutionManager] Skipping {toolCall.FunctionName} (id: {toolCall.CallId}): invalid tool arguments.");
 
                 return new ToolExecutionResult
@@ -108,7 +113,8 @@ namespace LMLocal.Application.Tool
 
                 if (queue?.Allows(toolCall.FunctionName) != true)
                 {
-                    var errorMsg = $"Tool '{toolCall.FunctionName}' not found or not allowed in the current context";
+                    var errorMsg = _toolRouter.GetUnavailableReason(toolCall.FunctionName)
+                        ?? $"Tool '{toolCall.FunctionName}' not found or not allowed in the current context";
                     InternalLogger.Warn($"ToolExecutionManager: {errorMsg}");
                     return new ToolExecutionResult
                     {
@@ -226,6 +232,11 @@ namespace LMLocal.Application.Tool
             }
 
             return _toolRouter.GetProcessingMessage(toolCall.FunctionName, parameters) ?? "Processing...";
+        }
+
+        public string GetToolLabel(string toolName)
+        {
+            return _toolRouter.GetToolLabel(toolName) ?? $"'{toolName}'";
         }
 
         public TimeSpan? GetToolTimeout(string toolName)

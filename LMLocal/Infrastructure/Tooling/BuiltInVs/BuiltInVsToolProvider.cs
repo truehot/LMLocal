@@ -4,11 +4,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using Microsoft.VisualStudio.Threading;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs
 {
@@ -46,7 +48,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
         /// <summary>
         /// Executes a tool with the given parameters from LLM response.
         /// </summary>
-        Task<object> ExecuteAsync(string toolName, Dictionary<string, object> parameters, CancellationToken cancellationToken, ToolExecutionBudget budget = null);
+        Task<object> ExecuteAsync(string toolName, Dictionary<string, object> parameters, CancellationToken cancellationToken, ToolExecutionBudget budget = null, IProgress<ToolActivityEvent> progress = null);
 
         /// <summary>
         /// Gets processing message for a tool based on its parameters.
@@ -67,6 +69,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
         /// True when a call of the tool needs a confirmation card; a SubAgent has no card, so such a tool is not given to it.
         /// </summary>
         bool RequiresConfirmation(string toolName);
+
+        /// <summary>
+        /// True when the tool works in the current workspace; a tool that the user switched off or that the write mode hides is still supported.
+        /// </summary>
+        bool IsSupportedInWorkspace(string toolName);
+
+        /// <summary>
+        /// Why the tool does not work in the current workspace, for the model; null when it works there or is unknown.
+        /// </summary>
+        string GetUnsupportedWorkspaceReason(string toolName);
     }
 
     /// <summary>
@@ -79,12 +91,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
         private readonly IToolsConfigManager _toolsConfigManager;
         private readonly ISearchResultCache _searchCache;
         private readonly IToolFileOpener _toolFileOpener;
+        private readonly IWorkspaceContext _workspace;
 
         public BuiltInVsToolProvider(
             IEnumerable<IBuiltInTool> tools,
             IToolsConfigManager toolsConfigManager,
             ISearchResultCache searchCache,
-            IToolFileOpener toolFileOpener)
+            IToolFileOpener toolFileOpener,
+            IWorkspaceContext workspace)
         {
             var toolsList = tools?.ToList() ?? throw new ArgumentNullException(nameof(tools));
             if (toolsList.Count == 0)
@@ -93,6 +107,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
             _toolsConfigManager = toolsConfigManager ?? throw new ArgumentNullException(nameof(toolsConfigManager));
             _searchCache = searchCache ?? throw new ArgumentNullException(nameof(searchCache));
             _toolFileOpener = toolFileOpener ?? throw new ArgumentNullException(nameof(toolFileOpener));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _toolsByName = new Dictionary<string, IBuiltInTool>(StringComparer.OrdinalIgnoreCase);
             var definitions = new List<ToolDefinition>();
 
@@ -114,8 +129,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
                 return false;
 
             // A tool that cannot run right now (scripts switched off, sandbox unavailable) is not offered at all.
-            if (_toolsByName.TryGetValue(toolName, out IBuiltInTool tool) && tool is IBuiltInToolAvailability availability && !availability.IsAvailable)
-                return false;
+            if (_toolsByName.TryGetValue(toolName, out IBuiltInTool tool))
+            {
+                if (tool is IBuiltInToolAvailability availability && !availability.IsAvailable)
+                    return false;
+
+                if (!tool.SupportedWorkspaces.Supports(_workspace.Current.Kind))
+                    return false;
+            }
 
             try
             {
@@ -149,6 +170,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
             return _allToolDefinitions;
         }
 
+        public bool IsSupportedInWorkspace(string toolName)
+        {
+            if (string.IsNullOrEmpty(toolName) || !_toolsByName.TryGetValue(toolName, out IBuiltInTool tool))
+                return false;
+
+            return tool.SupportedWorkspaces.Supports(_workspace.Current.Kind);
+        }
+
+        public string GetUnsupportedWorkspaceReason(string toolName)
+        {
+            if (string.IsNullOrEmpty(toolName) || !_toolsByName.TryGetValue(toolName, out IBuiltInTool tool))
+                return null;
+
+            var kind = _workspace.Current.Kind;
+            return tool.SupportedWorkspaces.Supports(kind) ? null : DescribeUnsupportedWorkspace(toolName, tool.SupportedWorkspaces, kind);
+        }
+
         public bool ToolExists(string toolName)
         {
             if (string.IsNullOrEmpty(toolName))
@@ -179,7 +217,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
             throw new ArgumentException($"Unknown tool: '{toolName}'", nameof(toolName));
         }
 
-        public async Task<object> ExecuteAsync(string toolName, Dictionary<string, object> parameters, CancellationToken cancellationToken, ToolExecutionBudget budget = null)
+        /// <summary>Starts every tool on a background thread; a tool switches to the UI thread only for its Visual Studio calls.</summary>
+        public async Task<object> ExecuteAsync(string toolName, Dictionary<string, object> parameters, CancellationToken cancellationToken, ToolExecutionBudget budget = null, IProgress<ToolActivityEvent> progress = null)
         {
             if (string.IsNullOrEmpty(toolName))
                 throw new ArgumentException("Tool name cannot be empty.", nameof(toolName));
@@ -187,12 +226,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
             if (!_toolsByName.TryGetValue(toolName, out var tool))
                 throw new ArgumentException($"Unknown tool: '{toolName}'", nameof(toolName));
 
+            string unsupported = GetUnsupportedWorkspaceReason(toolName);
+            if (unsupported != null)
+                throw new InvalidOperationException(unsupported);
+
             var limits = (tool as IBuiltInToolTimeoutLimits)?.TimeoutLimits;
             var applied = ResolveAppliedOrThrow(toolName, limits, budget);
             LogTimeout(toolName, limits, budget, applied);
 
+            await TaskScheduler.Default;
+
             object result;
-            if (applied.HasValue && tool is IBuiltInToolAppliedTimeout budgetAware)
+            if (applied.HasValue && tool is IBuiltInToolProgress progressAware)
+            {
+                result = await progressAware
+                    .ExecuteAsync(parameters ?? new Dictionary<string, object>(), applied.Value, cancellationToken, progress)
+                    .ConfigureAwait(false);
+            }
+            else if (applied.HasValue && tool is IBuiltInToolAppliedTimeout budgetAware)
             {
                 result = await budgetAware
                     .ExecuteAsync(parameters ?? new Dictionary<string, object>(), applied.Value, cancellationToken)
@@ -288,6 +339,44 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs
                 return ToolTimeoutPolicy.ResolveExternal(limited.TimeoutLimits);
 
             return null;
+        }
+
+        /// <summary>
+        /// What a tool needs and what is open now, so the model learns why the call did not run.
+        /// </summary>
+        internal static string DescribeUnsupportedWorkspace(string toolName, WorkspaceSupport support, WorkspaceKind current)
+        {
+            return $"Tool '{toolName}' did not run: it needs {DescribeSupport(support)}; {DescribeKind(current)}.";
+        }
+
+        private static string DescribeSupport(WorkspaceSupport support)
+        {
+            switch (support)
+            {
+                case WorkspaceSupport.Solution:
+                    return "an open solution";
+                case WorkspaceSupport.Folder:
+                    return "an open folder";
+                case WorkspaceSupport.NothingOpen:
+                    return "no open workspace";
+                case WorkspaceSupport.SolutionOrFolder:
+                    return "an open solution or folder";
+                default:
+                    return "a workspace it supports";
+            }
+        }
+
+        private static string DescribeKind(WorkspaceKind kind)
+        {
+            switch (kind)
+            {
+                case WorkspaceKind.Solution:
+                    return "a solution is open";
+                case WorkspaceKind.Folder:
+                    return "a folder is open";
+                default:
+                    return "nothing is open";
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -21,7 +22,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class ReplaceFileContent : IReplaceFileContent
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -32,9 +33,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "replace_file_content";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public ReplaceFileContent(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public ReplaceFileContent(IWorkspaceContext workspace, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, ISyntaxCheckerFactory syntaxFactory, IToolPathResolver toolPathResolver = null, IProjectReloader projectReloader = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -48,7 +51,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Replaces the entire content of a file with new content. This is a full overwrite — the old content is completely replaced, not merged. After this operation, line numbers shift, so re-read the file if you need accurate line positions. For partial edits, prefer replace_file_lines. Fails if the file does not exist. Path can be absolute or relative to solution root.",
+                Description = "Replaces the entire content of a file with new content. This is a full overwrite — the old content is completely replaced, not merged. After this operation, line numbers shift, so re-read the file if you need accurate line positions. For partial edits, prefer replace_file_lines. Fails if the file does not exist. Path can be absolute or relative to the workspace root.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -74,10 +77,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!string.IsNullOrEmpty(error))
                     return Error(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
 
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
@@ -123,7 +127,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Success = true,
                     FilePath = relativePath ?? absolutePath,
                     SyntaxErrors = syntaxErrors,
-                    Note = await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false)
+                    Note = await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, workspace.Kind, cancellationToken).ConfigureAwait(false)
                 };
             }
             catch (Exception ex)

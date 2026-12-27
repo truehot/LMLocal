@@ -2,38 +2,36 @@ using System;
 using System.IO;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Core.Models;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure
 {
     /// <summary>
-    /// Creates <see cref="SnapshotPaths"/> for the currently open solution.
+    /// Creates <see cref="SnapshotPaths"/> for a workspace.
     /// Paths are derived from <see cref="ISettingsManager"/> settings and a hash
-    /// of the solution directory, guaranteeing stable isolation per solution.
+    /// of the workspace root, guaranteeing stable isolation per workspace.
     /// </summary>
     internal interface ISnapshotPathsFactory
     {
-        SnapshotPaths Create();
-        string ComputeSolutionHash();
+        SnapshotPaths Create(WorkspaceInfo workspace);
+        string ComputeSolutionHash(WorkspaceInfo workspace);
     }
 
     internal sealed class SnapshotPathsFactory : ISnapshotPathsFactory
     {
-        private readonly IVsDependencies _vsDependencies;
         private readonly ISettingsManager _settingsManager;
 
-        public SnapshotPathsFactory(IVsDependencies vsDependencies, ISettingsManager settingsManager)
+        public SnapshotPathsFactory(ISettingsManager settingsManager)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
         }
 
-        public SnapshotPaths Create()
+        public SnapshotPaths Create(WorkspaceInfo workspace)
         {
-            if (!_vsDependencies.IsSolutionOpen)
+            if (workspace == null || !workspace.IsOpen)
                 return null;
 
-            string solutionHash = ComputeSolutionHash();
+            string solutionHash = ComputeSolutionHash(workspace);
             if (string.IsNullOrEmpty(solutionHash))
                 return null;
 
@@ -54,12 +52,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure
             return new SnapshotPaths(snapshotDir, filesDirectory, tmpDirectory, manifestPath);
         }
 
-        public string ComputeSolutionHash()
+        public string ComputeSolutionHash(WorkspaceInfo workspace)
         {
-            if (!_vsDependencies.IsSolutionOpen)
+            if (workspace == null || !workspace.IsOpen || string.IsNullOrEmpty(workspace.RootDirectory))
                 return string.Empty;
 
-            return SolutionHash.Compute(_vsDependencies.GetSolutionDirectory());
+            return SolutionHash.Compute(workspace.RootDirectory);
         }
     }
 }

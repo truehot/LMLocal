@@ -4,6 +4,7 @@ import toast from '@app/lib/toast.js';
 import modelStore from '@app/store/model.store.js';
 import settingsStore from '@app/store/settings.store.js';
 import providersStore from '@app/store/providers.store.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 
 const DEFAULT_SUBAGENTS_URL = 'https://app.local/json/subagents.json';
 
@@ -76,7 +77,12 @@ export class SubAgentsDialog {
 
         let profile = null;
         if (settingsState.ProviderId != null) {
-            profile = all.find(p => p && p.providerType === settingsState.Provider && p.id === settingsState.ProviderId) || null;
+            profile = providerResolver.find(all, {
+                type: settingsState.Provider,
+                id: settingsState.ProviderId,
+                baseUrl: settingsState.LmStudioBaseUrl,
+                apiKey: settingsState.ApiKey
+            });
         }
 
         const defaults = { model: activeModelId };

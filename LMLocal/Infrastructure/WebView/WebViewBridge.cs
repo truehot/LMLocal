@@ -81,7 +81,7 @@ namespace LMLocal.Infrastructure.WebView
         private readonly ISessionManager _sessionManager;
         private readonly IChatHistoryService _chatHistoryService;
         private readonly ISnapshotManager _snapshotManager;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly ISettingsManager _settingsManager;
         private readonly Func<IReviewWindowService> _reviewWindow;
         private readonly IToolApprovalService _approvalService;
@@ -93,7 +93,7 @@ namespace LMLocal.Infrastructure.WebView
             ISessionManager sessionManager,
             IChatHistoryService chatHistoryService,
             ISnapshotManager snapshotManager,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             ISettingsManager settingsManager,
             Func<IReviewWindowService> reviewWindow,
             IToolApprovalService approvalService,
@@ -108,11 +108,9 @@ namespace LMLocal.Infrastructure.WebView
             _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
             _chatHistoryService = chatHistoryService ?? throw new ArgumentNullException(nameof(chatHistoryService));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _snapshotManager.SnapshotChangedAsync += OnSnapshotChangedAsync;
-            _vsDependencies.SolutionOpened += OnSolutionChanged;
-            _vsDependencies.SolutionClosed += OnSolutionChanged;
-            _vsDependencies.SolutionChanged += OnSolutionOpenedOrClosed;
+            _workspace.Changed += OnWorkspaceChanged;
         }
 
         /// <summary>
@@ -343,12 +341,14 @@ namespace LMLocal.Infrastructure.WebView
                     return true;
                 }
 
-                var leftPath = await _snapshotManager.GetSnapshotFilePathAsync(filePath).ConfigureAwait(false);
-                var rightPath = _snapshotManager.GetCurrentFilePath(filePath);
+                var paths = await _snapshotManager.GetFilePathsAsync(filePath).ConfigureAwait(false);
+                if (paths == null)
+                    return false;
+
                 var tmpDirectory = _snapshotManager.GetTmpDirectoryPath();
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                await DiffViewer.ShowDiffAsync(leftPath, rightPath, tmpDirectory).ConfigureAwait(false);
+                await DiffViewer.ShowDiffAsync(paths.BackupPath, paths.CurrentPath, tmpDirectory).ConfigureAwait(false);
 
                 return true;
             }
@@ -390,10 +390,11 @@ namespace LMLocal.Infrastructure.WebView
                     if (string.IsNullOrWhiteSpace(relativePath))
                         continue;
 
-                    var leftPath = await _snapshotManager.GetSnapshotFilePathAsync(relativePath).ConfigureAwait(false);
-                    var rightPath = _snapshotManager.GetCurrentFilePath(relativePath);
+                    var paths = await _snapshotManager.GetFilePathsAsync(relativePath).ConfigureAwait(false);
+                    if (paths == null)
+                        continue;
 
-                    await DiffViewer.ShowDiffAsync(leftPath, rightPath, tmpDirectory).ConfigureAwait(false);
+                    await DiffViewer.ShowDiffAsync(paths.BackupPath, paths.CurrentPath, tmpDirectory).ConfigureAwait(false);
                 }
 
                 return true;
@@ -493,27 +494,13 @@ namespace LMLocal.Infrastructure.WebView
             await _scriptExecutor.PostMessageAsJsonAsync(message).ConfigureAwait(false);
         }
 
-        /// <summary>Tells the page a solution was opened or closed: the running answer stops, and an opened solution may replace the chat with its last conversation.</summary>
-        private void OnSolutionOpenedOrClosed(bool opened)
+        /// <summary>
+        /// Tells the page the workspace changed: the project instructions are read again, and the page itself decides whether a running answer stops, because an opened workspace may replace the chat with its last conversation.
+        /// </summary>
+        private void OnWorkspaceChanged(WorkspaceInfo workspace)
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await _scriptExecutor
-                        .PostMessageAsJsonAsync(new WebView2SolutionChangedMessage { Opened = opened })
-                        .ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    InternalLogger.Warn("WebViewBridge: cannot announce the solution change", ex);
-                }
-            });
-        }
+            bool opened = workspace != null && workspace.IsOpen;
 
-        /// <summary>Tells the page the solution changed, so it re-reads the project instructions info.</summary>
-        private void OnSolutionChanged()
-        {
             _ = Task.Run(async () =>
             {
                 try
@@ -521,10 +508,14 @@ namespace LMLocal.Infrastructure.WebView
                     await _scriptExecutor
                         .PostMessageAsJsonAsync(new WebView2ScriptMessage { Type = WebView2MessageType.ProjectInstructionsChanged })
                         .ConfigureAwait(false);
+
+                    await _scriptExecutor
+                        .PostMessageAsJsonAsync(new WebView2SolutionChangedMessage { Opened = opened })
+                        .ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    InternalLogger.Warn("WebViewBridge: cannot announce the project instructions of the solution", ex);
+                    InternalLogger.Warn("WebViewBridge: cannot announce the workspace change", ex);
                 }
             });
         }

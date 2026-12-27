@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Core.Common;
@@ -71,12 +70,7 @@ namespace LMLocal.Application.Autocompletions
 
             var providersConfig = await _providersConfigManager.GetAsync(cancellationToken).ConfigureAwait(false);
 
-            var allProviders = (providersConfig.DefaultProviders ?? Enumerable.Empty<CustomProvider>())
-                .Concat(providersConfig.Providers ?? Enumerable.Empty<CustomProvider>());
-
-            var provider = allProviders.FirstOrDefault(p =>
-                p.Id == config.ProviderId &&
-                string.Equals(p.ProviderType, config.ProviderType, StringComparison.OrdinalIgnoreCase));
+            var provider = ProviderProfileLookup.FindById(providersConfig, config.ProviderType, config.ProviderId, null, null);
 
             var (prefixToken, suffixToken, middleToken) = FimTemplate.GetTokens(config.ModelId);
 

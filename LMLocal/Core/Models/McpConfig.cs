@@ -93,6 +93,26 @@ namespace LMLocal.Core.Models
             }
         }
 
+        /// <summary>Enabled servers whose name differs from an earlier enabled one only in letter case, in file order; servers are told apart without case.</summary>
+        public IReadOnlyList<string> FindConflictingServerNames()
+        {
+            var conflicts = new List<string>();
+            if (Servers == null)
+                return conflicts;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, McpServerConfig> server in Servers)
+            {
+                if (server.Value != null && server.Value.Disabled)
+                    continue;
+
+                if (!seen.Add(server.Key))
+                    conflicts.Add(server.Key);
+            }
+
+            return conflicts;
+        }
+
         public bool Equals(McpClientConfig other)
         {
             if (ReferenceEquals(this, other)) return true;

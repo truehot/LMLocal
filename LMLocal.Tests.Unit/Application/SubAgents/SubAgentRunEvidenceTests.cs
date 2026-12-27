@@ -50,14 +50,14 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             };
         }
 
-        private static GetSymbolInfo.SymbolInfoResponse SymbolResponse()
+        private static SymbolInfoResponse SymbolResponse()
         {
-            return new GetSymbolInfo.SymbolInfoResponse
+            return new SymbolInfoResponse
             {
                 Success = true,
-                References = new List<GetSymbolInfo.ReferenceItem>
+                References = new List<ReferenceItem>
                 {
-                    new GetSymbolInfo.ReferenceItem { FilePath = SearchPath, LineNumber = 52, LineText = "Task<CompactionOutcome> CompactForcedAsync(...);" }
+                    new ReferenceItem { FilePath = SearchPath, LineNumber = 52, LineText = "Task<CompactionOutcome> CompactForcedAsync(...);" }
                 }
             };
         }
@@ -182,14 +182,14 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         public async Task ExpandAsync_DeclarationLineFromSymbolDefinitions_IsExpanded()
         {
             var evidence = new SubAgentRunEvidence();
-            evidence.Record("get_symbol_info", new GetSymbolInfo.SymbolInfoResponse
+            evidence.Record("get_symbol_info", new SymbolInfoResponse
             {
                 Success = true,
-                Definitions = new List<GetSymbolInfo.DefinitionItem>
+                Definitions = new List<DefinitionItem>
                 {
-                    new GetSymbolInfo.DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49, EndLine = 482, LineText = "internal static class Pruner" }
+                    new DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49, EndLine = 482, LineText = "internal static class Pruner" }
                 },
-                References = new List<GetSymbolInfo.ReferenceItem>()
+                References = new List<ReferenceItem>()
             });
 
             var result = await evidence.ExpandAsync(@"@src\Pruner.cs:49", new InMemoryFileSystem(), CancellationToken.None);
@@ -204,16 +204,16 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         public async Task ExpandAsync_DeclarationLinesFromSymbolNamesBlocks_AreExpanded()
         {
             var evidence = new SubAgentRunEvidence();
-            evidence.Record("get_symbol_info", new GetSymbolInfo.SymbolInfoMultiResponse
+            evidence.Record("get_symbol_info", new SymbolInfoMultiResponse
             {
                 Success = true,
-                Symbols = new List<GetSymbolInfo.SymbolDefinitionsBlock>
+                Symbols = new List<SymbolDefinitionsBlock>
                 {
-                    new GetSymbolInfo.SymbolDefinitionsBlock
+                    new SymbolDefinitionsBlock
                     {
                         SymbolName = "Pruner",
                         Success = true,
-                        Definitions = new List<GetSymbolInfo.DefinitionItem> { new GetSymbolInfo.DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49, LineText = "internal static class Pruner" } }
+                        Definitions = new List<DefinitionItem> { new DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49, LineText = "internal static class Pruner" } }
                     }
                 }
             });
@@ -227,11 +227,11 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         public async Task ExpandAsync_DefinitionWithoutText_StaysUnresolved()
         {
             var evidence = new SubAgentRunEvidence();
-            evidence.Record("get_symbol_info", new GetSymbolInfo.SymbolInfoResponse
+            evidence.Record("get_symbol_info", new SymbolInfoResponse
             {
                 Success = true,
-                Definitions = new List<GetSymbolInfo.DefinitionItem> { new GetSymbolInfo.DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49 } },
-                References = new List<GetSymbolInfo.ReferenceItem>()
+                Definitions = new List<DefinitionItem> { new DefinitionItem { FilePath = @"src\Pruner.cs", Line = 49 } },
+                References = new List<ReferenceItem>()
             });
 
             var result = await evidence.ExpandAsync(@"@src\Pruner.cs:49", new InMemoryFileSystem(), CancellationToken.None);

@@ -366,6 +366,19 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
+        public void ManagerValidate_IdsWithTheMcpPrefix_AreErrors()
+        {
+            var manager = CreateManager(new InMemoryFileSystem());
+            var config = Config(Agent("mcp__docs__search"));
+            config.Pipelines = new List<SubAgentPipelineDefinition> { Pipeline("MCP__flow", Step("mcp__docs__search", "{{task}}")) };
+
+            IReadOnlyList<string> errors = manager.Validate(config);
+
+            Assert.That(errors, Has.Some.Contains("agent id 'mcp__docs__search' starts with 'mcp__'"));
+            Assert.That(errors, Has.Some.Contains("pipeline id 'MCP__flow' starts with 'mcp__'"));
+        }
+
+        [Test]
         public void ManagerValidate_UnknownStepAgent_IsAnError()
         {
             var manager = CreateManager(new InMemoryFileSystem());
@@ -419,6 +432,28 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
             var pipelines = manager.GetEnabledPipelines();
 
             Assert.That(pipelines.Select(p => p.Id), Is.EquivalentTo(new[] { "on" }));
+        }
+
+        [Test]
+        public async Task Refresh_StoredIdsWithTheMcpPrefix_AreSwitchedOff()
+        {
+            var fs = new InMemoryFileSystem();
+            var manager = CreateManager(fs);
+            WriteConfig(fs, @"{
+                ""agents"": [
+                    { ""id"": ""a"", ""description"": ""A"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""m"" },
+                    { ""id"": ""mcp__docs__search"", ""description"": ""B"", ""customBaseUrl"": ""http://localhost:1234"", ""model"": ""m"" }
+                ],
+                ""pipelines"": [
+                    { ""id"": ""flow"", ""description"": ""d"", ""steps"": [ { ""agent"": ""a"", ""prompt"": ""{{task}}"" } ] },
+                    { ""id"": ""MCP__flow"", ""description"": ""d"", ""steps"": [ { ""agent"": ""a"", ""prompt"": ""{{task}}"" } ] }
+                ]
+            }");
+
+            await manager.RefreshAsync();
+
+            Assert.That(manager.GetEnabledAgents().Select(a => a.Id), Is.EqualTo(new[] { "a" }));
+            Assert.That(manager.GetEnabledPipelines().Select(p => p.Id), Is.EqualTo(new[] { "flow" }));
         }
 
         [Test]

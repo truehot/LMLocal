@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 
 namespace LMLocal.Infrastructure.VisualStudio.DebuggerContext
 {
@@ -11,18 +11,18 @@ namespace LMLocal.Infrastructure.VisualStudio.DebuggerContext
     {
         private readonly IDebuggerSessionReader _sessionReader;
         private readonly IManagedExceptionReader _managedExceptionReader;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly DebuggerBudgetFactory _budgetFactory;
 
         public DebuggerStopCollector(
             IDebuggerSessionReader sessionReader,
             IManagedExceptionReader managedExceptionReader,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             DebuggerBudgetFactory budgetFactory)
         {
             _sessionReader = sessionReader ?? throw new ArgumentNullException(nameof(sessionReader));
             _managedExceptionReader = managedExceptionReader ?? throw new ArgumentNullException(nameof(managedExceptionReader));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _budgetFactory = budgetFactory ?? throw new ArgumentNullException(nameof(budgetFactory));
         }
 
@@ -170,7 +170,7 @@ namespace LMLocal.Infrastructure.VisualStudio.DebuggerContext
         {
             try
             {
-                string solutionDirectory = _vsDependencies.GetSolutionDirectory();
+                string solutionDirectory = _workspace.Current.RootDirectory;
                 if (string.IsNullOrEmpty(solutionDirectory) || string.IsNullOrEmpty(file))
                     return false;
 

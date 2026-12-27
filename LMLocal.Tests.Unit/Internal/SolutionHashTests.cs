@@ -54,5 +54,12 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(SolutionHash.Compute(null), Is.Empty);
             Assert.That(SolutionHash.ComputeFolderName("   "), Is.Empty);
         }
+
+        [TestCase(@"D:\", "D:")]
+        [TestCase(@"D:\Work\", @"D:\Work")]
+        public void Compute_TrailingSeparator_DoesNotChangeTheName(string directory, string sameDirectory)
+        {
+            Assert.That(SolutionHash.Compute(directory), Is.EqualTo(SolutionHash.Compute(sameDirectory)));
+        }
     }
 }

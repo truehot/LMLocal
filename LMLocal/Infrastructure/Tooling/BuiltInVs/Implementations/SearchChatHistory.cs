@@ -33,8 +33,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// </summary>
         internal const string SessionsCacheKey = "chat_history_sessions|v4";
 
-        private const string CachePartition = "";
-
         /// <summary>
         /// Upper bound on the number of chats projected and scored per search: the scan stops here, so only the newest chats of the opened sessions are found.
         /// </summary>
@@ -46,6 +44,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public string ToolName => "search_chat_history";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
         public SearchChatHistory(IChatPersistenceService persistence, ISearchResultCache searchCache, ISettingsManager settingsManager)
         {
@@ -75,12 +74,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
+            int cacheVersion = _searchCache.Version;
+
             var (query, maxResults, error) = ExtractAndValidateParameters(parameters);
             if (error != null)
                 return Failure(error);
 
             string cacheKey = BuildCacheKey(query);
-            if (_searchCache.TryGet(cacheKey, CachePartition, out CachedToolResults<ChatHistoryMatchResult> cachedResults)
+            if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<ChatHistoryMatchResult> cachedResults)
                 && cachedResults?.AllResults != null)
             {
                 var cachedPage = cachedResults.AllResults.Take(maxResults).ToList();
@@ -93,7 +94,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             try
             {
-                var sessions = await GetSessionsAsync(cancellationToken).ConfigureAwait(false);
+                var sessions = await GetSessionsAsync(cacheVersion, cancellationToken).ConfigureAwait(false);
                 if (sessions.Count == 0)
                     return Success(new List<ChatHistoryMatchResult>(), 0, ChatHistorySearchOutcome.NoFiles);
 
@@ -123,7 +124,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 var top = matches.Take(maxResults).ToList();
                 string[] missingTerms = MissingTerms(preparedQuery.PartialTerms, foundTerms);
 
-                _searchCache.Set(cacheKey, CachePartition, new ChatHistoryCachedResults
+                _searchCache.Set(cacheKey, cacheVersion, new ChatHistoryCachedResults
                 {
                     AllResults = matches,
                     MissingTerms = missingTerms
@@ -145,9 +146,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Returns the projected sessions, from the session cache when available, otherwise by projecting the chats the log reader streams newest first; the log reader passes over the file of the live session, so it takes no place of the scan limit.
         /// </summary>
-        private async Task<List<ChatHistorySession>> GetSessionsAsync(CancellationToken cancellationToken)
+        private async Task<List<ChatHistorySession>> GetSessionsAsync(int cacheVersion, CancellationToken cancellationToken)
         {
-            if (_searchCache.TryGet(SessionsCacheKey, CachePartition, out CachedToolResults<ChatHistorySession> cachedSessions)
+            if (_searchCache.TryGet(SessionsCacheKey, cacheVersion, out CachedToolResults<ChatHistorySession> cachedSessions)
                 && cachedSessions?.AllResults != null)
             {
                 return cachedSessions.AllResults;
@@ -186,7 +187,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var sessions = new List<ChatHistorySession>(bySession.Values);
 
-            _searchCache.Set(SessionsCacheKey, CachePartition, new CachedToolResults<ChatHistorySession>
+            _searchCache.Set(SessionsCacheKey, cacheVersion, new CachedToolResults<ChatHistorySession>
             {
                 AllResults = sessions
             });

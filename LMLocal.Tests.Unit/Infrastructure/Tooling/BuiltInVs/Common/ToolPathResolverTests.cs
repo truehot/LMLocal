@@ -164,7 +164,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Error, Is.EqualTo(
-                $"Path '{outside}' is outside the solution directory '{_solutionDir}' (resolves to '{outside}')."));
+                $"Path '{outside}' is outside the workspace root '{_solutionDir}' (resolves to '{outside}')."));
         }
 
         [Test]
@@ -175,7 +175,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var result = await _resolver.ResolveAsync(@"..\secret.cs", "file_path", ToolPathKind.File, false, _solutionDir);
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error, Does.Contain("outside the solution directory"));
+            Assert.That(result.Error, Does.Contain("outside the workspace root"));
         }
 
         [Test]
@@ -212,7 +212,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(result.Error, Is.Null);
             Assert.That(result.AbsolutePath, Is.EqualTo(file).IgnoreCase);
             Assert.That(result.Note, Is.EqualTo(
-                @"Path 'Other\Compactor.cs' does not exist; used 'App\Chat\Compactor.cs', the only file with that name in the solution. Cite this path."));
+                @"Path 'Other\Compactor.cs' does not exist; used 'App\Chat\Compactor.cs', the only file with that name in the workspace. Cite this path."));
         }
 
         [Test]
@@ -249,7 +249,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var result = await _resolver.ResolveAsync(@"App\NoSuch.cs", "file_path", ToolPathKind.File, false, _solutionDir);
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error, Does.Contain("No file named 'NoSuch.cs' exists anywhere in the solution."));
+            Assert.That(result.Error, Does.Contain("No file named 'NoSuch.cs' exists anywhere in the workspace."));
         }
 
         // ---- folder -------------------------------------------------------------------------------
@@ -265,7 +265,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(result.AbsolutePath, Is.EqualTo(folder).IgnoreCase);
             Assert.That(result.IsFolder, Is.True);
             Assert.That(result.Note, Is.EqualTo(
-                "Path 'Infrastructure/VisualStudio' does not exist; used 'LMLocal\\Infrastructure\\VisualStudio', the only folder whose path ends with it in the solution. Cite this path."));
+                "Path 'Infrastructure/VisualStudio' does not exist; used 'LMLocal\\Infrastructure\\VisualStudio', the only folder whose path ends with it in the workspace. Cite this path."));
         }
 
         [Test]
@@ -290,7 +290,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var result = await _resolver.ResolveAsync("VisualStudio", "directory_path", ToolPathKind.Folder, true, _solutionDir);
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error, Does.Contain("No folder whose path ends with that exists in the solution."));
+            Assert.That(result.Error, Does.Contain("No folder whose path ends with that exists in the workspace."));
         }
 
         [Test]
@@ -301,7 +301,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var result = await _resolver.ResolveAsync("bin/Nested", "directory_path", ToolPathKind.Folder, true, _solutionDir);
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error, Does.Contain("No folder whose path ends with that exists in the solution."));
+            Assert.That(result.Error, Does.Contain("No folder whose path ends with that exists in the workspace."));
         }
 
         [Test]
@@ -489,6 +489,35 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(result.Scope.Files, Is.EqualTo(new[] { file }).AsCollection.IgnoreCase);
             Assert.That(result.Scope.Directories, Is.EqualTo(new[] { folder }).AsCollection.IgnoreCase);
             Assert.That(result.Scope.Kind, Is.EqualTo(LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.SearchScopeKind.Folder));
+        }
+
+        // ---- drive root ---------------------------------------------------------------------------
+
+        [TestCase(".")]
+        [TestCase("./")]
+        public async Task Resolve_DriveRoot_KeepsItsSeparator(string path)
+        {
+            string driveRoot = Path.GetPathRoot(Path.GetTempPath());
+
+            var folder = await _resolver.ResolveAsync(path, "directory_path", ToolPathKind.Folder, true, driveRoot);
+            var scope = await _resolver.ResolveAsync(path, "path", ToolPathKind.Scope, true, driveRoot, default, NoProjects);
+
+            Assert.That(folder.AbsolutePath, Is.EqualTo(driveRoot), folder.Error);
+            Assert.That(folder.RelativePath, Is.EqualTo("."));
+            Assert.That(scope.AbsolutePath, Is.EqualTo(driveRoot), scope.Error);
+            Assert.That(scope.Scope.Directories, Is.EqualTo(new[] { driveRoot }));
+        }
+
+        [Test]
+        public async Task Resolve_ProjectInTheDriveRoot_KeepsItsSeparator()
+        {
+            string driveRoot = Path.GetPathRoot(Path.GetTempPath());
+            string project = "Project" + Guid.NewGuid().ToString("N");
+
+            var scope = await _resolver.ResolveAsync(
+                project, "path", ToolPathKind.Scope, true, driveRoot, default, Projects(new Dictionary<string, string> { { project, driveRoot } }));
+
+            Assert.That(scope.Scope?.Directories, Is.EqualTo(new[] { driveRoot }), scope.Error);
         }
     }
 }

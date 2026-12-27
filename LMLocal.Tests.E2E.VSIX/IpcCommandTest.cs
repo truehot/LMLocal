@@ -172,7 +172,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         Assert.StartsWith("{", response, $"Response should be JSON, but got: {response}");
 
                         var obj = JObject.Parse(response);
-                        Assert.IsTrue(obj.ContainsKey("solution_name"), "Response should contain 'solution_name' key");
+                        Assert.IsTrue(obj.ContainsKey("name"), "Response should contain 'name' key");
                         Assert.IsTrue(obj.ContainsKey("total_projects"), "Response should contain 'total_projects' key");
                         Assert.IsTrue(obj.ContainsKey("total_files"), "Response should contain 'total_files' key");
                         Assert.IsGreaterThan(0, (int)obj["total_projects"], "Should have at least one project");
@@ -308,6 +308,92 @@ namespace LMLocal.Tests.E2E.VSIX
                     TryKill(vs);
                 }
             }
+        }
+
+        [TestMethod]
+        public async Task OpenFolder_ToolsFollowTheOpenWorkspaceAsync()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "lmlocal-e2e-folder-" + Guid.NewGuid().ToString("N"));
+            string first = CreateFolderFixture(root, "First", "first_only.js");
+            string second = CreateFolderFixture(root, "Second", "second_only.js");
+
+            using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6)))
+            {
+                System.Diagnostics.Process vs = await VsLauncher.StartExperimentalInstanceAsync(cts.Token);
+                try
+                {
+                    var client = await IpcClient.ConnectAsync(PipeName, TimeSpan.FromMinutes(1), cts.Token);
+                    using (client)
+                    {
+                        await OpenAndWaitAsync(client, "OpenFolder|" + first, "folder", first, cts.Token);
+                        Assert.AreEqual(1, await CountFilesAsync(client, "first_only.js", cts.Token), "The file of the open folder should be found");
+
+                        string search = await client.SendCommandAsync("RunTool|search_file_content|marker_First", cts.Token);
+                        Assert.Contains("first_only.js", search, "Search should read the files of the open folder: " + search);
+
+                        string symbol = await client.SendCommandAsync("RunTool|get_symbol_info|Anything", cts.Token);
+                        Assert.Contains("open solution", symbol, "get_symbol_info should ask for a solution: " + symbol);
+
+                        string build = await client.SendCommandAsync("RunTool|build_solution", cts.Token);
+                        Assert.Contains("only Python projects can be built", build, "build_solution should name its limit: " + build);
+
+                        string tests = await client.SendCommandAsync("RunTool|run_tests|App.csproj", cts.Token);
+                        Assert.Contains("Only Python tests can run in an open folder", tests, "run_tests should name its limit: " + tests);
+
+                        await OpenAndWaitAsync(client, "OpenFolder|" + second, "folder", second, cts.Token);
+                        Assert.AreEqual(0, await CountFilesAsync(client, "first_only.js", cts.Token), "Files of the previous folder should be gone");
+                        Assert.AreEqual(1, await CountFilesAsync(client, "second_only.js", cts.Token));
+
+                        string solutionPath = GetSolutionPath();
+                        await OpenAndWaitAsync(client, "OpenSolution|" + solutionPath, "solution", solutionPath, cts.Token);
+
+                        await OpenAndWaitAsync(client, "OpenFolder|" + first, "folder", first, cts.Token);
+                        Assert.AreEqual(1, await CountFilesAsync(client, "first_only.js", cts.Token), "The folder should be used again after the solution");
+                    }
+                }
+                finally
+                {
+                    TryKill(vs);
+                    try { Directory.Delete(root, recursive: true); } catch { /* Best effort cleanup. */ }
+                }
+            }
+        }
+
+        private static string CreateFolderFixture(string root, string name, string fileName)
+        {
+            string folder = Path.Combine(root, name);
+            Directory.CreateDirectory(Path.Combine(folder, "src"));
+            File.WriteAllText(Path.Combine(folder, "src", fileName), "const marker_" + name + " = 1;\n");
+            return folder;
+        }
+
+        /// <summary>Opens a folder or a solution and waits until the overview reports it.</summary>
+        private static async Task OpenAndWaitAsync(IpcClient client, string command, string kind, string path, CancellationToken token)
+        {
+            Assert.AreEqual("OK", await client.SendCommandAsync(command, token));
+
+            string response = null;
+            for (int i = 0; i < 60; i++)
+            {
+                response = await client.SendCommandAsync("RunTool|get_workspace_overview", token);
+                if (response != null && response.StartsWith("{"))
+                {
+                    var overview = JObject.Parse(response);
+                    if ((string)overview["kind"] == kind && string.Equals((string)overview["path"], path, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+
+                await Task.Delay(1000, token);
+            }
+
+            Assert.Fail($"'{path}' was not reported as the open {kind}: {response}");
+        }
+
+        private static async Task<int> CountFilesAsync(IpcClient client, string fileName, CancellationToken token)
+        {
+            string response = await client.SendCommandAsync("RunTool|find_files|" + fileName, token);
+            Assert.StartsWith("{", response, "Response should be JSON object, but got: " + response);
+            return ((JArray)JObject.Parse(response)["results"]).Count;
         }
 
         private string GetSolutionPath()

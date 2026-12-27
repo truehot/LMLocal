@@ -75,6 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             Assert.That(result.Files[0].Hunks, Is.Null);
             Assert.That(result.HasMoreResults, Is.False);
             Assert.That(result.Outcome, Is.EqualTo(ChangesOutcome.Success));
+            Assert.That(result.Note, Is.Null);
         }
 
         [Test]
@@ -90,10 +91,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         }
 
         [Test]
-        public async Task GetChangesAsync_CreatedFile_DiffsFromEmptyWithoutReadingBackup()
+        public async Task GetChangesAsync_CreatedFile_DiffsFromEmpty()
         {
             _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "created" });
-            _snapshotMock.Setup(s => s.GetCurrentFilePath(RelativePath)).Returns(CurrentPath);
+            SetupPaths(RelativePath, null, CurrentPath);
             SetupFile(CurrentPath, "one\ntwo\n");
 
             ChangesResult result = await _service.GetChangesAsync(null, true, 50, 2000);
@@ -102,18 +103,13 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             Assert.That(result.TotalRemoved, Is.EqualTo(0));
             Assert.That(result.Files[0].Status, Is.EqualTo("created"));
             Assert.That(result.Files[0].Hunks[0], Does.StartWith("@@ -0,0 +1,2 @@"));
-            _snapshotMock.Verify(
-                s => s.GetSnapshotFilePathAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-                Times.Never);
         }
 
         [Test]
         public async Task GetChangesAsync_DeletedFile_DiffsToEmpty()
         {
             _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "deleted" });
-            _snapshotMock
-                .Setup(s => s.GetSnapshotFilePathAsync(RelativePath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(BackupPath);
+            SetupPaths(RelativePath, BackupPath, null);
             SetupFile(BackupPath, "one\ntwo\n");
 
             ChangesResult result = await _service.GetChangesAsync(null, true, 50, 2000);
@@ -130,10 +126,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         public async Task GetChangesAsync_MissingBackup_SkipsFileAndReportsUnavailable()
         {
             _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "modified" });
-            _snapshotMock
-                .Setup(s => s.GetSnapshotFilePathAsync(RelativePath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string)null);
-            _snapshotMock.Setup(s => s.GetCurrentFilePath(RelativePath)).Returns(CurrentPath);
+            SetupPaths(RelativePath, null, CurrentPath);
             SetupFile(CurrentPath, "a\n");
 
             ChangesResult result = await _service.GetChangesAsync(null, true, 50, 2000);
@@ -143,16 +136,61 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             Assert.That(result.Files, Is.Empty);
             Assert.That(result.HasMoreResults, Is.False);
             Assert.That(result.Outcome, Is.EqualTo(ChangesOutcome.SnapshotHistoryUnavailable));
+            Assert.That(result.Note, Does.Contain(@"'src\Foo.cs' (its pre-change copy is missing)"));
+        }
+
+        [Test]
+        public async Task GetChangesAsync_FileIsNotAChangeOfTheOpenWorkspace_SkipsFile()
+        {
+            _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "modified" });
+            _snapshotMock
+                .Setup(s => s.GetFilePathsAsync(RelativePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((SnapshotFilePaths)null);
+
+            ChangesResult result = await _service.GetChangesAsync(null, true, 50, 2000);
+
+            Assert.That(result.Files, Is.Empty);
+            Assert.That(result.Outcome, Is.EqualTo(ChangesOutcome.SnapshotHistoryUnavailable));
+            Assert.That(result.Note, Is.Null, "the file is not a pending change any more, so nothing is missing");
+        }
+
+        [Test]
+        public async Task GetChangesAsync_SomeFilesSkipped_ShowsTheOthersAndNamesTheSkippedOnes()
+        {
+            SetupModified(RelativePath, BackupPath, CurrentPath, "a\n", "b\n");
+            _changes.Add(new SnapshotFileChange { RelativePath = @"src\Gone.cs", Status = "created" });
+            SetupPaths(@"src\Gone.cs", null, null);
+
+            ChangesResult result = await _service.GetChangesAsync(null, false, 50, 2000);
+
+            Assert.That(result.TotalFiles, Is.EqualTo(1));
+            Assert.That(result.Outcome, Is.EqualTo(ChangesOutcome.Success));
+            Assert.That(result.Note, Is.EqualTo(@"Not all changes are shown. Changed files without a diff, not counted in the totals (1): 'src\Gone.cs' (the file no longer exists)."));
+        }
+
+        [Test]
+        public async Task GetChangesAsync_ManyFilesSkipped_NamesOnlyTheFirstOnes()
+        {
+            for (int i = 0; i < ChangesService.MaxNamedSkippedFiles + 3; i++)
+            {
+                string path = $"f{i:D2}.cs";
+                _changes.Add(new SnapshotFileChange { RelativePath = path, Status = "modified" });
+                SetupPaths(path, null, null);
+            }
+
+            ChangesResult result = await _service.GetChangesAsync(null, false, 50, 2000);
+
+            Assert.That(result.Note, Does.Contain("totals (13)"));
+            Assert.That(result.Note, Does.Contain("'f09.cs'"));
+            Assert.That(result.Note, Does.Not.Contain("'f10.cs'"));
+            Assert.That(result.Note, Does.EndWith(" and 3 more."));
         }
 
         [Test]
         public async Task GetChangesAsync_BackupReadFails_SkipsFile()
         {
             _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "modified" });
-            _snapshotMock
-                .Setup(s => s.GetSnapshotFilePathAsync(RelativePath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(BackupPath);
-            _snapshotMock.Setup(s => s.GetCurrentFilePath(RelativePath)).Returns(CurrentPath);
+            SetupPaths(RelativePath, BackupPath, CurrentPath);
 
             // The backup "exists" and has a size, but reading yields nothing: an I/O failure.
             _fileSystemMock.Setup(f => f.FileExists(BackupPath)).Returns(true);
@@ -168,16 +206,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             Assert.That(result.Success, Is.True);
             Assert.That(result.TotalFiles, Is.EqualTo(0));
             Assert.That(result.Outcome, Is.EqualTo(ChangesOutcome.SnapshotHistoryUnavailable));
+            Assert.That(result.Note, Does.Contain("(could not be read)"));
         }
 
         [Test]
         public async Task GetChangesAsync_OversizedFile_SkipsFile()
         {
             _changes.Add(new SnapshotFileChange { RelativePath = RelativePath, Status = "modified" });
-            _snapshotMock
-                .Setup(s => s.GetSnapshotFilePathAsync(RelativePath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(BackupPath);
-            _snapshotMock.Setup(s => s.GetCurrentFilePath(RelativePath)).Returns(CurrentPath);
+            SetupPaths(RelativePath, BackupPath, CurrentPath);
 
             _fileSystemMock.Setup(f => f.FileExists(BackupPath)).Returns(true);
             _fileSystemMock.Setup(f => f.GetFileInfo(BackupPath)).Returns((ChangesService.MaxFileBytes + 1, DateTime.UtcNow));
@@ -186,6 +222,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
             Assert.That(result.TotalFiles, Is.EqualTo(0));
             Assert.That(result.Files, Is.Empty);
+            Assert.That(result.Note, Does.Contain("(too large to diff)"));
             _fileSystemMock.Verify(
                 f => f.ReadAllTextWithSharedReadAsync(BackupPath, It.IsAny<CancellationToken>()),
                 Times.Never);
@@ -198,6 +235,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
             ChangesResult result = await _service.GetChangesAsync(null, true, 50, 2000);
 
+            Assert.That(result.Note, Is.Null, "a file without differences hides nothing");
             Assert.That(result.Success, Is.True);
             Assert.That(result.TotalFiles, Is.EqualTo(0));
             Assert.That(result.Files, Is.Empty);
@@ -264,7 +302,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             Assert.That(result.Files[0].FilePath, Is.EqualTo(@"src\A.cs"));
             Assert.That(result.HasMoreResults, Is.False);
             _snapshotMock.Verify(
-                s => s.GetSnapshotFilePathAsync(@"src\B.cs", It.IsAny<CancellationToken>()),
+                s => s.GetFilePathsAsync(@"src\B.cs", It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -398,13 +436,17 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         private void SetupModified(string relativePath, string backupPath, string currentPath, string before, string after)
         {
             _changes.Add(new SnapshotFileChange { RelativePath = relativePath, Status = "modified" });
-            _snapshotMock
-                .Setup(s => s.GetSnapshotFilePathAsync(relativePath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(backupPath);
-            _snapshotMock.Setup(s => s.GetCurrentFilePath(relativePath)).Returns(currentPath);
+            SetupPaths(relativePath, backupPath, currentPath);
 
             SetupFile(backupPath, before);
             SetupFile(currentPath, after);
+        }
+
+        private void SetupPaths(string relativePath, string backupPath, string currentPath)
+        {
+            _snapshotMock
+                .Setup(s => s.GetFilePathsAsync(relativePath, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SnapshotFilePaths(backupPath, currentPath));
         }
 
         private void SetupFile(string path, string content)

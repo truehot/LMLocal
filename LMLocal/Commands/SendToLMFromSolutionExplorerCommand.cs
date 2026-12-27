@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using EnvDTE;
 using EnvDTE80;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSession;
 using LMLocal.Core.Common;
 using Microsoft.VisualStudio.Shell;
@@ -33,14 +34,17 @@ namespace LMLocal.Commands
 
         private readonly AsyncPackage _package;
         private readonly ISessionManager _sessionManager;
+        private readonly IWorkspaceContext _workspace;
 
         private SendToLMFromSolutionExplorerCommand(
             AsyncPackage package,
             OleMenuCommandService commandService,
-            ISessionManager sessionManager)
+            ISessionManager sessionManager,
+            IWorkspaceContext workspace)
         {
             _package = package ?? throw new ArgumentNullException(nameof(package));
             _sessionManager = sessionManager;
+            _workspace = workspace;
 
             RegisterCommand(commandService, CommandIdItem, Execute);
             RegisterCommand(commandService, CommandIdFolder, Execute);
@@ -56,13 +60,13 @@ namespace LMLocal.Commands
             commandService.AddCommand(menuItem);
         }
 
-        public static async Task InitializeAsync(AsyncPackage package, ISessionManager sessionManager)
+        public static async Task InitializeAsync(AsyncPackage package, ISessionManager sessionManager, IWorkspaceContext workspace)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(package.DisposalToken);
 
             if (await package.GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commandService)
             {
-                new SendToLMFromSolutionExplorerCommand(package, commandService, sessionManager);
+                new SendToLMFromSolutionExplorerCommand(package, commandService, sessionManager, workspace);
             }
         }
 
@@ -182,6 +186,7 @@ namespace LMLocal.Commands
 
             var result = new List<FileEntry>();
             int totalBytes = 0;
+            string rootDirectory = _workspace?.Current.RootDirectory;
 
             foreach (var item in items)
             {
@@ -193,15 +198,15 @@ namespace LMLocal.Commands
                     case ProjectItem pi:
                         bool isFolder = pi.FileCount == 0 || (pi.ProjectItems?.Count > 0);
                         if (commandId == CommandIdFolder && isFolder)
-                            CollectFromProjectItem(pi, result, ref totalBytes);
+                            CollectFromProjectItem(pi, rootDirectory, result, ref totalBytes);
                         else if (commandId == CommandIdItem && !isFolder)
-                            CollectFromProjectItem(pi, result, ref totalBytes);
+                            CollectFromProjectItem(pi, rootDirectory, result, ref totalBytes);
                         break;
 
                     case Project proj:
                         bool isSolutionFolder = string.Equals(proj.Kind, SolutionFolderKind, StringComparison.OrdinalIgnoreCase);
                         if (commandId == CommandIdFolder && isSolutionFolder)
-                            CollectFromSolutionFolder(proj, result, ref totalBytes);
+                            CollectFromSolutionFolder(proj, rootDirectory, result, ref totalBytes);
                         else if (commandId == CommandIdProject && !isSolutionFolder)
                             result.Add(BuildProjectTree(proj));
                         break;
@@ -220,7 +225,7 @@ namespace LMLocal.Commands
             return result;
         }
 
-        private void CollectFromProjectItem(ProjectItem pi, List<FileEntry> result, ref int totalBytes)
+        private void CollectFromProjectItem(ProjectItem pi, string rootDirectory, List<FileEntry> result, ref int totalBytes)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -230,7 +235,7 @@ namespace LMLocal.Commands
 
                 if (isFolder)
                 {
-                    CollectFolderEntries(pi, result, ref totalBytes);
+                    CollectFolderEntries(pi, rootDirectory, result, ref totalBytes);
                 }
                 else
                 {
@@ -238,7 +243,7 @@ namespace LMLocal.Commands
                     if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
                         return;
 
-                    if (ShouldExclude(fullPath))
+                    if (ShouldExclude(fullPath, rootDirectory))
                         return;
 
                     AddFileEntry(fullPath, result, ref totalBytes);
@@ -250,12 +255,12 @@ namespace LMLocal.Commands
             }
         }
 
-        private void CollectFolderEntries(ProjectItem folderPi, List<FileEntry> result, ref int totalBytes)
+        private void CollectFolderEntries(ProjectItem folderPi, string rootDirectory, List<FileEntry> result, ref int totalBytes)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
             var allFiles = new List<string>();
-            CollectAllFilesRecursive(folderPi.ProjectItems, allFiles);
+            CollectAllFilesRecursive(folderPi.ProjectItems, rootDirectory, allFiles);
 
             if (allFiles.Count <= MaxFolderFlatFiles)
             {
@@ -269,11 +274,11 @@ namespace LMLocal.Commands
             }
             else
             {
-                result.Add(BuildFolderTree(folderPi));
+                result.Add(BuildFolderTree(folderPi, rootDirectory));
             }
         }
 
-        private void CollectFromSolutionFolder(Project solutionFolder, List<FileEntry> result, ref int totalBytes)
+        private void CollectFromSolutionFolder(Project solutionFolder, string rootDirectory, List<FileEntry> result, ref int totalBytes)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -286,7 +291,7 @@ namespace LMLocal.Commands
 
                     if (rawItem is ProjectItem pi)
                     {
-                        CollectFromProjectItem(pi, result, ref totalBytes);
+                        CollectFromProjectItem(pi, rootDirectory, result, ref totalBytes);
                     }
                 }
             }
@@ -296,7 +301,7 @@ namespace LMLocal.Commands
             }
         }
 
-        private void CollectAllFilesRecursive(ProjectItems items, List<string> allFiles)
+        private void CollectAllFilesRecursive(ProjectItems items, string rootDirectory, List<string> allFiles)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -310,12 +315,12 @@ namespace LMLocal.Commands
                     bool isFolder = child.ProjectItems?.Count > 0;
                     if (isFolder)
                     {
-                        CollectAllFilesRecursive(child.ProjectItems, allFiles);
+                        CollectAllFilesRecursive(child.ProjectItems, rootDirectory, allFiles);
                     }
                     else
                     {
                         string fullPath = GetProjectItemFullPath(child);
-                        if (!string.IsNullOrEmpty(fullPath) && File.Exists(fullPath) && !ShouldExclude(fullPath))
+                        if (!string.IsNullOrEmpty(fullPath) && File.Exists(fullPath) && !ShouldExclude(fullPath, rootDirectory))
                         {
                             allFiles.Add(fullPath);
                         }
@@ -371,7 +376,7 @@ namespace LMLocal.Commands
             ThreadHelper.ThrowIfNotOnUIThread();
 
             var lines = new List<string> { $"// Project: {project.Name}" };
-            AppendProjectItemsTree(project.ProjectItems, lines, 1);
+            AppendProjectItemsTree(project.ProjectItems, lines, 1, _workspace?.Current.RootDirectory);
 
             return new FileEntry
             {
@@ -393,13 +398,15 @@ namespace LMLocal.Commands
 
             try
             {
+                string rootDirectory = _workspace?.Current.RootDirectory;
+
                 foreach (Project project in solution.Projects)
                 {
                     if (project == null)
                         continue;
 
                     lines.Add($"  {project.Name}/");
-                    AppendProjectItemsTree(project.ProjectItems, lines, 2);
+                    AppendProjectItemsTree(project.ProjectItems, lines, 2, rootDirectory);
                 }
             }
             catch (Exception ex)
@@ -415,12 +422,12 @@ namespace LMLocal.Commands
             };
         }
 
-        private FileEntry BuildFolderTree(ProjectItem folderPi)
+        private FileEntry BuildFolderTree(ProjectItem folderPi, string rootDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
             var lines = new List<string> { $"// Folder: {folderPi.Name}/" };
-            AppendProjectItemsTree(folderPi.ProjectItems, lines, 1);
+            AppendProjectItemsTree(folderPi.ProjectItems, lines, 1, rootDirectory);
 
             return new FileEntry
             {
@@ -430,7 +437,7 @@ namespace LMLocal.Commands
             };
         }
 
-        private void AppendProjectItemsTree(ProjectItems items, List<string> lines, int indentLevel)
+        private void AppendProjectItemsTree(ProjectItems items, List<string> lines, int indentLevel, string rootDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -443,14 +450,14 @@ namespace LMLocal.Commands
             {
                 try
                 {
-                    if (IsTreeItemExcluded(item))
+                    if (IsTreeItemExcluded(item, rootDirectory))
                         continue;
 
                     bool isFolder = item.ProjectItems?.Count > 0;
                     if (isFolder)
                     {
                         lines.Add($"{indent}{item.Name}/");
-                        AppendProjectItemsTree(item.ProjectItems, lines, indentLevel + 1);
+                        AppendProjectItemsTree(item.ProjectItems, lines, indentLevel + 1, rootDirectory);
                     }
                     else
                     {
@@ -464,7 +471,7 @@ namespace LMLocal.Commands
             }
         }
 
-        private bool IsTreeItemExcluded(ProjectItem item)
+        private bool IsTreeItemExcluded(ProjectItem item, string rootDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -478,7 +485,7 @@ namespace LMLocal.Commands
                     // Skip the whole branch for generated / dependency directories.
                     if (SourceFileFilter.ExcludedDirectories.Contains(item.Name))
                         return true;
-                    if (!string.IsNullOrEmpty(fullPath) && SourceFileFilter.ShouldExcludePath(fullPath))
+                    if (!string.IsNullOrEmpty(fullPath) && SourceFileFilter.ShouldExcludePath(fullPath, rootDirectory))
                         return true;
                 }
                 else
@@ -486,7 +493,7 @@ namespace LMLocal.Commands
                     // Skip binary / image / minified / junk files.
                     if (SourceFileFilter.IsExcludedFile(item.Name))
                         return true;
-                    if (!string.IsNullOrEmpty(fullPath) && SourceFileFilter.ShouldExclude(fullPath))
+                    if (!string.IsNullOrEmpty(fullPath) && SourceFileFilter.ShouldExclude(fullPath, rootDirectory))
                         return true;
                 }
             }
@@ -524,7 +531,7 @@ namespace LMLocal.Commands
             return null;
         }
 
-        internal static bool ShouldExclude(string path) => SourceFileFilter.ShouldExclude(path);
+        internal static bool ShouldExclude(string path, string rootDirectory = null) => SourceFileFilter.ShouldExclude(path, rootDirectory);
 
         /// <summary>
         /// Builds a combined markdown string from all collected file entries.

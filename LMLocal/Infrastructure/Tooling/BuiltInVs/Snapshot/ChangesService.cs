@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -20,6 +21,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         /// <summary>Largest number of lines (either side) that is diffed at all.</summary>
         internal const int MaxLinesPerFile = 20000;
+
+        /// <summary>Largest number of skipped files named in the note.</summary>
+        internal const int MaxNamedSkippedFiles = 10;
+
+        private const string TooLargeReason = "too large to diff";
+        private const string UnreadableReason = "could not be read";
+        private const string NoBackupReason = "its pre-change copy is missing";
+        private const string FileMissingReason = "the file no longer exists";
 
         private const int ContextLines = UnifiedDiffBuilder.DefaultContextLines;
 
@@ -51,7 +60,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 return Empty(ChangesOutcome.NoPendingChanges);
 
             var built = new List<BuiltEntry>(selected.Count);
-            int skipped = 0;
+            var skipped = new List<string>();
 
             foreach (var change in selected)
             {
@@ -69,15 +78,18 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 catch (Exception ex) when (!IsFatal(ex))
                 {
                     InternalLogger.Warn(
-                        $"get_changes_diff: skipping '{change?.RelativePath}', reading it failed: " +
+                        $"get_changes_diff: skipping '{change.RelativePath}', reading it failed: " +
                         $"{ex.GetType().Name}: {ex.Message}");
-                    skipped++;
+                    skipped.Add(DescribeSkipped(change.RelativePath, UnreadableReason));
                     continue;
                 }
 
                 if (entry == null)
+                    continue;
+
+                if (entry.SkipReason != null)
                 {
-                    skipped++;
+                    skipped.Add(DescribeSkipped(entry.FilePath, entry.SkipReason));
                     continue;
                 }
 
@@ -90,7 +102,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 TotalFiles = built.Count,
                 TotalAdded = 0,
                 TotalRemoved = 0,
-                Files = new List<ChangesFile>()
+                Files = new List<ChangesFile>(),
+                Note = BuildSkippedNote(skipped)
             };
 
             for (int i = 0; i < built.Count; i++)
@@ -140,10 +153,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
                 ? ChangesOutcome.Success
                 : ChangesOutcome.SnapshotHistoryUnavailable;
 
-            if (skipped > 0)
+            if (skipped.Count > 0)
             {
                 InternalLogger.Info(
-                    $"get_changes_diff: {skipped} of {selected.Count} changed file(s) skipped, {built.Count} diffed.");
+                    $"get_changes_diff: {skipped.Count} of {selected.Count} changed file(s) skipped, {built.Count} diffed.");
             }
 
             if (truncated)
@@ -210,57 +223,66 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             return normalized.Length == 0 ? null : normalized;
         }
 
+        private static string DescribeSkipped(string relativePath, string reason) => $"'{relativePath}' ({reason})";
+
+        /// <summary>Names the changed files that are not in the answer; null when there are none.</summary>
+        private static string BuildSkippedNote(IReadOnlyList<string> skipped)
+        {
+            if (skipped.Count == 0)
+                return null;
+
+            string names = string.Join(", ", skipped.Take(MaxNamedSkippedFiles));
+            if (skipped.Count > MaxNamedSkippedFiles)
+                names += $" and {skipped.Count - MaxNamedSkippedFiles} more";
+
+            return $"Not all changes are shown. Changed files without a diff, not counted in the totals ({skipped.Count}): {names}.";
+        }
+
         /// <summary>
-        /// Reads both sides of one change and diffs them.
+        /// Reads both sides of one change and diffs them; null when there is nothing to show, an entry with a skip reason when a side cannot be read.
         /// </summary>
         private async Task<BuiltEntry> BuildEntryAsync(SnapshotFileChange change, bool includeDiff, CancellationToken cancellationToken)
         {
             string relativePath = change.RelativePath;
             string status = change.Status ?? "modified";
 
+            SnapshotFilePaths paths = await _snapshotManager
+                .GetFilePathsAsync(relativePath, cancellationToken).ConfigureAwait(false);
+            if (paths == null)
+            {
+                InternalLogger.Warn($"get_changes_diff: skipping '{relativePath}', it is not a pending change of the open workspace.");
+                return null;
+            }
+
             string[] originalLines;
             string[] modifiedLines;
+            string skipReason;
 
             if (string.Equals(status, StatusCreated, StringComparison.OrdinalIgnoreCase))
             {
-                modifiedLines = await TryReadLinesAsync(
-                    _snapshotManager.GetCurrentFilePath(relativePath), relativePath, cancellationToken).ConfigureAwait(false);
+                (modifiedLines, skipReason) = await TryReadLinesAsync(paths.CurrentPath, relativePath, FileMissingReason, cancellationToken).ConfigureAwait(false);
                 if (modifiedLines == null)
-                    return null;
+                    return BuiltEntry.Skipped(relativePath, skipReason);
 
                 originalLines = Array.Empty<string>();
             }
             else if (string.Equals(status, StatusDeleted, StringComparison.OrdinalIgnoreCase))
             {
-                string backupPath = await _snapshotManager
-                    .GetSnapshotFilePathAsync(relativePath, cancellationToken).ConfigureAwait(false);
-
-                originalLines = await TryReadLinesAsync(backupPath, relativePath, cancellationToken).ConfigureAwait(false);
+                (originalLines, skipReason) = await TryReadLinesAsync(paths.BackupPath, relativePath, NoBackupReason, cancellationToken).ConfigureAwait(false);
                 if (originalLines == null)
-                    return null;
+                    return BuiltEntry.Skipped(relativePath, skipReason);
 
                 modifiedLines = Array.Empty<string>();
             }
             else
             {
-                string backupPath = await _snapshotManager
-                    .GetSnapshotFilePathAsync(relativePath, cancellationToken).ConfigureAwait(false);
-
-                if (string.IsNullOrEmpty(backupPath))
-                {
-                    InternalLogger.Warn(
-                        $"get_changes_diff: skipping '{relativePath}', the pre-change snapshot is not available.");
-                    return null;
-                }
-
-                originalLines = await TryReadLinesAsync(backupPath, relativePath, cancellationToken).ConfigureAwait(false);
+                (originalLines, skipReason) = await TryReadLinesAsync(paths.BackupPath, relativePath, NoBackupReason, cancellationToken).ConfigureAwait(false);
                 if (originalLines == null)
-                    return null;
+                    return BuiltEntry.Skipped(relativePath, skipReason);
 
-                modifiedLines = await TryReadLinesAsync(
-                    _snapshotManager.GetCurrentFilePath(relativePath), relativePath, cancellationToken).ConfigureAwait(false);
+                (modifiedLines, skipReason) = await TryReadLinesAsync(paths.CurrentPath, relativePath, FileMissingReason, cancellationToken).ConfigureAwait(false);
                 if (modifiedLines == null)
-                    return null;
+                    return BuiltEntry.Skipped(relativePath, skipReason);
             }
 
             var hunks = UnifiedDiffBuilder.Compute(originalLines, modifiedLines, ContextLines);
@@ -291,13 +313,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             return entry;
         }
 
-        private async Task<string[]> TryReadLinesAsync(string path, string relativePath, CancellationToken cancellationToken)
+        /// <summary>The lines of one side, or null with the reason why the file is skipped.</summary>
+        private async Task<(string[] Lines, string SkipReason)> TryReadLinesAsync(string path, string relativePath, string missingReason, CancellationToken cancellationToken)
         {
             if (string.IsNullOrEmpty(path) || !_fileSystem.FileExists(path))
             {
                 InternalLogger.Warn(
                     $"get_changes_diff: skipping '{relativePath}', file '{path ?? "<null>"}' does not exist.");
-                return null;
+                return (null, missingReason);
             }
 
             var (fileLength, _) = _fileSystem.GetFileInfo(path);
@@ -305,7 +328,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             {
                 InternalLogger.Warn(
                     $"get_changes_diff: skipping '{relativePath}', {fileLength} bytes exceeds the {MaxFileBytes} byte limit.");
-                return null;
+                return (null, TooLargeReason);
             }
 
             string content = await _fileSystem
@@ -314,7 +337,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             if (content == null || (content.Length == 0 && fileLength > 0))
             {
                 InternalLogger.Warn($"get_changes_diff: skipping '{relativePath}', '{path}' could not be read.");
-                return null;
+                return (null, UnreadableReason);
             }
 
             string[] lines = UnifiedDiffBuilder.SplitLines(content);
@@ -322,10 +345,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             {
                 InternalLogger.Warn(
                     $"get_changes_diff: skipping '{relativePath}', {lines.Length} lines exceeds the {MaxLinesPerFile} line limit.");
-                return null;
+                return (null, TooLargeReason);
             }
 
-            return lines;
+            return (lines, null);
         }
 
         /// <summary>
@@ -361,6 +384,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
             public int Removed;
             public int RenderedLines;
             public List<string> Hunks;
+            // Set only for a file that could not be diffed; the other fields are then empty.
+            public string SkipReason;
+
+            public static BuiltEntry Skipped(string filePath, string reason) => new BuiltEntry { FilePath = filePath, SkipReason = reason };
         }
     }
 }

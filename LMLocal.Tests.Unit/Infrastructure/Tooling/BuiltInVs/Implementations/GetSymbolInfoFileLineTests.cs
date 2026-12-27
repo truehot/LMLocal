@@ -70,11 +70,11 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void MoveDefinitionFirst_PutsTheSelectedDeclarationFirst()
         {
-            var definitions = new List<GetSymbolInfo.DefinitionItem>
+            var definitions = new List<DefinitionItem>
             {
-                new GetSymbolInfo.DefinitionItem { Line = 10, Column = 9, EndLine = 12 },
-                new GetSymbolInfo.DefinitionItem { Line = 30, Column = 9, EndLine = 34 },
-                new GetSymbolInfo.DefinitionItem { Line = 50, Column = 9, EndLine = 51 }
+                new DefinitionItem { Line = 10, Column = 9, EndLine = 12 },
+                new DefinitionItem { Line = 30, Column = 9, EndLine = 34 },
+                new DefinitionItem { Line = 50, Column = 9, EndLine = 51 }
             };
 
             GetSymbolInfo.MoveDefinitionFirst(definitions, 30, 9);
@@ -85,10 +85,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void MoveDefinitionFirst_KeepsTheListWhenNothingMatches()
         {
-            var definitions = new List<GetSymbolInfo.DefinitionItem>
+            var definitions = new List<DefinitionItem>
             {
-                new GetSymbolInfo.DefinitionItem { Line = 10, Column = 9 },
-                new GetSymbolInfo.DefinitionItem { Line = 30, Column = 9 }
+                new DefinitionItem { Line = 10, Column = 9 },
+                new DefinitionItem { Line = 30, Column = 9 }
             };
 
             GetSymbolInfo.MoveDefinitionFirst(definitions, 30, 5);

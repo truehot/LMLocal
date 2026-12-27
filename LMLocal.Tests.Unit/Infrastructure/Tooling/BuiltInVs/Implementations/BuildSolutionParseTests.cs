@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
@@ -481,6 +482,39 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             Assert.That(
                 BuildSolution.FailureSummary(new List<string>(), 0, 0),
                 Is.EqualTo("Build failed."));
+        }
+
+        [Test]
+        public void DescribeFailure_MoreErrorsThanReported_CutsTheListAndKeepsTheTotal()
+        {
+            string output = string.Join("\r\n", Enumerable.Range(1, 30).Select(i => $@"C:\S\App\File{i}.cs({i},1): error CS0103: The name 'x{i}' does not exist"));
+
+            var messages = BuildSolution.DescribeFailure(output, new List<string>(), @"C:\S", out string detail);
+
+            Assert.That(messages, Has.Count.EqualTo(25));
+            Assert.That(detail, Does.Contain("25 of 30"));
+            Assert.That(detail, Does.EndWith(" See messages for details."));
+        }
+
+        [Test]
+        public void DescribeFailure_NoRecognizedError_ReturnsTheLastTenOutputLines()
+        {
+            string output = string.Join("\r\n", Enumerable.Range(1, 12).Select(i => "line " + i));
+
+            var messages = BuildSolution.DescribeFailure(output, new List<string>(), @"C:\S", out string detail);
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(detail, Is.EqualTo("Build failed. Last output lines:\n" + string.Join(Environment.NewLine, Enumerable.Range(3, 10).Select(i => "line " + i))));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void DescribeFailure_NoOutput_SaysSo(string output)
+        {
+            var messages = BuildSolution.DescribeFailure(output, new List<string>(), @"C:\S", out string detail);
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(detail, Is.EqualTo("Build failed. No build output available."));
         }
 
         [Test]

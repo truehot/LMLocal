@@ -9,6 +9,7 @@ using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -29,7 +30,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs
                 new[] { tool },
                 new Mock<IToolsConfigManager>().Object,
                 new Mock<ISearchResultCache>().Object,
-                new Mock<IToolFileOpener>().Object);
+                new Mock<IToolFileOpener>().Object,
+                TestWorkspaceContext.ForSolution(@"C:\Work\Solution"));
         }
 
         private static ToolExecutionBudget Budget(int seconds) => new ToolExecutionBudget(TimeSpan.FromSeconds(seconds));
@@ -95,6 +97,48 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs
                 "A fast tool keeps the orchestrator default.");
         }
 
+        [Test]
+        public void ExecuteAsync_CalledFromANonPoolThread_RunsTheToolOnThePool()
+        {
+            bool? ranOnPool = null;
+            var tool = new Mock<IBuiltInTool>();
+            tool.SetupGet(t => t.ToolName).Returns(ToolName);
+            tool.SetupGet(t => t.SupportedWorkspaces).Returns(WorkspaceSupport.All);
+            tool.Setup(t => t.GetToolInfo()).Returns(new ToolDefinition { Name = ToolName });
+            tool.Setup(t => t.ExecuteAsync(It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Callback(() => ranOnPool = Thread.CurrentThread.IsThreadPoolThread)
+                .ReturnsAsync("ok");
+            var provider = CreateProvider(tool.Object);
+
+            object result = null;
+            var caller = new Thread(() => result = provider.ExecuteAsync(ToolName, new Dictionary<string, object>(), CancellationToken.None).GetAwaiter().GetResult());
+            caller.IsBackground = true;
+            caller.Start();
+
+            Assert.That(caller.Join(TimeSpan.FromSeconds(10)), Is.True);
+            Assert.That(result, Is.EqualTo("ok"));
+            Assert.That(ranOnPool, Is.True);
+        }
+
+        [Test]
+        public async Task ExecuteAsync_ProgressTool_ReceivesTheSinkAndTheAppliedTimeout()
+        {
+            var progress = new Mock<IProgress<ToolActivityEvent>>().Object;
+            var tool = new Mock<IBuiltInTool>();
+            tool.SetupGet(t => t.ToolName).Returns(ToolName);
+            tool.SetupGet(t => t.SupportedWorkspaces).Returns(WorkspaceSupport.All);
+            tool.Setup(t => t.GetToolInfo()).Returns(new ToolDefinition { Name = ToolName });
+            tool.As<IBuiltInToolAppliedTimeout>().SetupGet(t => t.TimeoutLimits).Returns(new ToolExecutionLimits(TimeSpan.FromSeconds(600)));
+            var progressTool = tool.As<IBuiltInToolProgress>();
+            progressTool
+                .Setup(t => t.ExecuteAsync(It.IsAny<Dictionary<string, object>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>()))
+                .ReturnsAsync("ok");
+
+            await CreateProvider(tool.Object).ExecuteAsync(ToolName, new Dictionary<string, object>(), CancellationToken.None, Budget(94), progress);
+
+            progressTool.Verify(t => t.ExecuteAsync(It.IsAny<Dictionary<string, object>>(), TimeSpan.FromSeconds(84), It.IsAny<CancellationToken>(), progress), Times.Once);
+        }
+
         /// <summary>Long-running tool: declares a default and honours the time the caller actually gave it.</summary>
         private sealed class BudgetAwareTool : IBuiltInTool, IBuiltInToolAppliedTimeout
         {
@@ -108,6 +152,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs
             public ToolExecutionLimits TimeoutLimits { get; }
 
             public string ToolName => "slow_tool";
+
+            public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
             public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
 
@@ -133,6 +179,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs
             public const string PlainToolName = "fast_tool";
 
             public string ToolName => PlainToolName;
+
+            public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
             public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 

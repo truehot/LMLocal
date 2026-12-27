@@ -13,6 +13,9 @@ export const ReplaceLastMode = Object.freeze({
  */
 export const TodoToolName = 'todo_write';
 
+/** Name of the built-in command tool. Must match RunCommand.Name. */
+export const RunCommandToolName = 'run_command';
+
 /**
  * Item statuses of the todo_write list. Must match TodoWrite.StatusPending / StatusInProgress / StatusDone.
  */
@@ -105,6 +108,10 @@ export const UIText = Object.freeze({
     TOOL_APPROVAL_SCRIPT_SAVE_TITLE: 'Save this C# script without running it?',
     TOOL_APPROVAL_SCRIPT_SESSION_TOOLTIP: 'Run every script in this chat without asking.',
     TOOL_APPROVAL_SCRIPT_ALWAYS_TOOLTIP: 'Run every script without asking: sets "Script runs" to "Allow all" in the C# Scripts settings, which also lets sub-agents run scripts.',
+    TOOL_APPROVAL_COMMAND_TITLE: 'Run this command?',
+    TOOL_APPROVAL_COMMAND_ONCE_TOOLTIP: 'Run this command once.',
+    TOOL_APPROVAL_COMMAND_SESSION_TOOLTIP: 'Run this exact command in this folder without asking again in this chat.',
+    TOOL_APPROVAL_COMMAND_DENY_TOOLTIP: 'Do not run this command.',
     TOOL_APPROVAL_WAITING: 'Waiting for the extension…',
     TOOL_APPROVAL_EXPIRED: 'The call is no longer waiting for an answer.',
     TOOL_APPROVAL_FAILED: 'Failed to answer: the call is still waiting.',
@@ -130,6 +137,15 @@ export const UIText = Object.freeze({
     PROVIDERS_EMPTY_FILTERED: 'No providers match the current filter.',
     PROVIDERS_EMPTY: 'No custom providers added yet. Click " + Add Profile" to create one.',
     PROVIDERS_SAVE_FAILED: 'Failed to save providers',
+    // Save profile dialog
+    SAVE_PROFILE_TITLE: 'Save this connection before switching?',
+    SAVE_PROFILE_MESSAGE: 'The API base URL and API key you entered for "{provider}" will be replaced in Settings. They are not saved anywhere else, so you will not be able to get them back.',
+    SAVE_PROFILE_HINT: 'Save them as a profile to switch back to this connection later.',
+    SAVE_PROFILE_NAME_LABEL: 'Profile name',
+    SAVE_PROFILE_CONFIRM: 'Save as profile',
+    SAVE_PROFILE_SKIP: "Don't save",
+    SAVE_PROFILE_CANCEL: 'Cancel',
+    SAVE_PROFILE_FAILED: 'Failed to save the profile',
 
     // Models dialog
     MODELS_NONE: 'No models available.',

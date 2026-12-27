@@ -14,6 +14,23 @@ public class ProgressHeaderTests : AppTestBase
         await Page.Locator("#mainBtn").ClickAsync();
     }
 
+    [TestCase("mcp__docs__search", "Executing tool 'search' (docs)...", "other", "Using search")]
+    [TestCase("unknown_tool", "Executing tool 'unknown_tool'...", "other", "Using unknown_tool")]
+    [TestCase("run_command", "Running npm... ", "tool", "Running a command")]
+    [TestCase("csharp_script", "Running 'count.cs'... ", "tool", "Running a script")]
+    [TestCase("code_explorer_subagent", "Running Code explorer...", "agent", "Code explorer")]
+    [Category("Collapsible")]
+    public async Task Activity_NamesTheToolTheWayTheUserKnowsIt(string toolName, string message, string kind, string label)
+    {
+        await GotoWithMockAsync("webview-mock.js");
+
+        var activity = await Page.EvaluateAsync<string>(
+            "async ([name, text]) => { const m = await import('@app/lib/tool.activity.js'); const a = m.describeToolCall(name, text); return a.kind + '|' + a.label; }",
+            new[] { toolName, message });
+
+        Assert.That(activity, Is.EqualTo(kind + "|" + label));
+    }
+
     [Test]
     [Category("Collapsible")]
     public async Task Header_FollowsTheActivityOfTheAnswer()

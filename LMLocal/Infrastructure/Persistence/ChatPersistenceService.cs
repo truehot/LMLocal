@@ -28,8 +28,7 @@ namespace LMLocal.Infrastructure.Persistence
         private readonly ISettingsManager _settingsManager;
         private readonly SemaphoreSlim _writeSemaphore = new SemaphoreSlim(1, 1);
         private readonly IFileLockManager _fileLockManager;
-        private readonly Func<string> _solutionDirectory;
-        private readonly Func<string> _solutionPath;
+        private readonly Func<WorkspaceInfo> _workspace;
         private readonly Func<string> _vsKey;
         private readonly bool _hourlyLayout;
         private readonly ChatHistoryMigration _migration;
@@ -38,6 +37,7 @@ namespace LMLocal.Infrastructure.Persistence
         /// Identifies the current chat session. Regenerated at every session boundary.
         /// </summary>
         private Guid _currentSessionId;
+        private int _sessionVersion;
 
         /// <summary>
         /// Open handle of the session file of the current session; null until its first message creates the file.
@@ -69,6 +69,8 @@ namespace LMLocal.Infrastructure.Persistence
         /// </summary>
         public Guid? CurrentSessionId => _currentSessionId;
 
+        public int SessionVersion => Volatile.Read(ref _sessionVersion);
+
         /// <summary>
         /// Folder key of the solution the current session was started in; null while a new chat has no message yet.
         /// </summary>
@@ -86,13 +88,14 @@ namespace LMLocal.Infrastructure.Persistence
         {
             get
             {
-                string directory = CurrentSolutionDirectory();
+                var workspace = CurrentWorkspace();
+                string directory = workspace?.RootDirectory ?? string.Empty;
                 string key = SolutionFolderKey(directory);
 
                 if (key.Length == 0)
                     return null;
 
-                string path = CurrentSolutionPath();
+                string path = SolutionPathOf(workspace);
 
                 return new SolutionListing
                 {
@@ -106,14 +109,14 @@ namespace LMLocal.Infrastructure.Persistence
         /// <summary>
         /// Folder that holds the sessions of the open solution; the same hash names the snapshot folder of that solution.
         /// </summary>
-        public string CurrentSolutionKey
-        {
-            get
-            {
-                string key = SolutionFolderKey(CurrentSolutionDirectory());
+        public string CurrentSolutionKey => WorkspaceKeyOf(CurrentWorkspace());
 
-                return key.Length == 0 ? ChatLogConstants.NoSolutionKey : key;
-            }
+        /// <summary>Name of the history folder of a workspace; the shared folder when nothing is open.</summary>
+        private static string WorkspaceKeyOf(WorkspaceInfo workspace)
+        {
+            string key = SolutionFolderKey(workspace?.RootDirectory);
+
+            return key.Length == 0 ? ChatLogConstants.NoSolutionKey : key;
         }
 
         /// <summary>
@@ -135,29 +138,28 @@ namespace LMLocal.Infrastructure.Persistence
         /// <summary>
         /// Creates a persistence service bound to an explicit directory.
         /// </summary>
-        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, string explicitDirectory, Func<string> solutionDirectory = null, Func<string> solutionPath = null, Func<string> vsKey = null)
-            : this(settingsManager, fileSystem, explicitDirectory, FileLockManager.Shared, solutionDirectory, solutionPath, vsKey)
+        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, string explicitDirectory, Func<WorkspaceInfo> workspace = null, Func<string> vsKey = null)
+            : this(settingsManager, fileSystem, explicitDirectory, FileLockManager.Shared, workspace, vsKey)
         {
         }
 
         /// <summary>
         /// Creates a persistence service bound to the configured local chat history directory, using the supplied process-wide file lock manager to serialize appends to the hourly log files.
         /// </summary>
-        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, IFileLockManager fileLockManager, Func<string> solutionDirectory = null, Func<string> solutionPath = null, Func<string> vsKey = null)
-            : this(settingsManager, fileSystem, null, fileLockManager, solutionDirectory, solutionPath, vsKey)
+        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, IFileLockManager fileLockManager, Func<WorkspaceInfo> workspace = null, Func<string> vsKey = null)
+            : this(settingsManager, fileSystem, null, fileLockManager, workspace, vsKey)
         {
         }
 
         /// <summary>
-        /// Creates a persistence service. <paramref name="solutionDirectory"/> names the folder of sessions, <paramref name="solutionPath"/> is recorded as the solution of a new session, and <paramref name="vsKey"/> as the Visual Studio installation that started it; without them a session records none. <paramref name="hourlyLayout"/> keeps the hourly files of the subagent logs instead of one file per session.
+        /// Creates a persistence service. <paramref name="workspace"/> returns the workspace open at the moment a session file is created: its root names the folder of sessions and its solution file is recorded as the solution of a new session; without it a session records none. <paramref name="vsKey"/> is recorded as the Visual Studio installation that started the session. <paramref name="hourlyLayout"/> keeps the hourly files of the subagent logs instead of one file per session.
         /// </summary>
-        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, string explicitDirectory, IFileLockManager fileLockManager, Func<string> solutionDirectory = null, Func<string> solutionPath = null, Func<string> vsKey = null, bool hourlyLayout = false)
+        public ChatPersistenceService(ISettingsManager settingsManager, IFileSystem fileSystem, string explicitDirectory, IFileLockManager fileLockManager, Func<WorkspaceInfo> workspace = null, Func<string> vsKey = null, bool hourlyLayout = false)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _fileLockManager = fileLockManager ?? throw new ArgumentNullException(nameof(fileLockManager));
-            _solutionDirectory = solutionDirectory;
-            _solutionPath = solutionPath;
+            _workspace = workspace;
             _vsKey = vsKey;
             _hourlyLayout = hourlyLayout;
 
@@ -268,6 +270,15 @@ namespace LMLocal.Infrastructure.Persistence
             }
         }
 
+        private void SetCurrentSession(Guid sessionId)
+        {
+            if (_currentSessionId == sessionId)
+                return;
+
+            _currentSessionId = sessionId;
+            Interlocked.Increment(ref _sessionVersion);
+        }
+
         /// <summary>
         /// Closes the file of the current session and rotates the session id; the next message opens the file of the new session.
         /// </summary>
@@ -278,7 +289,7 @@ namespace LMLocal.Infrastructure.Persistence
             try
             {
                 CloseCurrentFile();
-                _currentSessionId = Guid.NewGuid();
+                SetCurrentSession(Guid.NewGuid());
                 ForgetSessionSolution();
 
                 if (!_hourlyLayout || _settingsManager?.Current?.EnableChatLogging != true)
@@ -326,8 +337,9 @@ namespace LMLocal.Infrastructure.Persistence
             {
                 string previousKey = _currentSessionSolutionKey;
                 string previousPath = _currentSessionSolutionPath;
-                string openPath = CurrentSolutionPath();
-                string openKey = CurrentSolutionKey;
+                var workspace = CurrentWorkspace();
+                string openPath = SolutionPathOf(workspace);
+                string openKey = WorkspaceKeyOf(workspace);
                 bool movesToOpenSolution = _sessionUnsaved && openKey != ChatLogConstants.NoSolutionKey;
                 bool sameChatFolder = sameChat && previousKey != null && !movesToOpenSolution;
 
@@ -336,7 +348,7 @@ namespace LMLocal.Infrastructure.Persistence
                     return null;
 
                 CloseCurrentFile();
-                _currentSessionId = Guid.NewGuid();
+                SetCurrentSession(Guid.NewGuid());
 
                 bool hasMessages = validMessages.Count > 0;
                 string sessionKey = sameChatFolder ? previousKey : hasMessages ? openKey : null;
@@ -982,8 +994,9 @@ namespace LMLocal.Infrastructure.Persistence
             if (_currentSessionSolutionKey != null)
                 return;
 
-            _currentSessionSolutionKey = CurrentSolutionKey;
-            _currentSessionSolutionPath = CurrentSolutionPath();
+            var workspace = CurrentWorkspace();
+            _currentSessionSolutionKey = WorkspaceKeyOf(workspace);
+            _currentSessionSolutionPath = SolutionPathOf(workspace);
         }
 
         /// <summary>
@@ -1017,7 +1030,7 @@ namespace LMLocal.Infrastructure.Persistence
             {
                 if (_currentFile != null && string.Equals(_currentFile.Path, filePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    _currentSessionId = sessionId;
+                    SetCurrentSession(sessionId);
                     AdoptContinuedSolution(filePath, header);
                     return true;
                 }
@@ -1028,7 +1041,7 @@ namespace LMLocal.Infrastructure.Persistence
                     return false;
 
                 CloseCurrentFile();
-                _currentSessionId = sessionId;
+                SetCurrentSession(sessionId);
                 _currentFile = file;
                 _currentFilePath = filePath;
                 AdoptContinuedSolution(filePath, header);
@@ -1303,39 +1316,33 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Folder of the solution open at the moment a session file is created, or an empty string when none is open or the folder cannot be read.
-        /// </summary>
-        private string CurrentSolutionDirectory()
-        {
-            try
-            {
-                return _solutionDirectory?.Invoke() ?? string.Empty;
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("Failed to read the solution folder for the chat log", ex);
-                return string.Empty;
-            }
-        }
-
-        /// <summary>
         /// Solution recorded in a session_start line: the .sln file, or the folder when there is none.
         /// </summary>
         private string CurrentSolutionPath()
         {
+            return SolutionPathOf(CurrentWorkspace());
+        }
+
+        /// <summary>The path a session records for the workspace: its solution file, or its root when a folder is open.</summary>
+        private static string SolutionPathOf(WorkspaceInfo workspace)
+        {
+            if (workspace == null)
+                return string.Empty;
+
+            return string.IsNullOrWhiteSpace(workspace.SolutionFile) ? workspace.RootDirectory ?? string.Empty : workspace.SolutionFile;
+        }
+
+        /// <summary>The workspace of this moment, or null when nothing is open or the provider fails.</summary>
+        private WorkspaceInfo CurrentWorkspace()
+        {
             try
             {
-                string path = _solutionPath?.Invoke();
-
-                if (!string.IsNullOrWhiteSpace(path))
-                    return path;
-
-                return _solutionDirectory?.Invoke() ?? string.Empty;
+                return _workspace?.Invoke();
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn("Failed to read the solution path for the chat log", ex);
-                return string.Empty;
+                InternalLogger.Warn("Failed to read the solution folder for the chat log", ex);
+                return null;
             }
         }
 

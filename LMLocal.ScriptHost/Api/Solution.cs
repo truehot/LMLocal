@@ -16,6 +16,9 @@ namespace LMLocal.ScriptHost.Api
         /// <summary>Lines of a solution file, requested from the host page by page while the loop runs.</summary>
         public static IEnumerable<string> ReadLines(string path) => BrokerFileReader.ReadLines("solution", path);
 
+        /// <summary>First lines of a solution file; the host reads no more than <paramref name="count"/> lines.</summary>
+        public static IEnumerable<string> ReadLines(string path, int count) => BrokerFileReader.ReadLines("solution", path, count);
+
         /// <summary>Last lines of a solution file; the host reads the file from its end.</summary>
         public static string[] ReadTailLines(string path, int count) => BrokerFileReader.ReadTailLines("solution", path, count);
 
@@ -43,6 +46,9 @@ namespace LMLocal.ScriptHost.Api
         /// <summary>Lines of a file of a configured read-only folder, requested page by page.</summary>
         public static IEnumerable<string> ReadLines(string path) => BrokerFileReader.ReadLines("files", path);
 
+        /// <summary>First lines of a file of a configured read-only folder; the host reads no more than <paramref name="count"/> lines.</summary>
+        public static IEnumerable<string> ReadLines(string path, int count) => BrokerFileReader.ReadLines("files", path, count);
+
         /// <summary>Last lines of a file of a configured read-only folder.</summary>
         public static string[] ReadTailLines(string path, int count) => BrokerFileReader.ReadTailLines("files", path, count);
 
@@ -69,6 +75,9 @@ namespace LMLocal.ScriptHost.Api
 
         /// <summary>Lines of a scratch file, requested page by page.</summary>
         public static IEnumerable<string> ReadLines(string name) => BrokerFileReader.ReadLines("scratch", name);
+
+        /// <summary>First lines of a scratch file; the host reads no more than <paramref name="count"/> lines.</summary>
+        public static IEnumerable<string> ReadLines(string name, int count) => BrokerFileReader.ReadLines("scratch", name, count);
 
         /// <summary>Last lines of a scratch file.</summary>
         public static string[] ReadTailLines(string name, int count) => BrokerFileReader.ReadTailLines("scratch", name, count);

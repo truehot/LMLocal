@@ -91,6 +91,7 @@
     <Compile Include="Application\Abstractions\Ports\IToolRouter.cs" />
     <Compile Include="Application\Abstractions\Ports\IUsageReader.cs" />
     <Compile Include="Application\Abstractions\Ports\IUsageRecorder.cs" />
+    <Compile Include="Application\Abstractions\Ports\IWorkspaceContext.cs" />
     <Compile Include="Application\Autocompletions\AutocompletionsService.cs" />
     <Compile Include="Application\Autocompletions\CompletionContext.cs" />
     <Compile Include="Application\Changes\DiffModels.cs" />
@@ -201,6 +202,7 @@
     <Compile Include="Core\Common\DebugStopPolicy.cs" />
     <Compile Include="Core\Common\DebugStopPromptBuilder.cs" />
     <Compile Include="Core\Common\DebugStopText.cs" />
+    <Compile Include="Core\Common\DirectoryPath.cs" />
     <Compile Include="Core\Common\ErrorListEntry.cs" />
     <Compile Include="Core\Common\ErrorListPromptBuilder.cs" />
     <Compile Include="Core\Common\DailyLogFile.cs" />
@@ -213,6 +215,7 @@
     <Compile Include="Core\Common\SolutionHash.cs" />
     <Compile Include="Core\Common\StreamedTokenEstimator.cs" />
     <Compile Include="Core\Common\TaskObserver.cs" />
+    <Compile Include="Core\Common\TestProjectDetector.cs" />
     <Compile Include="Core\Models\ChatCompletionResult.cs" />
     <Compile Include="Core\Models\ChatHistoryImportResult.cs" />
     <Compile Include="Core\Models\ChatLog.cs" />
@@ -240,6 +243,7 @@
     <Compile Include="Core\Models\Usage\UsageOutcome.cs" />
     <Compile Include="Core\Models\Usage\UsageRecord.cs" />
     <Compile Include="Core\Models\Usage\UsageSource.cs" />
+    <Compile Include="Core\Models\WorkspaceInfo.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\GhostLinesTagger.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineCompletionBackend.cs" />
     <Compile Include="Infrastructure\Autocompletions\InlineCompletion\InlineSuggestionManagerProvider.cs" />
@@ -298,7 +302,9 @@
     <Compile Include="Infrastructure\Syntax\PythonSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Syntax\TypeScriptSyntaxChecker.cs" />
     <Compile Include="Infrastructure\Tooling\Abstractions\ToolExecutionLimits.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Abstractions\IBuiltInToolProgress.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Abstractions\IBuiltInToolTimeoutLimits.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Abstractions\WorkspaceSupport.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CanonicalWindowCache.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CharacterMap.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CommandLineEscaper.cs" />
@@ -307,6 +313,10 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\VcxprojMetadataReader.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileBatchResponse.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileLinkResolver.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\FolderSource.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\IWorkspaceSource.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\SolutionSource.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\WorkspaceSourceFactory.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\GitArguments.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\GitErrors.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Git\GitExecutableLocator.cs" />
@@ -336,6 +346,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ParameterStatus.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Parameters\ToolParameter.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ProcessTreeKiller.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\IProjectReloader.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectFileKind.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectReloader.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectWriteGuard.cs" />
@@ -378,8 +389,15 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestOutputBudgets.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestResultSample.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ToolPathResolver.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\WorkspaceMessages.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetWorkspaceOverview.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\RunCommand.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ScriptFiles.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SymbolInfoResponse.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Snapshot\ToolRoundSnapshots.cs" />
+    <Compile Include="Infrastructure\Tooling\ConsoleCommands\RunCommandApprovalRules.cs" />
+    <Compile Include="Infrastructure\Tooling\ConsoleCommands\RunCommandPreflight.cs" />
+    <Compile Include="Infrastructure\Tooling\ConsoleCommands\RunCommandPreparer.cs" />
     <Compile Include="Infrastructure\Tooling\ExecutablePath.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\FileProjectSettings.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Projects\ProjectItemSettingsWriter.cs" />
@@ -395,7 +413,12 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GitRead.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\TodoWrite.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Snapshot\ChangesService.cs" />
+    <Compile Include="Infrastructure\Tooling\LegacyToolNames.cs" />
     <Compile Include="Infrastructure\Tooling\Mcp\McpToolApprovalRules.cs" />
+    <Compile Include="Infrastructure\Tooling\Mcp\McpToolNames.cs" />
+    <Compile Include="Infrastructure\Tooling\Scripts\CompositeToolPreflight.cs" />
+    <Compile Include="Infrastructure\Tooling\Scripts\ScriptCallRouter.cs" />
+    <Compile Include="Infrastructure\Tooling\Scripts\ScriptLlmService.cs" />
     <Compile Include="Infrastructure\Tooling\Scripts\ScriptsConfigManager.cs" />
     <Compile Include="Infrastructure\Tooling\Scripts\ScriptToolPreflight.cs" />
     <Compile Include="Infrastructure\Tooling\Scripts\ScriptToolApprovalRules.cs" />
@@ -417,6 +440,8 @@
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\ManagedDebugExceptionReader.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\VsDebuggerExceptionEventSource.cs" />
     <Compile Include="Infrastructure\VisualStudio\TaskbarAttentionNotifier.cs" />
+    <Compile Include="Infrastructure\VisualStudio\VsDependencies.cs" />
+    <Compile Include="Infrastructure\VisualStudio\VsShortcutForwarder.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\FileLinksController.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\NativeFolderPicker.cs" />
     <Compile Include="Infrastructure\WebView\Controllers\UsageController.cs" />
@@ -604,14 +629,12 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\InspectTypes\TypeInspector.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SolutionInspector.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FileListing\VsSolutionFilesScanner.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsDependencies.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\VsUiThreadGuard.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetActiveDocument.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ReadFileLines.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Js\JsConfigResolver.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Js\JsFileParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoJs.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSolutionOverview.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchFileContent.cs" />
     <Compile Include="Core\Models\ModelContext.cs" />
     <Compile Include="Core\Models\MessageContext.cs" />
@@ -680,6 +703,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <Content Include="Resources\js\dialogs\save.profile.dialog.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
     <Content Include="Resources\js\dialogs\subagents.dialog.js">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
@@ -693,6 +720,10 @@
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
     <Content Include="Resources\js\lib\formatting.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="Resources\js\lib\new.profile.js">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
@@ -901,6 +932,7 @@
     <Compile Include="Infrastructure\Streaming\ToolCallAccumulator.cs" />
     <Compile Include="Infrastructure\Streaming\TokenSpeedCalculator.cs" />
     <Compile Include="Infrastructure\WebView\Messaging\WebViewScriptExecutor.cs" />
+    <Compile Include="UI\ChatKeyRouting.cs" />
     <Compile Include="UI\MainWindow.cs" />
     <Compile Include="UI\ReviewSendText.cs" />
     <Compile Include="UI\ReviewWindow.cs" />
@@ -1192,7 +1224,7 @@
     <PackageReference Include="Microsoft.Web.WebView2">
       <Version>1.0.3856.49</Version>
     </PackageReference>
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup>
     <VSCTCompile Include="LMLocalPackage.vsct">

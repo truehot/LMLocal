@@ -28,7 +28,7 @@ namespace LMLocal.Application.Tool
         /// <summary>Who decided: one of the <see cref="ToolApprovalDecisions"/> values.</summary>
         public string Decision { get; set; }
 
-        /// <summary>Arguments of the call as the model sent them, without the code the card showed (its hash is in <see cref="CodeSha256"/>).</summary>
+        /// <summary>Arguments of the call: a command as it runs, with the full path of its folder; other calls as the model sent them, without the code of a script (its hash is in <see cref="CodeSha256"/>).</summary>
         public string ArgumentsJson { get; set; }
 
         /// <summary>Lowercase hex SHA-256 of the code the card showed (or would have shown); null for a call without code.</summary>
@@ -43,6 +43,9 @@ namespace LMLocal.Application.Tool
 
         /// <summary>Runs of C# scripts.</summary>
         public const string Script = "script";
+
+        /// <summary>Runs of dotnet, npm and npx commands.</summary>
+        public const string Command = "command";
     }
 
     /// <summary>

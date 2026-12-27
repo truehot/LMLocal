@@ -531,7 +531,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
         var cards = Page.Locator("#chat-history-container .chat-history-card");
         await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
 
-        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All workspaces" });
 
         await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
         await Expect(Page.Locator("#chat-history-solution-select")).ToHaveValueAsync("");
@@ -550,7 +550,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
         await Page.Locator("#chat-history-filter-input").FillAsync("CS1061");
         await Expect(cards).ToHaveCountAsync(0, new() { Timeout = 3000 });
 
-        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All workspaces" });
         await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
         await Expect(cards.First.Locator(".chat-history-prompt")).ToContainTextAsync("CS1061");
     }
@@ -563,7 +563,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
         var cards = Page.Locator("#chat-history-container .chat-history-card");
         await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
-        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All workspaces" });
         await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
 
         await Page.Locator("#chat-history-close").ClickAsync();
@@ -589,7 +589,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
         await Page.Locator("button[data-action=\"open-chat-history\"]").ClickAsync();
 
         await Expect(Page.Locator("#chat-history-solution-select")).ToHaveValueAsync("", new() { Timeout = 3000 });
-        await Expect(Page.Locator("#chat-history-solution-select option:checked")).ToHaveTextAsync("All solutions");
+        await Expect(Page.Locator("#chat-history-solution-select option:checked")).ToHaveTextAsync("All workspaces");
         await Expect(Page.Locator("#chat-history-container .chat-history-card")).ToHaveCountAsync(3, new() { Timeout = 3000 });
     }
 
@@ -621,7 +621,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
         var cards = Page.Locator("#chat-history-container .chat-history-card");
         await Expect(cards).ToHaveCountAsync(1, new() { Timeout = 3000 });
 
-        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await Page.Locator("#chat-history-solution-select").SelectOptionAsync(new SelectOptionValue { Label = "All workspaces" });
         await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });
 
         await cards.First.Locator(".chat-history-load").ClickAsync();
@@ -680,7 +680,7 @@ public partial class ChatHistoryDialogTests : AppTestBase
 
         await Page.EvaluateAsync("() => { window.__mockChatHistoryCalls = { sessions: 0, session: 0 }; }");
 
-        await select.SelectOptionAsync(new SelectOptionValue { Label = "All solutions" });
+        await select.SelectOptionAsync(new SelectOptionValue { Label = "All workspaces" });
 
         var cards = Page.Locator("#chat-history-container .chat-history-card");
         await Expect(cards).ToHaveCountAsync(3, new() { Timeout = 3000 });

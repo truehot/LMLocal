@@ -45,7 +45,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
     public class WebViewHostController : IWebViewHostController
     {
         private readonly IDebuggerContextService _debuggerContextService;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly Func<IChatInjectionService> _chatInjection;
         private readonly IChatHistoryManager _chatHistoryManager;
@@ -56,7 +56,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
 
         internal WebViewHostController(
             IDebuggerContextService debuggerContextService,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             Func<IChatInjectionService> chatInjection,
             IChatHistoryManager chatHistoryManager,
@@ -64,7 +64,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             ISkillCatalog skillCatalog)
         {
             _debuggerContextService = debuggerContextService ?? throw new ArgumentNullException(nameof(debuggerContextService));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _chatInjection = chatInjection ?? throw new ArgumentNullException(nameof(chatInjection));
             _chatHistoryManager = chatHistoryManager ?? throw new ArgumentNullException(nameof(chatHistoryManager));
@@ -161,7 +161,7 @@ namespace LMLocal.Infrastructure.WebView.Controllers
 
             try
             {
-                solutionDirectory = _vsDependencies.GetSolutionDirectory();
+                solutionDirectory = _workspace.Current.RootDirectory;
             }
             catch (Exception ex)
             {

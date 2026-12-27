@@ -1,9 +1,11 @@
+using LMLocal.Infrastructure.VisualStudio;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -18,6 +20,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             return new FormatDocument(
                 new Mock<IVsDependencies>().Object,
+                TestWorkspaceContext.ForSolution(@"C:\sol"),
                 new Mock<IPathResolver>().Object,
                 new Mock<ISnapshotManager>().Object,
                 new Mock<IFileSystem>().Object);

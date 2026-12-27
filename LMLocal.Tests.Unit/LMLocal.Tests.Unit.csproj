@@ -84,6 +84,7 @@
     <Reference Include="System.Threading.Tasks.Extensions, Version=4.2.0.1, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Threading.Tasks.Extensions.4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll</HintPath>
     </Reference>
+    <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Application\Changes\UnifiedDiffBuilderTests.cs" />
@@ -129,18 +130,22 @@
     <Compile Include="Core\Common\DebugStopPolicyTests.cs" />
     <Compile Include="Core\Common\DebugStopPromptBuilderTests.cs" />
     <Compile Include="Core\Common\DebugStopTextTests.cs" />
+    <Compile Include="Core\Common\DirectoryPathTests.cs" />
     <Compile Include="Core\Common\ErrorListPromptBuilderTests.cs" />
     <Compile Include="Core\Common\ExceptionFormatterTests.cs" />
     <Compile Include="Core\Common\LineSplitterTests.cs" />
     <Compile Include="Core\Common\OpenDocumentsPromptBuilderTests.cs" />
+    <Compile Include="Core\Common\ReadableFormatterTests.cs" />
     <Compile Include="Core\Common\SourceFileExtensionsTests.cs" />
     <Compile Include="Core\Common\SourceFileFilterPythonTests.cs" />
     <Compile Include="Core\Common\SourceFileFilterTests.cs" />
     <Compile Include="Core\Common\StreamedTokenEstimatorTests.cs" />
+    <Compile Include="Core\Common\TestProjectDetectorTests.cs" />
     <Compile Include="Core\MarkdownCodeBlockFormatterTests.cs" />
     <Compile Include="Core\Models\DebugStopInfoTests.cs" />
     <Compile Include="Core\Models\McpConfigFileTests.cs" />
     <Compile Include="Core\Models\ModelDefinitionTests.cs" />
+    <Compile Include="Core\Models\WorkspaceInfoTests.cs" />
     <Compile Include="Core\PromptTextTests.cs" />
     <Compile Include="Core\SessionNameBuilderTests.cs" />
     <Compile Include="Infrastructure\ApiKeyFileLockTests.cs" />
@@ -178,6 +183,7 @@
     <Compile Include="Infrastructure\KnownModelContextsTests.cs" />
     <Compile Include="Infrastructure\LlmHttpSenderTests.cs" />
     <Compile Include="Infrastructure\LMStudioClientTests.cs" />
+    <Compile Include="Infrastructure\Mcp\McpToolNamesTests.cs" />
     <Compile Include="Infrastructure\MessagesProtocolTests.cs" />
     <Compile Include="Infrastructure\MessagesRequestBuilderTests.cs" />
     <Compile Include="Infrastructure\MessagesRequestHeaderTests.cs" />
@@ -186,6 +192,7 @@
     <Compile Include="Infrastructure\ModelsControllerTests.cs" />
     <Compile Include="Infrastructure\OpenApiAdapterProviderApiKeyTests.cs" />
     <Compile Include="Infrastructure\OpenApiAdapterRequestTests.cs" />
+    <Compile Include="Infrastructure\OpenApiAdapterScriptConnectionTests.cs" />
     <Compile Include="Infrastructure\OpenApiAdapterTestFactory.cs" />
     <Compile Include="Infrastructure\OpenApiAdapterToolsTests.cs" />
     <Compile Include="Infrastructure\ProtocolRoundFixture.cs" />
@@ -202,9 +209,12 @@
     <Compile Include="Infrastructure\Syntax\TypeScriptIntegrationTests.cs" />
     <Compile Include="Infrastructure\Syntax\TypeScriptSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\ToolApprovalJournalTests.cs" />
+    <Compile Include="Infrastructure\Mcp\FakeMcpServers.cs" />
     <Compile Include="Infrastructure\Mcp\HttpMcpClientTests.cs" />
     <Compile Include="Infrastructure\Mcp\McpConfigManagerTests.cs" />
+    <Compile Include="Infrastructure\Mcp\McpToolApprovalFlowTests.cs" />
     <Compile Include="Infrastructure\Mcp\McpToolApprovalRulesTests.cs" />
+    <Compile Include="Infrastructure\Mcp\McpToolManagerServersTests.cs" />
     <Compile Include="Infrastructure\Mcp\McpToolManagerTests.cs" />
     <Compile Include="Infrastructure\Mcp\SseStreamParserTests.cs" />
     <Compile Include="Infrastructure\Mcp\StdioMcpClientExtendedTests.cs" />
@@ -255,6 +265,7 @@
     <Compile Include="Infrastructure\TogetherAiModelResponseConverterTests.cs" />
     <Compile Include="Infrastructure\ToolDefinitionConverterTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\BuiltInVsToolProviderBudgetTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\BuiltInVsToolProviderWorkspaceTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CharacterMapTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CommandLineEscaperTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ContentSearchMatcherTests.cs" />
@@ -306,7 +317,6 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\QueryClassifierTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchResultGrouperTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchResultPaginatorTests.cs" />
-    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SolutionInspectorTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestArgumentsBuilderTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\HeadTailBufferTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\TestOutputParserTests.cs" />
@@ -328,6 +338,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\FormatDocumentProcessingMessageTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetChangesDiffParametersTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoFileLineTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoJsLimitTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\GetSymbolInfoNamesTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\LineToolParametersTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\SearchFileContentContextTests.cs" />
@@ -371,7 +382,14 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ReplaceFileLinesEditsTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ReplaceFileLinesTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Snapshot\ToolRoundSnapshotsTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\WorkspaceSupportTests.cs" />
+    <Compile Include="Infrastructure\Tooling\CompositeToolPreflightTests.cs" />
     <Compile Include="Infrastructure\Tooling\ExecutablePathTests.cs" />
+    <Compile Include="Infrastructure\Tooling\LegacyToolNamesTests.cs" />
+    <Compile Include="Infrastructure\Tooling\RunCommandApprovalRulesTests.cs" />
+    <Compile Include="Infrastructure\Tooling\RunCommandPreflightTests.cs" />
+    <Compile Include="Infrastructure\Tooling\RunCommandPreparerTests.cs" />
+    <Compile Include="Infrastructure\Tooling\RunCommandTests.cs" />
     <Compile Include="Infrastructure\Tooling\SandboxPipeTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptAllowListCheckerTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptCompilerTests.cs" />
@@ -379,6 +397,7 @@
     <Compile Include="Infrastructure\Tooling\ScriptFilesRangeTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptFilesToolTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptHostApiTests.cs" />
+    <Compile Include="Infrastructure\Tooling\ScriptLlmServiceTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptMetadataTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptSandboxTests.cs" />
     <Compile Include="Infrastructure\Tooling\ScriptsConfigTests.cs" />
@@ -399,8 +418,12 @@
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebuggerCollectBudgetTests.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebuggerStopCollectorTests.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebugStopCorrelationTests.cs" />
+    <Compile Include="Infrastructure\Vs\FolderSourceTests.cs" />
     <Compile Include="Infrastructure\Vs\VsSolutionFilesScannerFilterTests.cs" />
+    <Compile Include="Infrastructure\Vs\ToolUiThreadUsageTests.cs" />
+    <Compile Include="Infrastructure\Vs\WorkspaceChangeDuringCallTests.cs" />
     <Compile Include="Infrastructure\WebViewHostControllerSkillsTests.cs" />
+    <Compile Include="Infrastructure\WebView\McpControllerTests.cs" />
     <Compile Include="Infrastructure\WebView\ScriptsControllerTests.cs" />
     <Compile Include="Infrastructure\WebView\UsageStatsMapperTests.cs" />
     <Compile Include="Infrastructure\Vs\FileLinkResolverTests.cs" />
@@ -478,6 +501,7 @@
     <Compile Include="Internal\StreamProcessorUsageTests.cs" />
     <Compile Include="Internal\StreamingRoundServiceParserTests.cs" />
     <Compile Include="Internal\TestHelpers\OrchestratorTestBuilder.cs" />
+    <Compile Include="Internal\TestHelpers\TestWorkspaceContext.cs" />
     <Compile Include="Internal\ToolCallAccumulatorTests.cs" />
     <Compile Include="Internal\ArgumentsLengthGuardTests.cs" />
     <Compile Include="Internal\GemmaToolCallArgumentsGuardTests.cs" />
@@ -494,7 +518,9 @@
     <Compile Include="Infrastructure\InlineCompletion\CompletionCacheTests.cs" />
     <Compile Include="Infrastructure\InlineCompletion\SuggestionPostProcessTests.cs" />
     <Compile Include="Commands\SendToLMFromSolutionExplorerCommandTests.cs" />
+    <Compile Include="UI\ChatKeyRoutingTests.cs" />
     <Compile Include="UI\ReviewSendTextTests.cs" />
+    <Compile Include="UI\ReviewFileInputTests.cs" />
     <Compile Include="UI\ReviewWindowCloseTests.cs" />
     <Reference Include="System.Net.Http" />
     <Compile Include="Infrastructure\AdditionalCriticalTests.cs" />

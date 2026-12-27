@@ -11,6 +11,7 @@ using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -89,9 +90,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             File.WriteAllBytes(_workingPath, File.ReadAllBytes(_fixturePath));
             EnsureInvisibleCharacterLine();
 
-            var vsMock = new Mock<IVsDependencies>();
-            vsMock.Setup(v => v.IsSolutionOpen).Returns(true);
-            vsMock.Setup(v => v.GetSolutionDirectory()).Returns(_tempDir);
+            var workspace = TestWorkspaceContext.ForSolution(_tempDir);
 
             var fileSystem = new DefaultFileSystem();
             var pathResolver = new PathResolver();
@@ -100,9 +99,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var syntaxFactoryMock = new Mock<ISyntaxCheckerFactory>();
             syntaxFactoryMock.Setup(f => f.GetChecker(It.IsAny<string>())).Returns((ISyntaxChecker)null);
 
-            _reader = new ReadFileLines(vsMock.Object, pathResolver, fileSystem);
+            _reader = new ReadFileLines(workspace, pathResolver, fileSystem);
             _writer = new ReplaceFileLines(
-                vsMock.Object, pathResolver, snapshotMock.Object, fileSystem, syntaxFactoryMock.Object);
+                workspace, pathResolver, snapshotMock.Object, fileSystem, syntaxFactoryMock.Object);
         }
 
         [TearDown]

@@ -4,7 +4,6 @@ using LMLocal.Application.Chat;
 using LMLocal.Application.ChatSession;
 using LMLocal.Application.Skills;
 using LMLocal.Application.Tool;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
 using LMLocal.Infrastructure.WebView.Messaging;
@@ -25,7 +24,7 @@ namespace LMLocal.Infrastructure.WebView
         private readonly ISessionManager _sessionManager;
         private readonly IChatHistoryService _chatHistoryService;
         private readonly ISnapshotManager _snapshotManager;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly ISettingsManager _settingsManager;
         private readonly Func<IReviewWindowService> _reviewWindow;
         private readonly IToolApprovalService _approvalService;
@@ -36,7 +35,7 @@ namespace LMLocal.Infrastructure.WebView
             ISessionManager sessionManager,
             IChatHistoryService chatHistoryService,
             ISnapshotManager snapshotManager,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             ISettingsManager settingsManager,
             Func<IReviewWindowService> reviewWindow,
             IToolApprovalService approvalService,
@@ -50,7 +49,7 @@ namespace LMLocal.Infrastructure.WebView
             _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
             _chatHistoryService = chatHistoryService ?? throw new ArgumentNullException(nameof(chatHistoryService));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
         }
 
         public IWebViewBridge CreateBridge(Microsoft.Web.WebView2.Core.CoreWebView2 coreWebView2)
@@ -60,7 +59,7 @@ namespace LMLocal.Infrastructure.WebView
 
             var scriptExecutor = new WebViewScriptExecutor(coreWebView2);
 
-            return new WebViewBridge(scriptExecutor, _activeDocumentTool, _sessionManager, _chatHistoryService, _snapshotManager, _vsDependencies, _settingsManager, _reviewWindow, _approvalService, _skillPromptExpander);
+            return new WebViewBridge(scriptExecutor, _activeDocumentTool, _sessionManager, _chatHistoryService, _snapshotManager, _workspace, _settingsManager, _reviewWindow, _approvalService, _skillPromptExpander);
         }
     }
 }

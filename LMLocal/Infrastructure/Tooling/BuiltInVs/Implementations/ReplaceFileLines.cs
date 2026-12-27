@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -26,7 +27,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class ReplaceFileLines : IReplaceFileLines
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -37,13 +38,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "replace_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         /// <summary>Several edits of one file in one call.</summary>
         internal const string EditsParameter = "edits";
 
         internal const int MaxEdits = 20;
 
         public ReplaceFileLines(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             ISnapshotManager snapshotManager,
             IFileSystem fileSystem,
@@ -51,7 +54,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IToolPathResolver toolPathResolver = null,
             IProjectReloader projectReloader = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -142,10 +145,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (error != null)
                     return Error(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
                 if (!resolved.Success)
@@ -259,7 +263,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 response.InvisibleCharacters = edit.InvisibleCharacters;
                 response.Note = ProjectWriteGuard.Append(
                     OtherMatchesNote(edit, Enumerable.Empty<PreparedEdit>()),
-                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false));
+                    await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, workspace.Kind, cancellationToken).ConfigureAwait(false));
 
                 return response;
             }
@@ -547,10 +551,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (error != null)
                     return BatchError(error);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return BatchError("No solution is currently open.");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return BatchError(WorkspaceMessages.NothingOpen);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
                 if (!resolved.Success)
@@ -631,7 +636,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     Edits = results,
                     Note = ProjectWriteGuard.Append(
                         requestNote,
-                        await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, cancellationToken).ConfigureAwait(false)),
+                        await ProjectWriteGuard.NoteAfterWriteAsync(_projectReloader, absolutePath, workspace.Kind, cancellationToken).ConfigureAwait(false)),
                     SyntaxErrors = syntaxErrors
                 };
             }

@@ -254,6 +254,9 @@ namespace LMLocal.Infrastructure.Persistence
                 case UsageSource.Compaction:
                     return "compaction";
 
+                case UsageSource.Script:
+                    return "script";
+
                 default:
                     return "main";
             }
@@ -268,6 +271,9 @@ namespace LMLocal.Infrastructure.Persistence
 
                 case "compaction":
                     return UsageSource.Compaction;
+
+                case "script":
+                    return UsageSource.Script;
 
                 default:
                     return UsageSource.Main;

@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.Security;
 using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Tests.Unit.Infrastructure;
 using NUnit.Framework;
@@ -90,7 +92,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
 
             config.Normalize();
 
-            Assert.That(config.TimeoutSeconds, Is.EqualTo(600));
+            Assert.That(config.TimeoutSeconds, Is.EqualTo(3600));
             Assert.That(config.MemoryLimitMb, Is.EqualTo(ScriptsConfigFile.DefaultMemoryLimitMb));
             Assert.That(config.ScriptFolder, Is.EqualTo(ScriptsConfigFile.DefaultScriptFolder));
             Assert.That(config.ReadFolders, Is.Not.Null);
@@ -439,6 +441,132 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             await manager.SetEnabledAsync(true);
 
             Assert.That((await manager.GetAsync()).EnableScripts, Is.True);
+        }
+
+        [Test]
+        public void OldFile_WithoutModelFields_KeepsModelCallsOffAndToolsNone()
+        {
+            ScriptsConfigFile config = "{\"EnableScripts\":true,\"TimeoutSeconds\":600,\"MemoryLimitMb\":512}".FromJson<ScriptsConfigFile>();
+
+            config.Normalize();
+
+            Assert.That(config.EnableModelCalls, Is.False);
+            Assert.That(config.ModelToolAccess, Is.EqualTo(ScriptsModelToolAccess.None));
+            Assert.That(config.Model, Is.Null);
+            Assert.That(config.MaxModelCalls, Is.EqualTo(ScriptsConfigFile.DefaultMaxModelCalls));
+            Assert.That(config.TimeoutSeconds, Is.EqualTo(600), "a saved 600 s stays 600 s under the new maximum");
+        }
+
+        [TestCase(3600, 3600)]
+        [TestCase(4000, 3600)]
+        public void Normalize_TimeoutAtOrAboveTheMaximum_IsKeptAt3600(int seconds, int expected)
+        {
+            var config = new ScriptsConfigFile { TimeoutSeconds = seconds };
+
+            config.Normalize();
+
+            Assert.That(config.TimeoutSeconds, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task Manager_UpdateReadsBackTheModelConnection()
+        {
+            var manager = new ScriptsConfigManager(new InMemoryFileSystem(), new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" });
+
+            ScriptsConfigFile config = ScriptsConfigFile.CreateDefault();
+            config.EnableModelCalls = true;
+            config.ModelToolAccess = ScriptsModelToolAccess.Read;
+            config.MaxModelCalls = 25;
+            config.Model = new ScriptsModelConfig
+            {
+                ProviderType = "lmstudio",
+                BaseUrl = "http://localhost:1234",
+                ApiKey = "sk-script",
+                Headers = new Dictionary<string, string> { ["X-Title"] = "scripts" },
+                ModelId = "gemma4"
+            };
+
+            await manager.UpdateAsync(config);
+
+            ScriptsConfigFile read = await manager.GetAsync();
+            Assert.That(read.EnableModelCalls, Is.True);
+            Assert.That(read.ModelToolAccess, Is.EqualTo(ScriptsModelToolAccess.Read));
+            Assert.That(read.MaxModelCalls, Is.EqualTo(25));
+            Assert.That(read.Model.ModelId, Is.EqualTo("gemma4"));
+            Assert.That(read.Model.Headers["X-Title"], Is.EqualTo("scripts"));
+        }
+
+        [Test]
+        public async Task Manager_RewriteKeys_ProtectsAndRestoresTheModelKey()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            var manager = new ScriptsConfigManager(fileSystem, new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" });
+
+            ScriptsConfigFile config = ScriptsConfigFile.CreateDefault();
+            config.Model = new ScriptsModelConfig { ProviderType = "lmstudio", BaseUrl = "http://localhost:1234", ApiKey = "sk-script", ModelId = "m" };
+            await manager.UpdateAsync(config);
+
+            Assert.That(await manager.RewriteKeysAsync(true), Is.True);
+            string raw = await fileSystem.ReadAllTextAsync(manager.FilePath);
+            Assert.That(raw, Does.Contain(ApiKeyProtection.ValuePrefix));
+            Assert.That(raw, Does.Not.Contain("sk-script"));
+            Assert.That((await manager.GetAsync()).Model.ApiKey, Is.EqualTo("sk-script"));
+
+            Assert.That(await manager.RewriteKeysAsync(false), Is.True);
+            Assert.That(await fileSystem.ReadAllTextAsync(manager.FilePath), Does.Contain("sk-script"));
+        }
+
+        [Test]
+        public async Task Manager_ChangingEnabled_KeepsTheProtectedKey()
+        {
+            var fileSystem = new InMemoryFileSystem();
+            await fileSystem.WriteAllBytesAsync("settings.json", System.Text.Encoding.UTF8.GetBytes("{\"ProtectApiKeysOnDisk\":true}"));
+            var manager = new ScriptsConfigManager(fileSystem, new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" }, null, "settings.json");
+
+            ScriptsConfigFile config = ScriptsConfigFile.CreateDefault();
+            config.Model = new ScriptsModelConfig { ProviderType = "lmstudio", BaseUrl = "http://localhost:1234", ApiKey = "sk-script", ModelId = "m" };
+            await manager.UpdateAsync(config);
+
+            string raw = await fileSystem.ReadAllTextAsync(manager.FilePath);
+            Assert.That(raw, Does.Contain(ApiKeyProtection.ValuePrefix), "the key is written protected when the settings ask for it");
+
+            await manager.SetEnabledAsync(true);
+
+            raw = await fileSystem.ReadAllTextAsync(manager.FilePath);
+            Assert.That(raw, Does.Contain(ApiKeyProtection.ValuePrefix), "turning scripts on keeps the key protected");
+            Assert.That(raw, Does.Not.Contain("sk-script"));
+            Assert.That((await manager.GetAsync()).Model.ApiKey, Is.EqualTo("sk-script"));
+        }
+
+        [Test]
+        public async Task Manager_SaveWaitingForTheKeyLock_DoesNotBlockTheKeyRewrite()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "lmlocal-scripts-lock-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var keyFileLock = new ApiKeyFileLock(Path.Combine(folder, "api-keys.lock"), TimeSpan.FromSeconds(30));
+                var manager = new ScriptsConfigManager(new InMemoryFileSystem(), new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" }, keyFileLock, "settings.json");
+                Task save;
+
+                using (await keyFileLock.AcquireAsync())
+                {
+                    save = manager.SetEnabledAsync(true);
+
+                    Task<bool> rewrite = manager.RewriteKeysAsync(true);
+                    Task first = await Task.WhenAny(rewrite, Task.Delay(TimeSpan.FromSeconds(5)));
+
+                    Assert.That(first, Is.SameAs(rewrite), "the holder of the key lock must be able to rewrite scripts.json");
+                    Assert.That(save.IsCompleted, Is.False, "the save waits for the key lock");
+                }
+
+                await save;
+                Assert.That((await manager.GetAsync()).EnableScripts, Is.True);
+            }
+            finally
+            {
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, true);
+            }
         }
 
         /// <summary>

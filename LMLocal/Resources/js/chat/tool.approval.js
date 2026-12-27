@@ -1,4 +1,4 @@
-import { UIText } from '@app/constants/app.globals.js';
+import { RunCommandToolName, UIText } from '@app/constants/app.globals.js';
 
 /** Answers of an approval card, as the host expects them. */
 export const ToolApprovalDecision = Object.freeze({
@@ -19,6 +19,13 @@ const SCRIPT_TOOLTIPS = Object.freeze({
     [ToolApprovalDecision.ALWAYS]: UIText.TOOL_APPROVAL_SCRIPT_ALWAYS_TOOLTIP
 });
 
+/** Tooltips of the buttons a command card offers: a session permission covers one command in one folder. */
+const COMMAND_TOOLTIPS = Object.freeze({
+    [ToolApprovalDecision.ONCE]: UIText.TOOL_APPROVAL_COMMAND_ONCE_TOOLTIP,
+    [ToolApprovalDecision.SESSION]: UIText.TOOL_APPROVAL_COMMAND_SESSION_TOOLTIP,
+    [ToolApprovalDecision.DENY]: UIText.TOOL_APPROVAL_COMMAND_DENY_TOOLTIP
+});
+
 const BUTTONS = [
     { decision: ToolApprovalDecision.ONCE, label: UIText.TOOL_APPROVAL_ONCE, title: UIText.TOOL_APPROVAL_ONCE_TOOLTIP },
     { decision: ToolApprovalDecision.SESSION, label: UIText.TOOL_APPROVAL_SESSION, title: UIText.TOOL_APPROVAL_SESSION_TOOLTIP },
@@ -26,10 +33,7 @@ const BUTTONS = [
     { decision: ToolApprovalDecision.DENY, label: UIText.TOOL_APPROVAL_DENY, title: UIText.TOOL_APPROVAL_DENY_TOOLTIP }
 ];
 
-/**
- * Builds the approval card of a tool call: an MCP tool with its arguments, or a C# script with its code, and the answer
- * buttons. A script card names its action, so a call that only saves the code says so. Returns null without a call id.
- */
+/** Builds the approval card of a tool call (MCP arguments, script code, or command line with folder and note) and its answer buttons; a card of a call with exact arguments offers no permanent permission. Returns null without a call id. */
 export function createToolApproval(approval) {
     const callId = approval?.CallId || '';
     if (!callId) return null;
@@ -41,16 +45,35 @@ export function createToolApproval(approval) {
     const title = document.createElement('div');
     title.className = 'tool-approval-title';
     const parsed = parseArguments(approval.ArgumentsJson);
-    const isScript = Boolean(approval.Code);
+    const isCommand = approval.ToolName === RunCommandToolName && Boolean(approval.Code);
+    const isScript = !isCommand && Boolean(approval.Code);
     const isSaveOnly = isScript && parsed.action === 'save';
-    title.textContent = isScript
-        ? (isSaveOnly ? UIText.TOOL_APPROVAL_SCRIPT_SAVE_TITLE : UIText.TOOL_APPROVAL_SCRIPT_TITLE)
-        : UIText.TOOL_APPROVAL_TITLE
-            .replace('{tool}', approval.ToolName || '')
-            .replace('{server}', approval.ServerName || 'MCP');
+    title.textContent = isCommand
+        ? UIText.TOOL_APPROVAL_COMMAND_TITLE
+        : isScript
+            ? (isSaveOnly ? UIText.TOOL_APPROVAL_SCRIPT_SAVE_TITLE : UIText.TOOL_APPROVAL_SCRIPT_TITLE)
+            : UIText.TOOL_APPROVAL_TITLE
+                .replace('{tool}', approval.ToolName || '')
+                .replace('{server}', approval.ServerName || 'MCP');
     card.appendChild(title);
 
-    if (isScript) {
+    if (isCommand) {
+        const command = document.createElement('pre');
+        command.className = 'tool-approval-args tool-approval-code tool-approval-command';
+        command.textContent = approval.Code;
+        card.appendChild(command);
+
+        String(approval.CodeNote || '')
+            .split('\n')
+            .map(line => line.trim())
+            .filter(Boolean)
+            .forEach(line => {
+                const note = document.createElement('div');
+                note.className = 'tool-approval-code-note';
+                note.textContent = line;
+                card.appendChild(note);
+            });
+    } else if (isScript) {
         const code = document.createElement('pre');
         code.className = 'tool-approval-args tool-approval-code';
         code.textContent = approval.Code;
@@ -80,12 +103,16 @@ export function createToolApproval(approval) {
     const actions = document.createElement('div');
     actions.className = 'tool-approval-actions';
 
-    BUTTONS.forEach(({ decision, label, title: tooltip }) => {
+    const buttons = approval.ExactCallOnly
+        ? BUTTONS.filter(({ decision }) => decision !== ToolApprovalDecision.ALWAYS)
+        : BUTTONS;
+
+    buttons.forEach(({ decision, label, title: tooltip }) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = decision === ToolApprovalDecision.DENY ? 'btn-secondary btn-small' : 'btn-primary btn-small';
         button.textContent = label;
-        button.title = (isScript && SCRIPT_TOOLTIPS[decision]) || tooltip;
+        button.title = (isCommand && COMMAND_TOOLTIPS[decision]) || (isScript && SCRIPT_TOOLTIPS[decision]) || tooltip;
         button.setAttribute('data-decision', decision);
         actions.appendChild(button);
     });

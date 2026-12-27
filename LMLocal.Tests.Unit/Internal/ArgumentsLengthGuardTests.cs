@@ -2,6 +2,7 @@ using System.Text;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.ChatSessionStream;
 using LMLocal.Application.Tool;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using NUnit.Framework;
 
 namespace LMLocal.Tests.Unit
@@ -39,6 +40,14 @@ namespace LMLocal.Tests.Unit
         public void Limits_ShortTaskSubAgent_HasSubAgentLimit(string toolName)
         {
             Assert.That(ToolArgumentLimits.GetMaxLength(toolName), Is.EqualTo(ToolArgumentLimits.ShortTaskSubAgentMaxLength));
+        }
+
+        [Test]
+        public void Limits_RunCommand_HasItsOwnLimit()
+        {
+            Assert.That(ToolArgumentLimits.GetMaxLength(RunCommand.Name), Is.EqualTo(ToolArgumentLimits.RunCommandMaxLength));
+            Assert.That(Check(ArgumentsLengthGuard.Instance, RunCommand.Name, Args(ToolArgumentLimits.RunCommandMaxLength)), Is.Null);
+            Assert.That(Check(ArgumentsLengthGuard.Instance, RunCommand.Name, Args(ToolArgumentLimits.RunCommandMaxLength + 1)), Does.Contain("exceed"));
         }
 
         [TestCase("create_file")]

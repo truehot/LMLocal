@@ -104,7 +104,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         private readonly ScriptAllowListChecker _checker;
         private readonly LinkedList<KeyValuePair<string, PreparedScript>> _cache = new LinkedList<KeyValuePair<string, PreparedScript>>();
         private readonly object _sync = new object();
-        private readonly Dictionary<string, string> _checkedSavedCode = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, CheckedCall> _checkedCalls = new Dictionary<string, CheckedCall>(StringComparer.Ordinal);
 
         public ScriptPreparer(IScriptCompiler compiler = null, ScriptAllowListChecker checker = null)
         {
@@ -113,52 +113,71 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         }
 
         /// <summary>
-        /// The check before the approval card: the code of a saved script is remembered, so <see cref="PrepareForRun"/> can refuse
-        /// a file changed between the card and the run.
+        /// The check before the approval card: the code and the script model are remembered, so <see cref="PrepareForRun"/> can
+        /// refuse a file or a model connection changed between the card and the run.
         /// </summary>
         public PreparedScript PrepareForApproval(string argumentsJson, ScriptsConfigFile config, string solutionDirectory)
         {
             PreparedScript script = PrepareFromJson(argumentsJson, config, solutionDirectory);
-            if (!script.IsRunnable || script.Path == null)
+            if (!script.IsRunnable || script.SaveOnly)
                 return script;
 
+            var checkedCall = new CheckedCall(Hash(script.Code), ModelConnection(config));
             lock (_sync)
             {
-                if (_checkedSavedCode.Count >= CacheSize)
-                    _checkedSavedCode.Clear();
-                _checkedSavedCode[RunKey(script)] = Hash(script.Code);
+                if (_checkedCalls.Count >= CacheSize)
+                    _checkedCalls.Clear();
+                _checkedCalls[RunKey(script)] = checkedCall;
             }
 
             return script;
         }
 
-        /// <summary>The run: a saved script whose code is not the code checked before the card is refused, and nothing runs.</summary>
+        /// <summary>The run: a saved script whose code changed after the card, or a call whose script model changed, is refused, and nothing runs.</summary>
         public PreparedScript PrepareForRun(Dictionary<string, object> parameters, ScriptsConfigFile config, string solutionDirectory)
         {
             PreparedScript script = Prepare(parameters, config, solutionDirectory);
-            if (script.Path == null || script.Code == null)
+            if (script.Code == null || script.SaveOnly)
                 return script;
 
             string key = RunKey(script);
-            string checkedHash;
+            CheckedCall checkedCall;
             lock (_sync)
             {
-                if (_checkedSavedCode.TryGetValue(key, out checkedHash))
-                    _checkedSavedCode.Remove(key);
+                if (_checkedCalls.TryGetValue(key, out checkedCall))
+                    _checkedCalls.Remove(key);
             }
 
-            if (checkedHash != null && !string.Equals(checkedHash, Hash(script.Code), StringComparison.Ordinal))
-            {
-                return new PreparedScript
-                {
-                    Action = script.Action,
-                    ArgumentError = $"'{script.Path}' changed after it was checked for this call, so nothing ran; call csharp_script again to run the current file.",
-                    Path = script.Path,
-                    Args = script.Args
-                };
-            }
+            if (checkedCall == null)
+                return script;
+
+            if (!string.Equals(checkedCall.CodeHash, Hash(script.Code), StringComparison.Ordinal))
+                return Refused(script, $"'{script.Path}' changed after it was checked for this call, so nothing ran; call csharp_script again to run the current file.");
+
+            if (!string.Equals(checkedCall.ModelConnection, ModelConnection(config), StringComparison.Ordinal))
+                return Refused(script, "The script model in the C# Scripts settings changed after this call was checked, so nothing ran; call csharp_script again to run it with the current model.");
 
             return script;
+        }
+
+        private static PreparedScript Refused(PreparedScript script, string error)
+        {
+            return new PreparedScript
+            {
+                Action = script.Action,
+                ArgumentError = error,
+                Path = script.Path,
+                Args = script.Args
+            };
+        }
+
+        /// <summary>The model connection the card stands for; empty while model calls are off. The key is left out: a renewed key sends the data to the same place.</summary>
+        private static string ModelConnection(ScriptsConfigFile config)
+        {
+            if (config?.EnableModelCalls != true || config.Model == null)
+                return string.Empty;
+
+            return string.Join("\u0001", config.Model.ProviderType, config.Model.BaseUrl, config.Model.ModelId);
         }
 
         /// <summary>Prepares the call from its arguments as the model sent them (JSON).</summary>
@@ -412,7 +431,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 return folderError;
 
             if (folder == null)
-                return $"The saved scripts folder '{configured}' was not found in the open solution.";
+                return $"The saved scripts folder '{configured}' was not found in the open workspace.";
 
             FileStream stream = ScriptLibrary.OpenScript(folder, path, out string normalizedName, out string openError);
             if (stream == null)
@@ -510,15 +529,31 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             return new PreparedScript { Action = action, Path = path, Code = code, ArgumentError = message };
         }
 
+        /// <summary>Names one call: the file of a saved script or the hash of inline code, and the values it runs with.</summary>
         private static string RunKey(PreparedScript script)
         {
-            return script.Path.ToLowerInvariant() + "\u0001" + string.Join("\u0001", script.Args ?? new List<string>());
+            string source = script.Path == null ? "\u0002" + Hash(script.Code) : script.Path.ToLowerInvariant();
+            return source + "\u0001" + string.Join("\u0001", script.Args ?? new List<string>());
         }
 
         private static string Hash(string code)
         {
             using (SHA256 sha = SHA256.Create())
                 return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(code)));
+        }
+
+        /// <summary>What the approval card of one call was shown for.</summary>
+        private sealed class CheckedCall
+        {
+            public CheckedCall(string codeHash, string modelConnection)
+            {
+                CodeHash = codeHash;
+                ModelConnection = modelConnection;
+            }
+
+            public string CodeHash { get; }
+
+            public string ModelConnection { get; }
         }
     }
 }

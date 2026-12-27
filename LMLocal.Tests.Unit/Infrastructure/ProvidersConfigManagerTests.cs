@@ -7,6 +7,7 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.LlmApi.Provider;
 using LMLocal.Infrastructure.Providers;
+using LMLocal.Infrastructure.WebView.Controllers;
 using LMLocal.Application.Abstractions.Ports;
 using NUnit.Framework;
 
@@ -293,6 +294,20 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(stored.Headers, Is.Not.Null);
             Assert.That(stored.Headers["X-LMLocal-Chat-Id"], Is.EqualTo("{chat_id}"));
             Assert.That(stored.Headers["X-Team"], Is.EqualTo("backend"));
+        }
+
+        [Test]
+        public async Task ProvidersController_LastId_IsSavedAndReturned()
+        {
+            var fs = new InMemoryFileSystem();
+            var settings = new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" };
+
+            bool saved = await new ProvidersController(new ProvidersConfigManager(fs, settings))
+                .UpdateProvidersAsync("{\"providers\":[],\"lastId\":105}");
+            string json = await new ProvidersController(new ProvidersConfigManager(fs, settings)).GetProvidersAsync();
+
+            Assert.That(saved, Is.True);
+            Assert.That(json.FromJson<GetProvidersResponse>().LastId, Is.EqualTo(105));
         }
 
         [Test]

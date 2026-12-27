@@ -25,6 +25,11 @@ namespace LMLocal.Core.Common
             ".py", ".pyw", ".pyi"
         };
 
+        private static readonly HashSet<string> JavaScript = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"
+        };
+
         /// <summary>
         /// Returns true when <paramref name="extension"/> (e.g. ".cs") is a source file for the given <paramref name="language"/>.
         /// </summary>
@@ -38,6 +43,9 @@ namespace LMLocal.Core.Common
 
             if (language?.IndexOf("Python", StringComparison.OrdinalIgnoreCase) >= 0)
                 return Python.Contains(extension);
+
+            if (language?.IndexOf("JavaScript", StringComparison.OrdinalIgnoreCase) >= 0)
+                return JavaScript.Contains(extension);
 
             return DotNet.Contains(extension);
         }

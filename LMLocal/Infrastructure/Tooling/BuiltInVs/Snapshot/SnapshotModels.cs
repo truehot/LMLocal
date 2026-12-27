@@ -68,6 +68,24 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
     }
 
     /// <summary>
+    /// The two sides of one changed file.
+    /// </summary>
+    internal sealed class SnapshotFilePaths
+    {
+        /// <summary>The copy made before the change; null when there is none (a created file).</summary>
+        public string BackupPath { get; }
+
+        /// <summary>The file as it is now; null when it does not exist (a deleted file).</summary>
+        public string CurrentPath { get; }
+
+        public SnapshotFilePaths(string backupPath, string currentPath)
+        {
+            BackupPath = backupPath;
+            CurrentPath = currentPath;
+        }
+    }
+
+    /// <summary>
     /// Immutable value object holding on-disk paths for a snapshot
     /// associated with a specific solution.
     /// </summary>

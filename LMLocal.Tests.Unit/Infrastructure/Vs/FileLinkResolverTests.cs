@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -258,12 +260,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Vs
 
         private FileLinkResolver CreateResolver(bool solutionOpen = true, IFileSystem fileSystem = null)
         {
-            var dependencies = new Mock<IVsDependencies>();
-            dependencies.SetupGet(d => d.IsSolutionOpen).Returns(solutionOpen);
-            dependencies.Setup(d => d.GetSolutionDirectory()).Returns(_root);
+            var workspace = TestWorkspaceContext.ForSolution(_root);
+            if (!solutionOpen)
+                workspace.Set(WorkspaceInfo.None);
 
             return new FileLinkResolver(
-                dependencies.Object,
+                workspace,
                 new PathResolver(),
                 fileSystem ?? new DefaultFileSystem(),
                 path =>

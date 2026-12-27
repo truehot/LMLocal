@@ -7,8 +7,11 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Application.SubAgents;
+using LMLocal.Application.Tool;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
@@ -23,7 +26,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     /// Runs model-written C# (top-level statements) in the AppContainer sandbox, or only checks and saves it: reads go through the broker,
     /// the script writes only to the session's scratch folder, and a script is saved only after a successful run.
     /// </summary>
-    internal sealed class RunCSharpScript : IBuiltInTool, IBuiltInToolAppliedTimeout, IBuiltInToolAvailability
+    internal sealed class RunCSharpScript : IBuiltInTool, IBuiltInToolAppliedTimeout, IBuiltInToolProgress, IBuiltInToolAvailability
     {
         internal const string Name = "csharp_script";
 
@@ -37,33 +40,44 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IScriptsConfigManager _config;
         private readonly IScriptSandbox _sandbox;
         private readonly ScriptPreparer _preparer;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IChatPersistenceService _chatPersistence;
         private readonly ISnapshotManager _snapshots;
         private readonly ISearchResultCache _searchCache;
+        private readonly Func<ISubAgentsService> _subAgentsServiceResolver;
+        private readonly Func<IBuiltInVsToolProvider> _builtInToolProviderResolver;
+        private readonly IUsageRecorder _usageRecorder;
 
         public RunCSharpScript(
             IScriptsConfigManager config,
             IScriptSandbox sandbox,
             ScriptPreparer preparer,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IChatPersistenceService chatPersistence,
             ISnapshotManager snapshots = null,
-            ISearchResultCache searchCache = null)
+            ISearchResultCache searchCache = null,
+            Func<ISubAgentsService> subAgentsServiceResolver = null,
+            Func<IBuiltInVsToolProvider> builtInToolProviderResolver = null,
+            IUsageRecorder usageRecorder = null)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _sandbox = sandbox ?? throw new ArgumentNullException(nameof(sandbox));
             _preparer = preparer ?? throw new ArgumentNullException(nameof(preparer));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _chatPersistence = chatPersistence ?? throw new ArgumentNullException(nameof(chatPersistence));
             _snapshots = snapshots;
             _searchCache = searchCache;
+            _subAgentsServiceResolver = subAgentsServiceResolver;
+            _builtInToolProviderResolver = builtInToolProviderResolver;
+            _usageRecorder = usageRecorder;
         }
 
         public string ToolName => Name;
 
         /// <summary>Starts a process like run_tests; it edits no source files, only the scripts it is asked to save.</summary>
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
+
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
         /// <summary>Read from <c>scripts.json</c> on every call, so the external watchdog follows a changed setting.</summary>
         public ToolExecutionLimits TimeoutLimits => new ToolExecutionLimits(TimeSpan.FromSeconds(_config.Current.TimeoutSeconds));
@@ -75,15 +89,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public bool RequiresConfirmation => !string.Equals(_config.Current.ApprovalMode, ToolApprovalModes.Allow, StringComparison.Ordinal);
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
-            => ExecuteAsync(parameters, TimeoutLimits.DefaultTimeout, cancellationToken);
+            => ExecuteCoreAsync(parameters, TimeoutLimits.DefaultTimeout, cancellationToken, null);
 
-        public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, TimeSpan appliedTimeout, CancellationToken cancellationToken)
+        public Task<object> ExecuteAsync(Dictionary<string, object> parameters, TimeSpan appliedTimeout, CancellationToken cancellationToken)
+            => ExecuteCoreAsync(parameters, appliedTimeout, cancellationToken, null);
+
+        public Task<object> ExecuteAsync(Dictionary<string, object> parameters, TimeSpan appliedTimeout, CancellationToken cancellationToken, IProgress<ToolActivityEvent> progress)
+            => ExecuteCoreAsync(parameters, appliedTimeout, cancellationToken, progress);
+
+        private async Task<object> ExecuteCoreAsync(Dictionary<string, object> parameters, TimeSpan appliedTimeout, CancellationToken cancellationToken, IProgress<ToolActivityEvent> progress)
         {
             ScriptsConfigFile config = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
             if (!config.EnableScripts)
                 return Failure("C# scripts are switched off in the Scripts settings.");
 
-            string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+            var workspace = _workspace.Current;
+            string solutionDirectory = workspace.IsOpen ? workspace.RootDirectory : null;
 
             PreparedScript script = _preparer.PrepareForRun(parameters ?? new Dictionary<string, object>(), config, solutionDirectory);
 
@@ -114,14 +135,25 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 ProtectedFolder = _config.ChatFolder
             }))
             {
-                ScriptHostRunResult run = await _sandbox.RunAsync(
-                    script.Compilation.AssemblyImage,
-                    script.Compilation.PdbImage,
-                    script.Args,
-                    (long)config.MemoryLimitMb * 1024 * 1024,
-                    broker,
-                    appliedTimeout,
-                    cancellationToken).ConfigureAwait(false);
+                var llm = new ScriptLlmService(config, _subAgentsServiceResolver, _builtInToolProviderResolver, _usageRecorder, _config.ChatFolder, progress);
+                var handler = new ScriptCallRouter(broker, llm);
+
+                ScriptHostRunResult run = null;
+                try
+                {
+                    run = await _sandbox.RunAsync(
+                        script.Compilation.AssemblyImage,
+                        script.Compilation.PdbImage,
+                        script.Args,
+                        (long)config.MemoryLimitMb * 1024 * 1024,
+                        handler,
+                        appliedTimeout,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await llm.RecordUsageAsync(InterruptionOf(run, cancellationToken)).ConfigureAwait(false);
+                }
 
                 RunCSharpScriptResponse response = BuildResponse(run, broker, scratchFolder, appliedTimeout);
                 response.Action = script.Action;
@@ -132,6 +164,19 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 return response;
             }
+        }
+
+        /// <summary>How the run failed or was cut short, for its Usage record; null when the script finished. A run that threw has no result.</summary>
+        private static UsageOutcome? InterruptionOf(ScriptHostRunResult run, CancellationToken cancellationToken)
+        {
+            if (run == null)
+                return cancellationToken.IsCancellationRequested ? UsageOutcome.Cancelled : UsageOutcome.Error;
+
+            if (run.TimedOut)
+                return UsageOutcome.Timeout;
+
+            bool finished = run.Completion != null && run.Completion.Error == null;
+            return finished ? (UsageOutcome?)null : UsageOutcome.Error;
         }
 
         /// <summary>Writes the checked code without a sandbox, a broker or a script process: the only thing created is the file itself.</summary>
@@ -167,8 +212,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 }
 
                 bool inSolution = !string.IsNullOrEmpty(solutionDirectory) && ScriptLibrary.IsInside(fullPath, solutionDirectory);
-                if (inSolution && _snapshots != null && _snapshots.IsBatchActive)
+                if (inSolution)
+                {
+                    if (_snapshots == null)
+                        throw new InvalidOperationException("Snapshots are not available, so the script was not saved.");
+
                     await _snapshots.SnapshotFileAsync(fullPath, exists ? SnapshotChangeStatus.BeforeModify : SnapshotChangeStatus.BeforeCreate, cancellationToken).ConfigureAwait(false);
+                }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
                 File.WriteAllText(fullPath, script.Code, new UTF8Encoding(false));
@@ -368,7 +418,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     "- 'run': execute inline code or a saved script.\n" +
                     "- 'run_and_save': run code and save on success.\n" +
                     "- 'save': validate and save without running.\n" +
-                    "API: Solution, Files, Scratch, Json, Csv, Bench. No direct filesystem access, network or processes.\n" +
+                    "API: Solution, Files, Scratch, Json, Csv, Bench, Llm (see get_api 'llm'). No direct filesystem access, network or processes.\n" +
                     "Use script_files: 'describe_script' for arguments, 'list_folders' for aliases. Before writing code, " +
                     "use 'get_api' for examples and rules ('authoring' for saved script headers, 'bench' for benchmarks).",
                 Parameters = new ToolParameters

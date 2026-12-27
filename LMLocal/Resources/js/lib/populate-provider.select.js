@@ -1,4 +1,5 @@
 import { UIText } from '@app/constants/app.globals.js';
+import { providerResolver } from '@app/lib/provider.resolver.js';
 
 /**
  * Populates a <select> element with provider options and selects the matching one.
@@ -7,7 +8,7 @@ import { UIText } from '@app/constants/app.globals.js';
  *   { defaultProviders, providers } — from store/getProvidersAsync
  *   [...] — flat array (Autocompletions)
  *
- * Matching is by providerType + id. Falls back to first provider if no match. With showRemovedProvider, settings that
+ * Matching is by providerType + id the same way the backend resolves a profile, then by the connection. Falls back to first provider if no match. With showRemovedProvider, settings that
  * point to a profile that no longer exists get an extra "Removed provider" entry, so Save keeps the old provider values.
  */
 export function populateProviderSelect(select, providers, currentSettings, options = {}) {
@@ -20,31 +21,33 @@ export function populateProviderSelect(select, providers, currentSettings, optio
     const savedUrl = currentSettings?.LmStudioBaseUrl;
     const savedApiKey = currentSettings?.ApiKey;
 
+    const found = providerResolver.find(list, {
+        type: savedType,
+        id: savedProviderId,
+        baseUrl: savedUrl,
+        apiKey: savedApiKey
+    });
+
     let matchIdx = 0;
     let matched = false;
 
-    for (let i = 0; i < list.length; i++) {
-        const p = list[i];
-        if (!p) continue;
+    if (found) {
+        matchIdx = list.indexOf(found);
+        matched = true;
+    } else {
+        for (let i = 0; i < list.length; i++) {
+            const p = list[i];
+            if (!p) continue;
 
-        if (
-            savedProviderId != null &&
-            p.providerType === savedType &&
-            p.id === savedProviderId
-        ) {
-            matchIdx = i;
-            matched = true;
-            break;
-        }
-
-        if (
-            !matched &&
-            p.providerType === savedType &&
-            p.customBaseUrl === savedUrl &&
-            (!p.customApiKey || p.customApiKey === savedApiKey)
-        ) {
-            matchIdx = i;
-            matched = true;
+            if (
+                p.providerType === savedType &&
+                p.customBaseUrl === savedUrl &&
+                (!p.customApiKey || p.customApiKey === savedApiKey)
+            ) {
+                matchIdx = i;
+                matched = true;
+                break;
+            }
         }
     }
 

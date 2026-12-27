@@ -1,4 +1,4 @@
-﻿import { UIText } from '@app/constants/app.globals.js';
+﻿import { RunCommandToolName, UIText } from '@app/constants/app.globals.js';
 
 /**
  * Shared tool-status DOM helpers for AI message views.
@@ -25,7 +25,7 @@ export function startTooling(toolContainer, callId, message) {
     toolContainer.appendChild(toolDiv);
 }
 
-/** Shows tool progress as `Step N: <message>`, with `<category> · ` before the message when `options.category` is set. */
+/** Shows tool progress as `Step N: <message>`, with `<category> · ` before the message when `options.category` is set; another event of the same step (e.g. `done`) is appended as ` · <message>`. */
 export function stepTooling(toolContainer, callId, step, message, options = {}) {
     if (!callId || !toolContainer) return;
     const toolDiv = toolContainer.querySelector(`[data-tool-call-id="${callId}"]`);
@@ -45,7 +45,7 @@ export function stepTooling(toolContainer, callId, step, message, options = {}) 
 
     if (sameStep) {
         if (toolDiv.getAttribute('data-message') === text) return;
-        stepSpan.textContent += ` + ${text}`;
+        stepSpan.textContent += ` · ${text}`;
     } else {
         stepSpan.textContent = ' ' + (hasStep ? `Step ${step}: ` : '') + (category ? `${category} · ` : '') + text;
     }
@@ -69,11 +69,8 @@ export function finishTooling(toolContainer, callId, withError, message) {
 
 export const TOOL_CODE_TOGGLE_SELECTOR = '.tool-code-toggle';
 
-/**
- * Adds an arrow to the status line of a call that opens the code it runs in a hidden block under the line.
- * Returns false when the call has no status line.
- */
-export function showToolCode(toolContainer, callId, code) {
+/** Adds an arrow to the status line of a call that opens the code it runs in a hidden block under the line; a command is plain text and everything else is highlighted as C#. Returns false when the call has no status line. */
+export function showToolCode(toolContainer, callId, code, toolName = '') {
     if (!toolContainer || !callId || typeof code !== 'string') return false;
     const toolDiv = toolContainer.querySelector(`[data-tool-call-id="${callId}"]`);
     if (!toolDiv) return false;
@@ -88,7 +85,7 @@ export function showToolCode(toolContainer, callId, code) {
 
     const pre = document.createElement('pre');
     const codeElement = document.createElement('code');
-    codeElement.className = 'language-csharp';
+    codeElement.className = toolName === RunCommandToolName ? 'language-text' : 'language-csharp';
     codeElement.textContent = code;
     pre.appendChild(codeElement);
     block.appendChild(pre);
@@ -120,6 +117,7 @@ export function toggleToolCode(toggle, highlightWorkerClient) {
     toggle.setAttribute('aria-expanded', String(!block.hidden));
     if (block.hidden || block.dataset.highlighted) return;
     block.dataset.highlighted = 'true';
+    if (!block.querySelector('.language-csharp')) return;
     highlightWorkerClient?.highlightContainer(block)?.catch(err => console.warn('Tool code highlighting failed.', err));
 }
 

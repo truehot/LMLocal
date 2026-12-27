@@ -11,6 +11,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Tests.Unit.Infrastructure;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -55,14 +56,12 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             configManager.SetupGet(c => c.Current).Returns(() => _config);
             configManager.SetupGet(c => c.ChatFolder).Returns(Path.Combine(_root, "chat"));
 
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(_solution);
+            var workspace = TestWorkspaceContext.ForSolution(_solution);
 
             var chatPersistence = new Mock<IChatPersistenceService>();
             chatPersistence.SetupGet(c => c.CurrentSessionId).Returns(Guid.NewGuid());
 
-            _tool = new ScriptFiles(configManager.Object, sandbox.Object, vs.Object, chatPersistence.Object);
+            _tool = new ScriptFiles(configManager.Object, sandbox.Object, workspace, chatPersistence.Object);
         }
 
         [TearDown]

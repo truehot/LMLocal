@@ -21,7 +21,9 @@ namespace LMLocal.Application.ModelsList
     internal interface IModelsListService
     {
         Task<UnifiedListModelsResponse> ListModelsAsync(string currentActiveModelId, CancellationToken cancellationToken);
-        Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null);
+
+        /// <summary>Models of one explicit connection; without a chat connection (the C# Scripts dialog) an empty address is an error and an empty key means a request without a key.</summary>
+        Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null, bool useChatConnection = true);
     }
 
     internal class ModelsListService : IModelsListService
@@ -81,10 +83,10 @@ namespace LMLocal.Application.ModelsList
             }
         }
 
-        private async Task<UnifiedListModelsResponse> GetOllamaModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
+        private async Task<UnifiedListModelsResponse> GetOllamaModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null, bool useChatConnection = true)
         {
-            var activeJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.OllamaRunningModels, baseUrl, apiKey, cancellationToken, headers: headers);
-            var allJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers: headers);
+            var activeJson = await ListModelsForConnectionAsync(ApiEndpoints.OllamaRunningModels, baseUrl, apiKey, cancellationToken, headers, useChatConnection);
+            var allJson = await ListModelsForConnectionAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers, useChatConnection);
 
             var activeModelsResponse = ModelResponseConverter.ConvertToUnified(activeJson, ModelProvider.Ollama);
             var allModelsResponse = ModelResponseConverter.ConvertToUnified(allJson, ModelProvider.OpenAi);
@@ -92,10 +94,18 @@ namespace LMLocal.Application.ModelsList
             return ModelResponseConverter.MergeOllamaModels(activeModelsResponse, allModelsResponse);
         }
 
-        private async Task<UnifiedListModelsResponse> GetLlamaCppModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
+        private async Task<UnifiedListModelsResponse> GetLlamaCppModelsAsync(string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null, bool useChatConnection = true)
         {
-            var modelsJson = await _openApiAdapter.ListModelsRawAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers: headers);
+            var modelsJson = await ListModelsForConnectionAsync(ApiEndpoints.ListModels, baseUrl, apiKey, cancellationToken, headers, useChatConnection);
             return ModelResponseConverter.ConvertLlamaCppResponseToUnified(modelsJson);
+        }
+
+        /// <summary>Models list of a connection: with <paramref name="useChatConnection"/> the chat settings fill the empty values, without it the values go out as given.</summary>
+        private Task<string> ListModelsForConnectionAsync(string endpoint, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers, bool useChatConnection)
+        {
+            return useChatConnection
+                ? _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken, headers: headers)
+                : _openApiAdapter.ListModelsForScriptsAsync(endpoint, baseUrl, apiKey, cancellationToken, headers);
         }
 
         private string GetBaseUrl()
@@ -208,7 +218,7 @@ namespace LMLocal.Application.ModelsList
             }
         }
 
-        public async Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null)
+        public async Task<UnifiedListModelsResponse> ListModelsForProviderAsync(string providerType, string baseUrl, string apiKey, CancellationToken cancellationToken, IReadOnlyDictionary<string, string> headers = null, bool useChatConnection = true)
         {
             try
             {
@@ -217,16 +227,16 @@ namespace LMLocal.Application.ModelsList
                 UnifiedListModelsResponse response;
                 if (provider == ModelProvider.Ollama)
                 {
-                    response = await GetOllamaModelsAsync(baseUrl, apiKey, cancellationToken, headers);
+                    response = await GetOllamaModelsAsync(baseUrl, apiKey, cancellationToken, headers, useChatConnection);
                 }
                 else if (provider == ModelProvider.LlamaCpp)
                 {
-                    response = await GetLlamaCppModelsAsync(baseUrl, apiKey, cancellationToken, headers);
+                    response = await GetLlamaCppModelsAsync(baseUrl, apiKey, cancellationToken, headers, useChatConnection);
                 }
                 else
                 {
                     string endpoint = ProviderResolver.GetListModelsEndpoint(provider);
-                    var json = await _openApiAdapter.ListModelsRawAsync(endpoint, baseUrl, apiKey, cancellationToken, headers: headers);
+                    var json = await ListModelsForConnectionAsync(endpoint, baseUrl, apiKey, cancellationToken, headers, useChatConnection);
                     response = ModelResponseConverter.ConvertToUnified(json, provider);
                 }
 

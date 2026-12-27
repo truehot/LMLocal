@@ -290,7 +290,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 .Setup(m => m.ListModelsForProviderAsync(
                     "ollama", "http://localhost:11434", "",
                     It.IsAny<CancellationToken>(),
-                    It.IsAny<IReadOnlyDictionary<string, string>>()))
+                    It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<bool>()))
                 .ReturnsAsync(modelsResponse);
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());
@@ -327,7 +327,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 .Setup(m => m.ListModelsForProviderAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                     It.IsAny<CancellationToken>(),
-                    It.IsAny<IReadOnlyDictionary<string, string>>()))
+                    It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<bool>()))
                 .ThrowsAsync(new InvalidOperationException("network error"));
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());
@@ -350,7 +350,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 .Setup(m => m.ListModelsForProviderAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                     It.IsAny<CancellationToken>(),
-                    It.IsAny<IReadOnlyDictionary<string, string>>()))
+                    It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<bool>()))
                 .ReturnsAsync((UnifiedListModelsResponse)null);
 
             var result = await _controller.ListModelsForProviderAsync(parameters.ToJson());

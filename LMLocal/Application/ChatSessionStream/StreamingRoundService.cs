@@ -91,6 +91,9 @@ namespace LMLocal.Application.ChatSessionStream
         /// <summary> Explicit provider connection.</summary>
         public ProviderContext Provider { get; set; }
 
+        /// <summary>True when the settings of the chat model (max tokens, reasoning, context) must not be applied, as for the model of C# scripts.</summary>
+        public bool SkipModelProfile { get; set; }
+
         /// <summary>Restricted tool set for the SubAgent overload.</summary>
         public IReadOnlyList<ToolDefinition> Tools { get; set; }
 
@@ -196,7 +199,7 @@ namespace LMLocal.Application.ChatSessionStream
                 var processor = _streamProcessorFactory.Create(request.ModelId);
 
                 var messageContext = new MessageContext(messages);
-                var modelProfile = await GetModelProfileAsync(request.ModelId, linkedCts.Token).ConfigureAwait(false);
+                var modelProfile = request.SkipModelProfile ? null : await GetModelProfileAsync(request.ModelId, linkedCts.Token).ConfigureAwait(false);
                 var modelContext = new ModelContext(
                     request.ModelId,
                     temperature: request.Temperature,

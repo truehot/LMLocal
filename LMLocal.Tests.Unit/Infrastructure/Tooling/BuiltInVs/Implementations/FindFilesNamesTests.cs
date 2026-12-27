@@ -7,6 +7,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using static LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.VsSolutionFilesScanner;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -352,30 +353,39 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var cache = new SearchResultCache();
             var request = new FindFiles.FindRequest { FileExtension = ".cs" };
 
-            var page = Tool(cache).BuildPageForName("A*", new List<string> { "A1.cs", "A2.cs" }, request, 1, PageSelection.From(new Dictionary<string, object>()), SolutionDir);
+            var page = Tool(cache).BuildPageForName("A*", new List<string> { "A1.cs", "A2.cs" }, false, request, 1, PageSelection.From(new Dictionary<string, object>()), cache.Version);
 
             Assert.That(page.Results.Select(r => r.FilePath), Is.EqualTo(new[] { "A1.cs" }));
             Assert.That(page.TotalFiles, Is.EqualTo(2));
             Assert.That(page.NextPageToken, Does.Match(@"^r\d+:1$"));
-            Assert.That(cache.TryGet(FindFiles.BuildCacheKey("A*", ".cs", null), SolutionDir, out CachedToolResults<FindFiles.FileSearchResult> entry), Is.True);
+            Assert.That(cache.TryGet(FindFiles.BuildCacheKey("A*", ".cs", null), cache.Version, out CachedToolResults<FindFiles.FileSearchResult> entry), Is.True);
             Assert.That(entry.AllResults.Select(r => r.FilePath), Is.EqualTo(new[] { "A1.cs", "A2.cs" }));
             Assert.That(entry.Subject, Is.EqualTo("A*"));
+        }
+
+        [Test]
+        public void BuildPageForName_TruncatedListing_SaysSoOnEveryPage()
+        {
+            var cache = new SearchResultCache();
+
+            var page = Tool(cache).BuildPageForName("A*", new List<string> { "A1.cs", "A2.cs" }, true, new FindFiles.FindRequest(), 1, PageSelection.From(new Dictionary<string, object>()), cache.Version);
+
+            Assert.That(page.Note, Does.Contain("not all files were examined"));
+            Assert.That(cache.TryGet(FindFiles.BuildCacheKey("A*", null, null), cache.Version, out CachedToolResults<FindFiles.FileSearchResult> entry), Is.True);
+            Assert.That(entry.Note, Is.EqualTo(page.Note));
         }
 
         // ---- helpers -------------------------------------------------------------------------
 
         private static FindFiles Tool(ISearchResultCache cache)
         {
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
-            return new FindFiles(vs.Object, Mock.Of<IVsSolutionFilesScanner>(), cache);
+            return new FindFiles(TestWorkspaceContext.ForSolution(SolutionDir), Mock.Of<IVsSolutionFilesScanner>(), cache);
         }
 
         /// <summary>Every name of a test is cached, so ExecuteAsync never enumerates solution files.</summary>
         private static void Cache(ISearchResultCache cache, string name, params string[] paths)
         {
-            cache.Set(FindFiles.BuildCacheKey(name, null, null), SolutionDir, new CachedToolResults<FindFiles.FileSearchResult>
+            cache.Set(FindFiles.BuildCacheKey(name, null, null), cache.Version, new CachedToolResults<FindFiles.FileSearchResult>
             {
                 AllResults = paths.Select(p => new FindFiles.FileSearchResult { FilePath = p }).ToList(),
                 ItemsScanned = paths.Length

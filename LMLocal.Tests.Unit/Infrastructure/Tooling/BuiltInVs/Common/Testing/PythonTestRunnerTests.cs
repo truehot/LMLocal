@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
@@ -334,6 +335,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Testing
             {
                 "-m", "unittest", "-v", "-k", "test_one", "tests/test_app.py"
             }));
+        }
+
+        [Test]
+        public void FindProjectRoot_InTheDriveRoot_KeepsItsSeparator()
+        {
+            string driveRoot = Path.GetPathRoot(Path.GetTempPath());
+
+            Assert.That(PythonTestRunner.FindProjectRoot(driveRoot, driveRoot), Is.EqualTo(driveRoot));
         }
 
         [Test]

@@ -11,7 +11,9 @@ using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Security;
+using LMLocal.Infrastructure.Tooling;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
+using LMLocal.Infrastructure.Tooling.Mcp;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.SubAgents
@@ -195,12 +197,37 @@ namespace LMLocal.Infrastructure.SubAgents
         /// </summary>
         private async Task<SubAgentsConfig> ReadEffectiveConfigAsync(CancellationToken cancellationToken)
         {
-            if (_fileSystem.FileExists(_filePath))
+            SubAgentsConfig config = _fileSystem.FileExists(_filePath)
+                ? await ReadConfigCoreAsync(cancellationToken).ConfigureAwait(false)
+                : await ReadDefaultConfigAsync(cancellationToken).ConfigureAwait(false);
+
+            DisableMcpNames(config);
+            return config;
+        }
+
+        /// <summary>
+        /// Switches off agents and pipelines named like an MCP tool: validation errors do not stop a stored file from being
+        /// used, and the model would get two tools of one name.
+        /// </summary>
+        private static void DisableMcpNames(SubAgentsConfig config)
+        {
+            foreach (var agent in config.Agents ?? new List<SubAgentDefinition>())
             {
-                return await ReadConfigCoreAsync(cancellationToken).ConfigureAwait(false);
+                if (agent == null || !agent.Enabled || !HasMcpPrefix(agent.Id))
+                    continue;
+
+                agent.Enabled = false;
+                InternalLogger.Warn($"SubAgentsConfigManager: agent '{agent.Id}' is switched off, '{McpToolNames.Prefix}' is reserved for MCP tools.");
             }
 
-            return await ReadDefaultConfigAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var pipeline in config.Pipelines ?? new List<SubAgentPipelineDefinition>())
+            {
+                if (pipeline == null || !pipeline.IsEnabled || !HasMcpPrefix(pipeline.Id))
+                    continue;
+
+                pipeline.Enabled = false;
+                InternalLogger.Warn($"SubAgentsConfigManager: pipeline '{pipeline.Id}' is switched off, '{McpToolNames.Prefix}' is reserved for MCP tools.");
+            }
         }
 
         /// <summary>
@@ -333,6 +360,11 @@ namespace LMLocal.Infrastructure.SubAgents
                     errors.Add($"agent id '{name}' collides with a built-in tool name");
                 }
 
+                if (HasMcpPrefix(name))
+                {
+                    errors.Add($"agent id '{name}' starts with '{McpToolNames.Prefix}', which is reserved for MCP tools");
+                }
+
                 if (agent.AllowedTools == null)
                     continue;
 
@@ -375,6 +407,11 @@ namespace LMLocal.Infrastructure.SubAgents
                         errors.Add($"pipeline id '{name}' collides with a built-in tool name");
                     }
 
+                    if (HasMcpPrefix(name))
+                    {
+                        errors.Add($"pipeline id '{name}' starts with '{McpToolNames.Prefix}', which is reserved for MCP tools");
+                    }
+
                     if (allAgentNames.Contains(name))
                     {
                         errors.Add($"pipeline id '{name}' collides with a SubAgent id");
@@ -415,6 +452,11 @@ namespace LMLocal.Infrastructure.SubAgents
             }
 
             return errors;
+        }
+
+        private static bool HasMcpPrefix(string name)
+        {
+            return name != null && name.Trim().StartsWith(McpToolNames.Prefix, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -740,7 +782,30 @@ namespace LMLocal.Infrastructure.SubAgents
                 return new SubAgentsConfig();
             }
 
-            return fileContent.FromJson<SubAgentsConfig>() ?? new SubAgentsConfig();
+            var config = fileContent.FromJson<SubAgentsConfig>() ?? new SubAgentsConfig();
+            NormalizeLegacyToolNames(config);
+            return config;
+        }
+
+        /// <summary>Renamed tools keep working in a subagents.json written with the old name.</summary>
+        private static void NormalizeLegacyToolNames(SubAgentsConfig config)
+        {
+            if (config == null)
+                return;
+
+            LegacyToolNames.NormalizeList(config.SharedTools);
+            if (config.Agents == null)
+                return;
+
+            foreach (var agent in config.Agents)
+            {
+                if (agent == null)
+                    continue;
+
+                LegacyToolNames.NormalizeList(agent.AllowedTools);
+                agent.System = LegacyToolNames.NormalizeText(agent.System);
+                agent.Description = LegacyToolNames.NormalizeText(agent.Description);
+            }
         }
 
         /// <summary>

@@ -10,6 +10,7 @@ using LMLocal.Infrastructure.Syntax;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -26,7 +27,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private const string SolutionDir = @"C:\solution";
 
-        private Mock<IVsDependencies> _vs;
+        private TestWorkspaceContext _workspace;
         private Mock<IPathResolver> _pathResolver;
         private Mock<ISnapshotManager> _snapshot;
         private Mock<IFileSystem> _fileSystem;
@@ -43,9 +44,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             _written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             _snapshots = 0;
 
-            _vs = new Mock<IVsDependencies>();
-            _vs.Setup(v => v.IsSolutionOpen).Returns(true);
-            _vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDir);
 
             // Reported paths fall back to the path of the call, so the tests read the shape the model sent.
             _pathResolver = new Mock<IPathResolver>();
@@ -64,7 +63,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         private InsertFileLines CreateTool() =>
-            new InsertFileLines(_vs.Object, _pathResolver.Object, _snapshot.Object, _fileSystem.Object,
+            new InsertFileLines(_workspace, _pathResolver.Object, _snapshot.Object, _fileSystem.Object,
                 _syntaxFactory.Object, new FakeToolPathResolver(_files.Contains));
 
         private static string Abs(string relative) => Path.Combine(SolutionDir, relative.Replace('/', '\\'));

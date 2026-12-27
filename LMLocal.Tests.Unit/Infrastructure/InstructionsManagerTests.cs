@@ -401,6 +401,20 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(stored.Value<string>("customRoot"), Is.EqualTo("keep"));
         }
 
+        [Test]
+        public async Task LastId_SurvivesSaveAndSelectionChange_AndIsReturned()
+        {
+            var doc = FullDocument();
+            doc["lastId"] = 57;
+
+            var (result, fs) = await UpdateWithFsAsync(doc);
+            var manager = CreateManager(fs);
+            await manager.UpdateSelectedTabAsync("5");
+
+            Assert.That(result.Success, Is.True, result.Error);
+            Assert.That(JObject.Parse(await manager.GetAsync()).Value<int>("lastId"), Is.EqualTo(57));
+        }
+
         // ---------------------------------------------------------------------
         // UpdateSelectedTabAsync
         // ---------------------------------------------------------------------

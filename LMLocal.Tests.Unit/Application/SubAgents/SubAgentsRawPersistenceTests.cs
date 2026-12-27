@@ -77,6 +77,26 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         }
 
         [Test]
+        public async Task UpdateEnabledFlags_KeepsThePromptsAsWritten()
+        {
+            const string prompt = "# 2. TOOL ROUTING (IF -> THEN)\n- IF resolving C# SYMBOL -> CALL `get_symbol_info`.";
+            var (manager, fs, path) = CreateManager();
+            WriteConfig(fs, path, new SubAgentsConfig
+            {
+                Agents = new List<SubAgentDefinition>
+                {
+                    new SubAgentDefinition { Id = "coder", Description = "A", CustomBaseUrl = "http://localhost:1234", Model = "m", Enabled = true, System = prompt }
+                }
+            }.ToJson());
+
+            var errors = await manager.UpdateEnabledFlagsAsync(
+                new List<SubAgentEnabledFlag> { new SubAgentEnabledFlag { Id = "coder", Enabled = false } });
+
+            Assert.That(errors, Is.Empty);
+            Assert.That(ReadFileText(fs, path).FromJson<SubAgentsConfig>().Agents[0].System, Is.EqualTo(prompt));
+        }
+
+        [Test]
         public async Task UpdateEnabledFlags_PreservesRawAgentFields()
         {
             var (manager, fs, path) = CreateManager();

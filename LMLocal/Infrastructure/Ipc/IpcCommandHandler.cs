@@ -31,7 +31,8 @@ internal static class IpcCommandHandler
         { "GetActiveDocument", "get_active_document" },
         { "SearchInFiles", "search_file_content" },
         { "ReadFileLines", "read_file_lines" },
-        { "GetSolutionOverview", "get_solution_overview" },
+        { "GetSolutionOverview", "get_workspace_overview" },
+        { "GetWorkspaceOverview", "get_workspace_overview" },
         { "FindFilesByName", "find_files" },
         { "find_symbol_references", "get_symbol_info" },
         { "ListDirectoryContents", "list_directory" }
@@ -50,6 +51,36 @@ internal static class IpcCommandHandler
             return;
         }
 
+        else if (command.StartsWith("OpenFolder|", StringComparison.OrdinalIgnoreCase))
+        {
+            var folderPath = command.Substring("OpenFolder|".Length).Trim();
+            if (string.IsNullOrWhiteSpace(folderPath))
+            {
+                await writer.WriteLineAsync("{\"error\":\"OpenFolder requires a non-empty path.\"}");
+                return;
+            }
+
+            await package.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+
+            try
+            {
+                if (await package.GetServiceAsync(typeof(SDTE)) is EnvDTE.DTE dte)
+                {
+                    dte.ExecuteCommand("File.OpenFolder", "\"" + folderPath + "\"");
+                    await writer.WriteLineAsync("OK");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn($"IPC: File.OpenFolder failed for '{folderPath}'", ex);
+                await writer.WriteLineAsync(JsonConvert.SerializeObject(new { error = ex.Message }));
+                return;
+            }
+
+            await writer.WriteLineAsync("{\"error\":\"DTE service is unavailable.\"}");
+            return;
+        }
         else if (command.StartsWith("OpenSolution|", StringComparison.OrdinalIgnoreCase))
         {
             var path = command.Substring("OpenSolution|".Length).Trim();
@@ -179,10 +210,10 @@ internal static class IpcCommandHandler
                 // Open the batch here so write tools work through raw IPC (E2E harness)
                 // instead of failing with "Cannot perform snapshot while a batch is not active."
                 var accessLevel = builtInVsToolProvider.GetToolAccessLevel(canonical);
-                bool isFullAccess = accessLevel == ToolAccessLevel.FullAccess;
+                bool recordsSnapshots = accessLevel == ToolAccessLevel.FullAccess || accessLevel == ToolAccessLevel.Execution;
 
                 ISnapshotManager snapshotManager = null;
-                if (isFullAccess)
+                if (recordsSnapshots)
                 {
                     snapshotManager = ServiceConfiguration.GetService<ISnapshotManager>();
                     if (snapshotManager == null)
@@ -200,7 +231,7 @@ internal static class IpcCommandHandler
                     toolSucceeded = true;
 
                     // A 'symbol_names' call has no references to reshape: it is written as is.
-                    if (string.Equals(canonical, "get_symbol_info", StringComparison.OrdinalIgnoreCase) && !(res is GetSymbolInfo.SymbolInfoMultiResponse))
+                    if (string.Equals(canonical, "get_symbol_info", StringComparison.OrdinalIgnoreCase) && !(res is SymbolInfoMultiResponse))
                     {
                         await writer.WriteLineAsync(TransformSymbolInfo(res));
                     }
@@ -211,7 +242,7 @@ internal static class IpcCommandHandler
                 }
                 finally
                 {
-                    if (isFullAccess && snapshotManager != null)
+                    if (recordsSnapshots && snapshotManager != null)
                     {
                         if (toolSucceeded)
                             await snapshotManager.EndBatchAsync(token).ConfigureAwait(false);
@@ -575,7 +606,7 @@ internal static class IpcCommandHandler
     }
 
     /// <summary>
-    /// True when at least one allowed tool of the agent records file snapshots (FullAccess), so the
+    /// True when at least one allowed tool of the agent writes files or runs code that saves them (FullAccess or Execution), so the
     /// subagent run needs an open snapshot batch around its tool calls.
     /// </summary>
     private static bool NeedsSnapshotBatch(IEnumerable<string> allowedTools)
@@ -596,7 +627,8 @@ internal static class IpcCommandHandler
             if (!provider.ToolExists(trimmed))
                 continue;
 
-            if (provider.GetToolAccessLevel(trimmed) == ToolAccessLevel.FullAccess)
+            var level = provider.GetToolAccessLevel(trimmed);
+            if (level == ToolAccessLevel.FullAccess || level == ToolAccessLevel.Execution)
                 return true;
         }
 
@@ -673,7 +705,7 @@ internal static class IpcCommandHandler
 
         // The JSON groups references by file without text: take them from the object.
         var results = new JArray();
-        if (result is GetSymbolInfo.SymbolInfoResponse response && response.References != null)
+        if (result is SymbolInfoResponse response && response.References != null)
         {
             foreach (var r in response.References)
             {

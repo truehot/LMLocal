@@ -22,18 +22,27 @@ namespace LMLocal.Infrastructure.Tooling.Mcp
         public string ToolName => _definition?.Name ?? "unknown";
 
         /// <summary>
+        /// Gets the name the server publishes for this tool, which is the key of its permissions and what the user sees.
+        /// </summary>
+        public string ServerToolName { get; }
+
+        /// <summary>
         /// Creates a new MCP dynamic tool wrapper.
         /// </summary>
         public McpDynamicTool(
             string serverId,
             ToolDefinition definition,
+            string serverToolName,
             Func<Dictionary<string, object>, CancellationToken, Task<object>> executeDelegate)
         {
             if (string.IsNullOrWhiteSpace(serverId))
                 throw new ArgumentException("Server ID cannot be empty", nameof(serverId));
+            if (string.IsNullOrWhiteSpace(serverToolName))
+                throw new ArgumentException("Server tool name cannot be empty", nameof(serverToolName));
 
             _serverId = serverId;
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            ServerToolName = serverToolName;
             _executeDelegate = executeDelegate ?? throw new ArgumentNullException(nameof(executeDelegate));
         }
 

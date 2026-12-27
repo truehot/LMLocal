@@ -216,13 +216,13 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         public async Task SymbolRecorder_CSharpReferences_ExpandAsSearchMarkers()
         {
             var ledger = new SearchLedger();
-            var response = new GetSymbolInfo.SymbolInfoResponse
+            var response = new SymbolInfoResponse
             {
                 Success = true,
-                References = new List<GetSymbolInfo.ReferenceItem>
+                References = new List<ReferenceItem>
                 {
-                    new GetSymbolInfo.ReferenceItem { FilePath = FilePath, LineNumber = 52, LineText = "Task<CompactionOutcome> CompactForcedAsync(...);" },
-                    new GetSymbolInfo.ReferenceItem { FilePath = FilePath, LineNumber = 90, LineText = "return CompactionOutcome.Skipped;" }
+                    new ReferenceItem { FilePath = FilePath, LineNumber = 52, LineText = "Task<CompactionOutcome> CompactForcedAsync(...);" },
+                    new ReferenceItem { FilePath = FilePath, LineNumber = 90, LineText = "return CompactionOutcome.Skipped;" }
                 }
             };
 
@@ -265,10 +265,10 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         {
             var ledger = new SearchLedger();
 
-            Assert.That(SymbolReferenceRecorder.TryRecord(ledger, new GetSymbolInfo.SymbolInfoResponse { Success = false, References = new List<GetSymbolInfo.ReferenceItem> { new GetSymbolInfo.ReferenceItem { FilePath = "a.cs", LineNumber = 1, LineText = "x" } } }), Is.EqualTo(0));
+            Assert.That(SymbolReferenceRecorder.TryRecord(ledger, new SymbolInfoResponse { Success = false, References = new List<ReferenceItem> { new ReferenceItem { FilePath = "a.cs", LineNumber = 1, LineText = "x" } } }), Is.EqualTo(0));
             Assert.That(SymbolReferenceRecorder.TryRecord(ledger, new SearchResultsResponse { Success = true }), Is.EqualTo(0));
             Assert.That(SymbolReferenceRecorder.TryRecord(ledger, "Error: boom"), Is.EqualTo(0));
-            Assert.That(SymbolReferenceRecorder.TryRecord(null, new GetSymbolInfo.SymbolInfoResponse { Success = true }), Is.EqualTo(0));
+            Assert.That(SymbolReferenceRecorder.TryRecord(null, new SymbolInfoResponse { Success = true }), Is.EqualTo(0));
             Assert.That(ledger.Count, Is.EqualTo(0));
         }
 
@@ -616,16 +616,16 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
         {
             const string absolutePath = @"C:\sol\src\HistoryCompactor.cs";
             var ledger = new SearchLedger();
-            SymbolReferenceRecorder.TryRecord(ledger, new GetSymbolInfo.SymbolInfoResponse
+            SymbolReferenceRecorder.TryRecord(ledger, new SymbolInfoResponse
             {
                 Success = true,
-                Definitions = new List<GetSymbolInfo.DefinitionItem>
+                Definitions = new List<DefinitionItem>
                 {
-                    new GetSymbolInfo.DefinitionItem { FilePath = FilePath, AbsolutePath = absolutePath, Line = 2, LineText = "definition" }
+                    new DefinitionItem { FilePath = FilePath, AbsolutePath = absolutePath, Line = 2, LineText = "definition" }
                 },
-                References = new List<GetSymbolInfo.ReferenceItem>
+                References = new List<ReferenceItem>
                 {
-                    new GetSymbolInfo.ReferenceItem { FilePath = FilePath, AbsolutePath = absolutePath, LineNumber = 4, LineText = "reference" }
+                    new ReferenceItem { FilePath = FilePath, AbsolutePath = absolutePath, LineNumber = 4, LineText = "reference" }
                 }
             });
 

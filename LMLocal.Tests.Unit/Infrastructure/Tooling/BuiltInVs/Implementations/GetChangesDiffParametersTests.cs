@@ -5,6 +5,7 @@ using LMLocal.Application.Changes.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -17,10 +18,9 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private static GetChangesDiff CreateTool(bool solutionOpen)
         {
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(d => d.IsSolutionOpen).Returns(solutionOpen);
-
-            return new GetChangesDiff(vs.Object, new Mock<IPathResolver>().Object, new Mock<IChangesReader>().Object);
+            return new GetChangesDiff(
+                solutionOpen ? TestWorkspaceContext.ForSolution(@"C:\sol") : TestWorkspaceContext.Closed,
+                new Mock<IPathResolver>().Object, new Mock<IChangesReader>().Object);
         }
 
         [Test]
@@ -30,7 +30,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 .ExecuteAsync(new Dictionary<string, object> { ["include_diff"] = "true" });
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.ErrorMessage, Is.EqualTo("No solution is currently open."));
+            Assert.That(result.ErrorMessage, Is.EqualTo(WorkspaceMessages.NothingOpen));
         }
 
         [Test]
@@ -47,10 +47,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [TestCase("{\"a\":\"b.cs\"}")]
         public async Task ExecuteAsync_FilesAsObject_IsRejectedWithoutReadingChanges(string files)
         {
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(d => d.IsSolutionOpen).Returns(true);
             var reader = new Mock<IChangesReader>(MockBehavior.Strict);
-            var tool = new GetChangesDiff(vs.Object, new Mock<IPathResolver>().Object, reader.Object);
+            var tool = new GetChangesDiff(TestWorkspaceContext.ForSolution(@"C:\sol"), new Mock<IPathResolver>().Object, reader.Object);
 
             var result = (ChangesResult)await tool.ExecuteAsync(new Dictionary<string, object> { ["files"] = JToken.Parse(files) });
 
@@ -66,7 +64,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
                 var result = (ChangesResult)await CreateTool(solutionOpen: false)
                     .ExecuteAsync(new Dictionary<string, object> { ["files"] = value });
 
-                Assert.That(result.ErrorMessage, Is.EqualTo("No solution is currently open."), value == null ? "null" : ((JValue)value).Type.ToString());
+                Assert.That(result.ErrorMessage, Is.EqualTo(WorkspaceMessages.NothingOpen), value == null ? "null" : ((JValue)value).Type.ToString());
             }
         }
 

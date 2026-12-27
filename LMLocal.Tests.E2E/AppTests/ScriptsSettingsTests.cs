@@ -148,6 +148,184 @@ public class ScriptsSettingsTests : AppTestBase
 
     [Test]
     [Category("ScriptsSettings")]
+    public async Task ModelFields_AreShownSavedAndShownAgain()
+    {
+        await StartAsync(Config(
+            modelCalls: true,
+            model: "{ ProviderType: 'lmstudio', BaseUrl: 'http://localhost:1234', ApiKey: 'sk-script', Headers: { 'X-Title': 'scripts' }, ModelId: 'gemma4' }",
+            toolAccess: "read",
+            maxCalls: 25));
+
+        var dialog = await OpenDialogAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-container")).ToBeVisibleAsync(new() { Timeout = 2000 });
+        await Expect(dialog.Locator("#scripts-dialog-model-provider-type")).ToHaveValueAsync("lmstudio");
+        await Expect(dialog.Locator("#scripts-dialog-model-base-url")).ToHaveValueAsync("http://localhost:1234");
+        await Expect(dialog.Locator("#scripts-dialog-model-api-key")).ToHaveValueAsync("sk-script");
+        await Expect(dialog.Locator("#scripts-dialog-model-headers")).ToHaveValueAsync("X-Title: scripts");
+        await Expect(dialog.Locator("#scripts-dialog-model-id")).ToHaveValueAsync("gemma4");
+        await Expect(dialog.Locator("#scripts-dialog-model-tool-access")).ToHaveValueAsync("read");
+        await Expect(dialog.Locator("#scripts-dialog-model-max-calls")).ToHaveValueAsync("25");
+
+        await dialog.Locator("#scripts-dialog-model-id").FillAsync("gemma5");
+        await dialog.Locator("#scripts-dialog-model-tool-access").SelectOptionAsync("none");
+        await dialog.Locator("#scripts-dialog-confirm").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<bool>("() => window.__scriptsSaved?.EnableModelCalls === true"), Is.True);
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.ModelId ?? null"), Is.EqualTo("gemma5"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.ProviderType ?? null"), Is.EqualTo("lmstudio"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.Headers?.['X-Title'] ?? null"), Is.EqualTo("scripts"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.ModelToolAccess ?? null"), Is.EqualTo("none"));
+            Assert.That(await Page.EvaluateAsync<int>("() => window.__scriptsSaved?.MaxModelCalls ?? 0"), Is.EqualTo(25));
+        }
+    }
+
+    [Test]
+    [Category("ScriptsSettings")]
+    public async Task ModelFields_AreHiddenWhileModelCallsAreOff()
+    {
+        await StartAsync(Config(modelCalls: false));
+
+        var dialog = await OpenDialogAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-container")).ToBeHiddenAsync();
+
+        await dialog.Locator("label.checkbox-container:has(#scripts-dialog-model-calls-checkbox)").ClickAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-container")).ToBeVisibleAsync(new() { Timeout = 2000 });
+    }
+
+    [Test]
+    [Category("ScriptsSettings")]
+    public async Task FillFromProfile_PutsTheProfileIntoTheFields_AndTheEditIsSaved()
+    {
+        await StartAsync(Config(
+            modelCalls: true,
+            model: "{ ProviderType: '', BaseUrl: '', ApiKey: '', Headers: null, ModelId: '' }"));
+
+        await Page.EvaluateAsync(@"() => {
+            window.__providersOverride = {
+                GetProvidersAsync: async () => JSON.stringify({
+                    defaultProviders: [ { id: 7, providerType: 'lmstudio', providerName: 'Local', customBaseUrl: 'http://localhost:1234', customApiKey: 'sk-profile', headers: { 'X-Title': 'profile' } } ],
+                    providers: [],
+                    providerTypes: [ { key: 'lmstudio', displayName: 'LM Studio' } ]
+                }),
+                UpdateProvidersAsync: async () => true
+            };
+        }");
+
+        var dialog = await OpenDialogAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-container")).ToBeVisibleAsync(new() { Timeout = 2000 });
+        await Expect(dialog.Locator("#scripts-dialog-model-fill-btn")).ToBeEnabledAsync(new() { Timeout = 2000 });
+
+        await dialog.Locator("#scripts-dialog-model-fill-btn").ClickAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-provider-type")).ToHaveValueAsync("lmstudio");
+        await Expect(dialog.Locator("#scripts-dialog-model-base-url")).ToHaveValueAsync("http://localhost:1234");
+        await Expect(dialog.Locator("#scripts-dialog-model-api-key")).ToHaveValueAsync("sk-profile");
+        await Expect(dialog.Locator("#scripts-dialog-model-headers")).ToHaveValueAsync("X-Title: profile");
+
+        await dialog.Locator("#scripts-dialog-model-base-url").FillAsync("http://localhost:5678");
+        await dialog.Locator("#scripts-dialog-model-id").FillAsync("gemma4");
+        await dialog.Locator("#scripts-dialog-confirm").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.BaseUrl ?? null"), Is.EqualTo("http://localhost:5678"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.ApiKey ?? null"), Is.EqualTo("sk-profile"));
+            Assert.That(await Page.EvaluateAsync<string?>("() => window.__scriptsSaved?.Model?.ModelId ?? null"), Is.EqualTo("gemma4"));
+        }
+    }
+
+    [Test]
+    [Category("ScriptsSettings")]
+    public async Task FillFromProfile_ProfilesWithTheSameId_TakesTheChosenOne()
+    {
+        await StartAsync(Config(modelCalls: true));
+
+        await Page.EvaluateAsync(@"() => {
+            window.__providersOverride = {
+                GetProvidersAsync: async () => JSON.stringify({
+                    defaultProviders: [ { id: 1, providerType: 'lmstudio', providerName: 'Built-in', customBaseUrl: 'http://localhost:1234', customApiKey: 'sk-built-in' } ],
+                    providers: [ { id: 1, providerType: 'ollama', providerName: 'Own', customBaseUrl: 'http://localhost:11434', customApiKey: 'sk-own' } ],
+                    providerTypes: []
+                }),
+                UpdateProvidersAsync: async () => true
+            };
+        }");
+
+        var dialog = await OpenDialogAsync();
+        await Expect(dialog.Locator("#scripts-dialog-model-fill-btn")).ToBeEnabledAsync(new() { Timeout = 2000 });
+
+        await dialog.Locator("#scripts-dialog-model-profile").SelectOptionAsync(new SelectOptionValue { Index = 1 });
+        await dialog.Locator("#scripts-dialog-model-fill-btn").ClickAsync();
+
+        await Expect(dialog.Locator("#scripts-dialog-model-provider-type")).ToHaveValueAsync("ollama");
+        await Expect(dialog.Locator("#scripts-dialog-model-base-url")).ToHaveValueAsync("http://localhost:11434");
+        await Expect(dialog.Locator("#scripts-dialog-model-api-key")).ToHaveValueAsync("sk-own");
+    }
+
+    [TestCase("", "first-model", "first-model")]
+    [TestCase("second-model", "second-model", "second-model")]
+    [TestCase("own-model", "own-model", "")]
+    [Category("ScriptsSettings")]
+    public async Task LoadModels_FieldAndListShowTheSameModel(string stored, string expectedField, string expectedList)
+    {
+        await StartAsync(Config(
+            modelCalls: true,
+            model: $"{{ ProviderType: 'lmstudio', BaseUrl: 'http://localhost:1234', ApiKey: '', Headers: null, ModelId: '{stored}' }}"));
+        await Page.EvaluateAsync(@"() => {
+            window.__scriptsOverride.ListModelsAsync = async () => JSON.stringify({ models: [ { id: 'first-model' }, { id: 'second-model' } ] });
+        }");
+
+        var dialog = await OpenDialogAsync();
+        await dialog.Locator("#scripts-dialog-model-load-btn").ClickAsync();
+        var list = dialog.Locator("#scripts-dialog-model-select");
+        await Expect(list).ToBeVisibleAsync(new() { Timeout = 2000 });
+
+        await Expect(dialog.Locator("#scripts-dialog-model-id")).ToHaveValueAsync(expectedField);
+        await Expect(list).ToHaveValueAsync(expectedList);
+
+        await list.SelectOptionAsync("first-model");
+        await Expect(dialog.Locator("#scripts-dialog-model-id")).ToHaveValueAsync("first-model");
+    }
+
+    [Test]
+    [Category("ScriptsSettings")]
+    public async Task LoadModels_AnswerAfterTheDialogWasClosed_IsDroppedAndTheButtonWorksAgain()
+    {
+        await StartAsync(Config(
+            modelCalls: true,
+            model: "{ ProviderType: 'lmstudio', BaseUrl: 'http://localhost:1234', ApiKey: '', Headers: null, ModelId: 'gemma4' }"));
+        await Page.EvaluateAsync(@"() => {
+            window.__scriptsOverride.ListModelsAsync = () => new Promise(resolve => {
+                window.__answerModels = () => resolve(JSON.stringify({ models: [ { id: 'late-model', name: 'late-model' } ] }));
+            });
+        }");
+
+        var dialog = await OpenDialogAsync();
+        var button = dialog.Locator("#scripts-dialog-model-load-btn");
+        await button.ClickAsync();
+        await Expect(button).ToBeDisabledAsync(new() { Timeout = 2000 });
+        await dialog.Locator("#scripts-dialog-cancel").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        dialog = await OpenDialogAsync();
+        await Expect(button).ToBeEnabledAsync(new() { Timeout = 2000 });
+        await Expect(button).ToHaveTextAsync("Load models");
+
+        await Page.EvaluateAsync("async () => { window.__answerModels(); await new Promise(resolve => setTimeout(resolve, 50)); }");
+        await Expect(dialog.Locator("#scripts-dialog-model-select")).ToBeHiddenAsync();
+        await Expect(dialog.Locator("#scripts-dialog-model-select option")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    [Category("ScriptsSettings")]
     public async Task Save_WhenTheIsolationFails_KeepsTheDialogOpenWithTheReason()
     {
         await StartAsync(Config(), saveResult: $"{{ Success: true, Sandbox: {FailedSandbox} }}");
@@ -437,12 +615,12 @@ public class ScriptsSettingsTests : AppTestBase
     {
         await StartAsync(
             Config(folder: "Script"),
-            listResult: "{ State: 'error', Error: 'The saved scripts folder is outside the solution folder.' }");
+            listResult: "{ State: 'error', Error: 'The saved scripts folder is outside the workspace root.' }");
 
         var dialog = await OpenDialogAsync();
         await dialog.Locator("#scripts-dialog-scripts-btn").ClickAsync();
 
-        await Expect(dialog.Locator("#scripts-dialog-scripts-list")).ToContainTextAsync("outside the solution folder", new() { Timeout = 3000 });
+        await Expect(dialog.Locator("#scripts-dialog-scripts-list")).ToContainTextAsync("outside the workspace root", new() { Timeout = 3000 });
     }
 
     [Test]
@@ -634,10 +812,13 @@ public class ScriptsSettingsTests : AppTestBase
         await Expect(dialog.Locator("#scripts-dialog-scripts-list")).ToContainTextAsync("count.cs");
     }
 
-    private static string Config(bool enabled = true, string approvalMode = "ask", string folder = "", string sandbox = ReadySandbox)
+    private static string Config(bool enabled = true, string approvalMode = "ask", string folder = "", string sandbox = ReadySandbox,
+        bool modelCalls = false, string? model = null, string toolAccess = "none", int maxCalls = 1000)
     {
+        string modelValue = model ?? "{ ProviderType: '', BaseUrl: '', ApiKey: '', Headers: null, ModelId: '' }";
         return $"{{ EnableScripts: {(enabled ? "true" : "false")}, ApprovalMode: '{approvalMode}', ScriptFolder: '{folder}', " +
-               $"ReadFolders: '', TimeoutSeconds: 60, MemoryLimitMb: 512, Sandbox: {sandbox} }}";
+               $"ReadFolders: '', TimeoutSeconds: 60, MemoryLimitMb: 512, Sandbox: {sandbox}, " +
+               $"EnableModelCalls: {(modelCalls ? "true" : "false")}, Model: {modelValue}, ModelToolAccess: '{toolAccess}', MaxModelCalls: {maxCalls} }}";
     }
 
     /// <summary>

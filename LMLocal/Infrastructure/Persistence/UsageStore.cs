@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
+using LMLocal.Core.Models;
 using LMLocal.Core.Models.Usage;
 using LMLocal.Infrastructure.Time;
 
@@ -43,26 +44,23 @@ namespace LMLocal.Infrastructure.Persistence
         private readonly IFileLockManager _fileLockManager;
         private readonly string _usageDirectory;
         private readonly string _appVersion;
-        private readonly Func<string> _solutionDirectory;
-        private readonly Func<string> _solutionFile;
+        private readonly Func<WorkspaceInfo> _workspace;
         private readonly ITimeProvider _timeProvider;
 
         /// <summary>
-        /// Store bound to the configured app data folder. <paramref name="solutionDirectory"/> and <paramref name="solutionFile"/> return the solution open at the moment a record is written, which the record then keeps as its label.
+        /// Store bound to the configured app data folder. <paramref name="workspace"/> returns the workspace open at the moment a record is written, which the record then keeps as its label.
         /// </summary>
         public UsageStore(
             ISettingsManager settingsManager,
             IFileSystem fileSystem,
             IFileLockManager fileLockManager,
-            Func<string> solutionDirectory,
-            Func<string> solutionFile = null,
+            Func<WorkspaceInfo> workspace,
             ITimeProvider timeProvider = null)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _fileLockManager = fileLockManager ?? throw new ArgumentNullException(nameof(fileLockManager));
-            _solutionDirectory = solutionDirectory ?? throw new ArgumentNullException(nameof(solutionDirectory));
-            _solutionFile = solutionFile;
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _timeProvider = timeProvider ?? new SystemTimeProvider();
 
             _usageDirectory = Path.Combine(
@@ -100,11 +98,16 @@ namespace LMLocal.Infrastructure.Persistence
                 if (string.IsNullOrWhiteSpace(record.AppVersion))
                     record.AppVersion = _appVersion;
 
-                if (string.IsNullOrWhiteSpace(record.SolutionDir))
-                    record.SolutionDir = CurrentSolutionDirectory();
+                if (string.IsNullOrWhiteSpace(record.SolutionDir) || string.IsNullOrWhiteSpace(record.SolutionFile))
+                {
+                    var workspace = CurrentWorkspace();
 
-                if (string.IsNullOrWhiteSpace(record.SolutionFile))
-                    record.SolutionFile = CurrentSolutionFile();
+                    if (string.IsNullOrWhiteSpace(record.SolutionDir))
+                        record.SolutionDir = BlankToNull(workspace?.RootDirectory);
+
+                    if (string.IsNullOrWhiteSpace(record.SolutionFile))
+                        record.SolutionFile = BlankToNull(workspace?.SolutionFile);
+                }
 
                 string filePath = Path.Combine(_usageDirectory, UsageRecordSerializer.BuildFileName(record.Timestamp));
                 byte[] data = Encoding.UTF8.GetBytes(UsageRecordSerializer.BuildLine(record));
@@ -137,35 +140,25 @@ namespace LMLocal.Infrastructure.Persistence
         }
 
         /// <summary>
-        /// Folder of the solution open at write time, or null when none is open. The folder is only a label on the record,
+        /// Workspace open at write time, or null when none is open. The folder and file are only labels on the record,
         /// so a provider that fails costs the label and nothing else.
         /// </summary>
-        private string CurrentSolutionDirectory()
-        {
-            return ReadSolution(_solutionDirectory, "folder");
-        }
-
-        /// <summary>
-        /// File of the solution open at write time, or null when none is open; same label rule as the folder.
-        /// </summary>
-        private string CurrentSolutionFile()
-        {
-            return ReadSolution(_solutionFile, "file");
-        }
-
-        private static string ReadSolution(Func<string> provider, string part)
+        private WorkspaceInfo CurrentWorkspace()
         {
             try
             {
-                string value = provider?.Invoke();
-
-                return string.IsNullOrWhiteSpace(value) ? null : value;
+                return _workspace?.Invoke();
             }
             catch (Exception ex)
             {
-                InternalLogger.Warn($"UsageStore: failed to read the solution {part}", ex);
+                InternalLogger.Warn("UsageStore: failed to read the open solution", ex);
                 return null;
             }
+        }
+
+        private static string BlankToNull(string value)
+        {
+            return string.IsNullOrWhiteSpace(value) ? null : value;
         }
 
         public async Task<IReadOnlyList<UsageRecord>> ReadAsync(DateTime fromUtc, CancellationToken cancellationToken = default)

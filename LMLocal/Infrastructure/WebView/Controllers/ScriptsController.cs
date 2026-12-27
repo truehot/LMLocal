@@ -4,8 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
+using LMLocal.Application.ModelsList;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
+using LMLocal.Infrastructure.LlmApi.Responses;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.Scripts;
@@ -27,6 +30,9 @@ namespace LMLocal.Infrastructure.WebView.Controllers
 
         Task<string> CheckSandboxAsync();
         Task<string> ResetSandboxAsync();
+
+        /// <summary>Lists the models of the connection typed in the dialog: no chat fallback and no headers of another profile.</summary>
+        Task<string> ListModelsAsync(string json);
     }
 
     [System.Runtime.InteropServices.ComVisible(true)]
@@ -34,8 +40,11 @@ namespace LMLocal.Infrastructure.WebView.Controllers
     {
         private readonly IScriptsConfigManager _config;
         private readonly IScriptSandbox _sandbox;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IFolderPicker _folderPicker;
+        private readonly IModelsListService _modelsListService;
+        private readonly TimeSpan _modelListTimeout;
+        private static readonly TimeSpan DefaultModelListTimeout = TimeSpan.FromSeconds(30);
         private const string StateOff = "off";
         private const string StateSolutionRequired = "solution-required";
         private const string StateMissing = "missing";
@@ -43,12 +52,14 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         private const string StateOk = "ok";
         private const string StateError = "error";
 
-        internal ScriptsController(IScriptsConfigManager config, IScriptSandbox sandbox, IVsDependencies vsDependencies, IFolderPicker folderPicker)
+        internal ScriptsController(IScriptsConfigManager config, IScriptSandbox sandbox, IWorkspaceContext workspace, IFolderPicker folderPicker, IModelsListService modelsListService, TimeSpan? modelListTimeout = null)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _sandbox = sandbox ?? throw new ArgumentNullException(nameof(sandbox));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _folderPicker = folderPicker ?? throw new ArgumentNullException(nameof(folderPicker));
+            _modelsListService = modelsListService ?? throw new ArgumentNullException(nameof(modelsListService));
+            _modelListTimeout = modelListTimeout ?? DefaultModelListTimeout;
         }
 
         public async Task<string> GetScriptsConfigAsync()
@@ -77,6 +88,10 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 if (parseError != null)
                     return JsonConvert.SerializeObject(new DialogResult { Error = parseError, Sandbox = DescribeSandbox() });
 
+                string modelError = ValidateModel(state.EnableModelCalls, state.Model);
+                if (modelError != null)
+                    return JsonConvert.SerializeObject(new DialogResult { Error = modelError, Sandbox = DescribeSandbox() });
+
                 var config = new ScriptsConfigFile
                 {
                     EnableScripts = state.EnableScripts,
@@ -84,7 +99,11 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                     ScriptFolder = state.ScriptFolder,
                     ReadFolders = folders,
                     TimeoutSeconds = state.TimeoutSeconds,
-                    MemoryLimitMb = state.MemoryLimitMb
+                    MemoryLimitMb = state.MemoryLimitMb,
+                    EnableModelCalls = state.EnableModelCalls,
+                    Model = ToModelConfig(state.Model),
+                    ModelToolAccess = ScriptsModelToolAccess.Normalize(state.ModelToolAccess),
+                    MaxModelCalls = state.MaxModelCalls
                 };
 
                 await _config.UpdateAsync(config).ConfigureAwait(false);
@@ -124,7 +143,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
         {
             try
             {
-                string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+                var workspace = _workspace.Current;
+                string solutionDirectory = workspace.IsOpen ? workspace.RootDirectory : null;
                 string folder = configuredFolder;
                 if (folder == null)
                 {
@@ -231,7 +251,8 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             if (folder.Length == 0 || string.Equals(folder, ScriptsFolderPresets.Auto, StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+            var workspace = _workspace.Current;
+            string solutionDirectory = workspace.IsOpen ? workspace.RootDirectory : null;
             string target = ScriptLibrary.ResolveFolder(folder, solutionDirectory, out string resolveError);
 
             if (target == null)
@@ -260,8 +281,113 @@ namespace LMLocal.Infrastructure.WebView.Controllers
                 ReadFolders = FormatReadFolders(config.ReadFolders),
                 TimeoutSeconds = config.TimeoutSeconds,
                 MemoryLimitMb = config.MemoryLimitMb,
+                EnableModelCalls = config.EnableModelCalls,
+                Model = ToDialogModel(config.Model),
+                ModelToolAccess = ScriptsModelToolAccess.Normalize(config.ModelToolAccess),
+                MaxModelCalls = config.MaxModelCalls,
                 Sandbox = DescribeSandbox()
             };
+        }
+
+        /// <summary>Models of the connection typed in the dialog; no chat key, chat address or other profile's headers take part.</summary>
+        public async Task<string> ListModelsAsync(string json)
+        {
+            try
+            {
+                ModelListRequest request = JsonConvert.DeserializeObject<ModelListRequest>(json ?? "{}") ?? new ModelListRequest();
+
+                if (string.IsNullOrWhiteSpace(request.ProviderType))
+                    return JsonConvert.SerializeObject(new UnifiedListModelsResponse { Error = "Choose the provider type of the script model." });
+
+                if (string.IsNullOrWhiteSpace(request.BaseUrl))
+                    return JsonConvert.SerializeObject(new UnifiedListModelsResponse { Error = "Enter the address of the script model." });
+
+                using (var timeout = new CancellationTokenSource(_modelListTimeout))
+                {
+                    UnifiedListModelsResponse response = await _modelsListService.ListModelsForProviderAsync(
+                        request.ProviderType.Trim(),
+                        request.BaseUrl.Trim(),
+                        request.ApiKey ?? string.Empty,
+                        timeout.Token,
+                        CleanHeaders(request.Headers),
+                        useChatConnection: false).ConfigureAwait(false);
+
+                    return JsonConvert.SerializeObject(response ?? new UnifiedListModelsResponse { Error = "No answer from the provider." });
+                }
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Warn("ListModelsAsync failed", ex);
+                return JsonConvert.SerializeObject(new UnifiedListModelsResponse { Error = ex.Message });
+            }
+        }
+
+        /// <summary>A call that turns model calls on needs a provider type, an address and a model, so a script never falls back to the chat connection.</summary>
+        private static string ValidateModel(bool enabled, DialogModel model)
+        {
+            if (!enabled)
+                return null;
+
+            if (model == null || string.IsNullOrWhiteSpace(model.ProviderType))
+                return "Choose the provider type of the script model.";
+
+            if (string.IsNullOrWhiteSpace(model.BaseUrl))
+                return "Enter the address of the script model.";
+
+            if (string.IsNullOrWhiteSpace(model.ModelId))
+                return "Choose the model scripts call.";
+
+            return null;
+        }
+
+        private static ScriptsModelConfig ToModelConfig(DialogModel model)
+        {
+            if (model == null)
+                return null;
+
+            return new ScriptsModelConfig
+            {
+                ProviderType = (model.ProviderType ?? string.Empty).Trim(),
+                BaseUrl = (model.BaseUrl ?? string.Empty).Trim(),
+                ApiKey = model.ApiKey ?? string.Empty,
+                Headers = CleanHeaders(model.Headers),
+                ModelId = (model.ModelId ?? string.Empty).Trim()
+            };
+        }
+
+        private static DialogModel ToDialogModel(ScriptsModelConfig model)
+        {
+            if (model == null)
+                return new DialogModel();
+
+            return new DialogModel
+            {
+                ProviderType = model.ProviderType,
+                BaseUrl = model.BaseUrl,
+                ApiKey = model.ApiKey,
+                Headers = CleanHeaders(model.Headers),
+                ModelId = model.ModelId
+            };
+        }
+
+        /// <summary>Headers with a name and a value only; null when there are none, so an empty set is never sent or stored.</summary>
+        private static Dictionary<string, string> CleanHeaders(Dictionary<string, string> headers)
+        {
+            var cleaned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (headers != null)
+            {
+                foreach (KeyValuePair<string, string> header in headers)
+                {
+                    string name = (header.Key ?? string.Empty).Trim();
+                    if (name.Length == 0)
+                        continue;
+
+                    cleaned[name] = (header.Value ?? string.Empty).Trim();
+                }
+            }
+
+            return cleaned.Count == 0 ? null : cleaned;
         }
 
         private SandboxView DescribeSandbox()
@@ -459,7 +585,30 @@ namespace LMLocal.Infrastructure.WebView.Controllers
             public string ReadFolders { get; set; }
             public int TimeoutSeconds { get; set; }
             public int MemoryLimitMb { get; set; }
+            public bool EnableModelCalls { get; set; }
+            public DialogModel Model { get; set; }
+            public string ModelToolAccess { get; set; }
+            public int MaxModelCalls { get; set; }
             public SandboxView Sandbox { get; set; }
+        }
+
+        /// <summary>Connection of the script model as the dialog shows it.</summary>
+        private sealed class DialogModel
+        {
+            public string ProviderType { get; set; }
+            public string BaseUrl { get; set; }
+            public string ApiKey { get; set; }
+            public Dictionary<string, string> Headers { get; set; }
+            public string ModelId { get; set; }
+        }
+
+        /// <summary>Fields of the connection the dialog asks the models of.</summary>
+        private sealed class ModelListRequest
+        {
+            public string ProviderType { get; set; }
+            public string BaseUrl { get; set; }
+            public string ApiKey { get; set; }
+            public Dictionary<string, string> Headers { get; set; }
         }
 
         private sealed class SandboxView

@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using NUnit.Framework;
@@ -66,6 +69,20 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
                 Assert.That(startInfo.Arguments, Does.StartWith("-I "));
                 Assert.That(startInfo.Arguments, Does.Contain("\"import sys"));
                 Assert.That(startInfo.Arguments, Does.EndWith("print(1)\""));
+            }
+        }
+
+        [Test]
+        public async Task RunExecutableAsync_MissingWorkingDirectory_DoesNotStartInAnotherFolder()
+        {
+            using (var folder = new TempFolder())
+            {
+                ToolProcessResult result = await new ToolProcessRunner().RunExecutableAsync(
+                    ComSpec(), new[] { "/c", "cd" }, Path.Combine(folder.Path, "missing"), TimeSpan.FromSeconds(10), CancellationToken.None);
+
+                Assert.That(result.ExitCode, Is.EqualTo(-1));
+                Assert.That(result.StdOut, Is.Empty);
+                Assert.That(result.StdErr, Does.StartWith("Failed to start"));
             }
         }
 
@@ -181,6 +198,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common.Python
 
             var alreadyPresent = ToolProcessRunner.MergeArguments(null, new[] { "-I", "-B", "-X", "utf8", "-c", "pass" });
             Assert.That(alreadyPresent, Is.EqualTo(new[] { "-I", "-B", "-X", "utf8", "-c", "pass" }));
+        }
+
+        [Test]
+        public async Task RunExecutableAsync_PassesEnvironmentVariablesToTheProcess()
+        {
+            var runner = new ToolProcessRunner();
+            var variables = new Dictionary<string, string> { { "LMLOCAL_TEST_VARIABLE", "hello-env" } };
+
+            ToolProcessResult result = await runner.RunExecutableAsync(
+                ComSpec(), new[] { "/c", "echo %LMLOCAL_TEST_VARIABLE%" }, Path.GetTempPath(), TimeSpan.FromSeconds(20), CancellationToken.None, ToolProcessRunner.DefaultMaxOutputChars, variables);
+
+            Assert.That(result.ExitCode, Is.EqualTo(0));
+            Assert.That(result.StdOut, Does.Contain("hello-env"));
         }
 
         [Test]

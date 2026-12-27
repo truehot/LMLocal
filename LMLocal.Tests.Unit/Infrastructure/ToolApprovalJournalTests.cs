@@ -111,6 +111,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
         [TestCase(ToolApprovalJournals.Mcp, "202611_mcp-approvals.jsonl")]
         [TestCase(ToolApprovalJournals.Script, "202611_script-approvals.jsonl")]
+        [TestCase(ToolApprovalJournals.Command, "202611_command-approvals.jsonl")]
         [TestCase(null, "202611_mcp-approvals.jsonl")]
         public void FileName_FollowsTheJournalOfTheEntry(string journal, string expected)
         {
@@ -177,6 +178,16 @@ namespace LMLocal.Tests.Unit.Infrastructure
             await journal.AppendAsync(Entry(new DateTime(2026, 11, 29, 14, 3, 12, DateTimeKind.Utc)));
 
             Assert.That((string)ParseLine(Lines().Single())["solution_dir"], Is.EqualTo(@"D:\Work\lmlocal"));
+        }
+
+        [Test]
+        public async Task Append_DateLikeTextOfTheArguments_StaysAsItIs()
+        {
+            await _journal.AppendAsync(Entry(new DateTime(2026, 11, 29, 14, 3, 12, DateTimeKind.Utc), argumentsJson: "{\"since\":\"2025-11-25T10:00:00+05:00\"}"));
+
+            string line = Lines().Single();
+            Assert.That(line, Does.Contain("\"2025-11-25T10:00:00+05:00\""), "a string shaped like a date is not moved to another time zone");
+            Assert.That((string)ParseLine(line)["args"]["since"], Is.EqualTo("2025-11-25T10:00:00+05:00"));
         }
 
         [Test]

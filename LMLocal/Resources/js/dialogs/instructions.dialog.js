@@ -58,6 +58,7 @@ export class InstructionsDialog {
         this._defaultIds = new Set();    // ids of built-in tabs (read-only names, not deletable)
         this._defaults = new Map();      // shipped values of built-in tabs, used by "Reset to default"
         this._activeId = null;
+        this._lastId = 0;                // highest tab id ever given out: models may still refer to removed tabs
 
         this._abortController = null;
         this._dialog = null;
@@ -163,6 +164,7 @@ export class InstructionsDialog {
             ...defaults.map(d => byId.get(d.id)),
             ...userTabs
         ];
+        this._lastId = this._tabs.reduce((max, t) => Math.max(max, Number(t.id) || 0), Number(saved.lastId) || 0);
 
         const requestedActive = saved.selectedTabId !== undefined && saved.selectedTabId !== null
             ? String(saved.selectedTabId)
@@ -192,7 +194,8 @@ export class InstructionsDialog {
                     temperature: optionalValue(t.temperature),
                     prompt: optionalValue(t.prompt)
                 })),
-                selectedTabId: document.selectedTabId
+                selectedTabId: document.selectedTabId,
+                lastId: document.lastId
             };
         } catch (error) {
             console.warn('Failed to load saved instructions:', error);
@@ -442,13 +445,10 @@ export class InstructionsDialog {
         const userTabCount = this._tabs.filter(t => !this._defaultIds.has(t.id)).length;
         if (userTabCount >= MAX_USER_TABS) return;
 
-        const maxId = this._tabs.reduce((acc, t) => {
-            const n = Number(t.id);
-            return Number.isNaN(n) ? acc : Math.max(acc, n);
-        }, 0);
+        this._lastId = Math.max(USER_TAB_ID_START, this._lastId + 1);
 
         const tab = {
-            id: String(Math.max(USER_TAB_ID_START, maxId + 1)),
+            id: String(this._lastId),
             displayName: NEW_TAB_NAME,
             enabled: true,
             temperature: DEFAULT_TEMPERATURE,
@@ -501,6 +501,7 @@ export class InstructionsDialog {
 
         return {
             selectedTabId: this._activeId !== null ? Number(this._activeId) : undefined,
+            lastId: this._lastId,
             tabs: this._tabs.map(t => ({
                 id: Number(t.id),
                 displayName: t.displayName,

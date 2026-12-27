@@ -1,3 +1,4 @@
+using LMLocal.Infrastructure.VisualStudio;
 using System.Collections.Generic;
 using System.Linq;
 using LMLocal.Application.Abstractions.Ports;
@@ -9,6 +10,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting;
 using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -38,7 +40,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void FormatDocument_PositionalOrderIsUnchanged()
         {
             var tool = new FormatDocument(
-                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(), Mock.Of<IFileSystem>());
+                Mock.Of<IVsDependencies>(), TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(), Mock.Of<IFileSystem>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "organize_usings", "file_paths" }));
         }
@@ -46,7 +48,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void FindFiles_PositionalOrderIsUnchanged()
         {
-            var tool = new FindFiles(Mock.Of<IVsDependencies>(), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>());
+            var tool = new FindFiles(TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
                 Is.EqualTo(new[] { "file_name", "extension_filter", "project_filter", "page_token", "max_results", "file_names" }));
@@ -64,7 +66,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void ReadFileLines_PositionalOrderIsUnchanged()
         {
-            var tool = new ReadFileLines(Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
+            var tool = new ReadFileLines(TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<IFileSystem>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()), Is.EqualTo(new[] { "file_path", "start_line", "end_line", "files" }));
         }
@@ -73,7 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void ScriptFiles_PositionalOrderIsUnchanged()
         {
             var tool = new ScriptFiles(
-                Mock.Of<IScriptsConfigManager>(), Mock.Of<IScriptSandbox>(), Mock.Of<IVsDependencies>(), Mock.Of<IChatPersistenceService>());
+                Mock.Of<IScriptsConfigManager>(), Mock.Of<IScriptSandbox>(), TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IChatPersistenceService>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
                 Is.EqualTo(new[] { "action", "name", "start_line", "end_line", "filter", "limit", "offset", "section" }));
@@ -83,7 +85,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void ReplaceFileLines_PositionalOrderIsUnchanged()
         {
             var tool = new ReplaceFileLines(
-                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(),
+                TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(),
                 Mock.Of<IFileSystem>(), Mock.Of<LMLocal.Infrastructure.Syntax.ISyntaxCheckerFactory>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
@@ -94,7 +96,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void SearchFileContent_PositionalOrderIsUnchanged()
         {
             var tool = new SearchFileContent(
-                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>(), Mock.Of<IFileSystem>());
+                TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.IWorkspaceSourceFactory>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>(), Mock.Of<IFileSystem>());
 
             Assert.That(PositionalOrder(tool.GetToolInfo()),
                 Is.EqualTo(new[] { "text", "group_by", "extension_filter", "path", "page_token", "max_results", "texts", "context_lines" }));
@@ -104,7 +106,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void SetFileProjectStatus_PositionalOrderIsUnchanged()
         {
             var tool = new SetFileProjectStatus(
-                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(), Mock.Of<IFileSystem>());
+                Mock.Of<IVsDependencies>(), TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(), Mock.Of<IFileSystem>());
 
             // The first four positions are unchanged; the file settings were appended after them.
             Assert.That(PositionalOrder(tool.GetToolInfo()),
@@ -115,7 +117,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public void InsertFileLines_PositionalOrderIsUnchanged()
         {
             var tool = new InsertFileLines(
-                Mock.Of<IVsDependencies>(), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(),
+                TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<IPathResolver>(), Mock.Of<ISnapshotManager>(),
                 Mock.Of<IFileSystem>(), Mock.Of<LMLocal.Infrastructure.Syntax.ISyntaxCheckerFactory>());
 
             // 'inserts' is declared last: the IPC RunTool mapping of the single form is not shifted.

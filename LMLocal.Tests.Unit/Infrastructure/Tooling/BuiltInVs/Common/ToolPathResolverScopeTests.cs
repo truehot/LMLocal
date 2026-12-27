@@ -139,7 +139,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(scope, Is.Null);
             Assert.That(error, Does.StartWith("Path not found"));
-            Assert.That(error, Does.Contain("pass its path relative to the solution"));
+            Assert.That(error, Does.Contain("pass its path relative to the workspace root"));
         }
 
         [Test]
@@ -173,7 +173,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(scope.Kind, Is.EqualTo(SearchScopeKind.File));
             Assert.That(scope.FilePath, Is.EqualTo(file).IgnoreCase);
             Assert.That(scope.Note, Is.EqualTo(
-                $"Path '{path}' does not exist; used 'App\\Chat\\Compactor.cs', the only file with that name in the solution. Cite this path."));
+                $"Path '{path}' does not exist; used 'App\\Chat\\Compactor.cs', the only file with that name in the workspace. Cite this path."));
         }
 
         [Test]
@@ -219,7 +219,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(scope, Is.Null);
             Assert.That(error, Is.EqualTo(
-                "File not found: 'App/Persistence/NoSuchSerializer.cs'. No file named 'NoSuchSerializer.cs' exists anywhere in the solution."));
+                "File not found: 'App/Persistence/NoSuchSerializer.cs'. No file named 'NoSuchSerializer.cs' exists anywhere in the workspace."));
         }
 
         [Test]
@@ -232,7 +232,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             Assert.That(error, Is.Null);
             Assert.That(scope.Directories, Is.EqualTo(new[] { folder }).AsCollection.IgnoreCase);
             Assert.That(scope.Note, Is.EqualTo(
-                "Path 'Resources/js' does not exist; used 'LMLocal\\Resources\\js', the only folder whose path ends with it in the solution. Cite this path."));
+                "Path 'Resources/js' does not exist; used 'LMLocal\\Resources\\js', the only folder whose path ends with it in the workspace. Cite this path."));
         }
 
         [Test]
@@ -268,7 +268,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var (scope, error) = await ResolveAsync(outside, NoProjects);
 
             Assert.That(scope, Is.Null);
-            Assert.That(error, Does.Contain("outside the solution directory"));
+            Assert.That(error, Does.Contain("outside the workspace root"));
         }
 
         [Test]
@@ -280,7 +280,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
             var (scope, error) = await ResolveAsync(@"..\secret.txt", NoProjects);
 
             Assert.That(scope, Is.Null);
-            Assert.That(error, Does.Contain("outside the solution directory"));
+            Assert.That(error, Does.Contain("outside the workspace root"));
         }
 
         [Test]
@@ -293,7 +293,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Common
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Error, Is.EqualTo(
-                $"Path '{outside}' is outside the solution directory '{_solutionDir}' (resolves to '{outside}')."));
+                $"Path '{outside}' is outside the workspace root '{_solutionDir}' (resolves to '{outside}')."));
         }
 
         [Test]

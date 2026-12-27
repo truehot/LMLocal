@@ -427,6 +427,15 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 Assert.That(texts, Is.EqualTo(new[] { "{}" }));
             }
         }
+
+        [TestCase(0xA0000003u, true, TestName = "IsLinkTag_Junction")]
+        [TestCase(0xA000000Cu, true, TestName = "IsLinkTag_SymbolicLink")]
+        [TestCase(0x9000001Au, false, TestName = "IsLinkTag_CloudFolder")]
+        [TestCase(0x9000701Au, false, TestName = "IsLinkTag_OneDriveFolder")]
+        public void IsLinkTag_OnlyTagsThatStandForAnotherPath(uint tag, bool expected)
+        {
+            Assert.That(DefaultFileSystem.IsLinkTag(tag), Is.EqualTo(expected));
+        }
     }
 }
 

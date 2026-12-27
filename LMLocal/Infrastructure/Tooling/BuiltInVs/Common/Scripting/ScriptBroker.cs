@@ -7,6 +7,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
+using LMLocal.Core.Common;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using Microsoft.Win32.SafeHandles;
@@ -88,6 +90,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         internal Action ReadCheckpoint { get; set; }
 
         public ScriptReplyMessage Handle(ScriptCallMessage call) => Handle(call, CancellationToken.None);
+
+        /// <summary>Answers one call for the sandbox; the file commands stay synchronous, so the answer is ready at once.</summary>
+        public Task<ScriptReplyMessage> HandleAsync(ScriptCallMessage call, CancellationToken stop)
+        {
+            return Task.FromResult(Handle(call, stop));
+        }
 
         /// <summary>Answers one call; <paramref name="stop"/> ends a long read when the run is stopped.</summary>
         public ScriptReplyMessage Handle(ScriptCallMessage call, CancellationToken stop)
@@ -685,7 +693,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             else
             {
                 if (string.IsNullOrEmpty(_options.SolutionDirectory))
-                    return ResolvedPath.Fail("No solution is open, so Solution.* cannot read files; Files.* and Scratch.* still work.");
+                    return ResolvedPath.Fail("No solution or folder is open, so Solution.* cannot read files; Files.* and Scratch.* still work.");
 
                 root = _options.SolutionDirectory;
                 relative = path;
@@ -702,7 +710,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 return ResolvedPath.Fail($"'{path}' is not a valid path: {ex.Message}");
             }
 
-            string rootFull = TrimSeparator(Path.GetFullPath(root));
+            string rootFull = DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(root));
             if (!IsInside(full, rootFull))
                 return ResolvedPath.Fail($"'{path}' is outside the folder it may read.");
 
@@ -773,7 +781,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (protectedRoot == null || !IsInsideOrEqual(realFolder, protectedRoot))
                 return false;
 
-            string relative = TrimSeparator(realFolder).Substring(protectedRoot.Length).TrimStart('\\', '/');
+            string relative = DirectoryPath.TrimTrailingSeparators(realFolder).Substring(protectedRoot.Length).TrimStart('\\', '/');
             if (relative.Length == 0)
                 return false;
 
@@ -789,7 +797,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (string.IsNullOrEmpty(_options.ProtectedFolder))
                 return null;
 
-            return GetRealRoot(TrimSeparator(Path.GetFullPath(_options.ProtectedFolder)));
+            return GetRealRoot(DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(_options.ProtectedFolder)));
         }
 
         /// <summary>True for the top folders of <c>LMLocalChat</c> a script may read: its logs and Scratch, but not the folder itself.</summary>
@@ -830,8 +838,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             if (prefix == SolutionPrefix)
             {
                 if (string.IsNullOrEmpty(_options.SolutionDirectory))
-                    return "No solution is open, so Solution.FindFiles has nothing to search; Files.* and Scratch.* still work.";
-                roots.Add(new FoundRoot(TrimSeparator(Path.GetFullPath(_options.SolutionDirectory)), string.Empty));
+                    return "No solution or folder is open, so Solution.FindFiles has nothing to search; Files.* and Scratch.* still work.";
+                roots.Add(new FoundRoot(DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(_options.SolutionDirectory)), string.Empty));
                 return null;
             }
 
@@ -841,18 +849,15 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                 string alias = glob.Substring(0, colon);
                 if (!TryGetAlias(alias, out string folder))
                     return $"Unknown alias '{alias}'; the read folders are: {DescribeAliases()}.";
-                roots.Add(new FoundRoot(TrimSeparator(Path.GetFullPath(folder)), alias + ":"));
+                roots.Add(new FoundRoot(DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(folder)), alias + ":"));
                 pattern = glob.Substring(colon + 1);
                 return null;
             }
 
             foreach (KeyValuePair<string, string> folder in _options.ReadFolders)
-                roots.Add(new FoundRoot(TrimSeparator(Path.GetFullPath(folder.Value)), folder.Key + ":"));
+                roots.Add(new FoundRoot(DirectoryPath.TrimTrailingSeparators(Path.GetFullPath(folder.Value)), folder.Key + ":"));
             return null;
         }
-
-        /// <summary><c>D:</c>, which Windows reads as the current folder of drive D, as <c>D:\</c>; any other path as it is.</summary>
-        internal static string DriveRootAsFolder(string folder) => folder != null && folder.Length == 2 && folder[1] == ':' ? folder + "\\" : folder;
 
         /// <summary>Files under the folder without following junctions or symbolic links; the solution skips bin, obj, .git and the like.</summary>
         internal static IEnumerable<string> EnumerateFiles(string folder, bool skipServiceFolders)
@@ -868,7 +873,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         private static IEnumerable<FoundFile> EnumerateEntries(string folder, bool skipServiceFolders, bool hideTemporaryFiles, Func<string, bool> skipFolder)
         {
             var pending = new Stack<string>();
-            pending.Push(DriveRootAsFolder(folder));
+            pending.Push(folder);
 
             while (pending.Count > 0)
             {
@@ -1000,6 +1005,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
             return string.Equals(trimmedPath, TrimSeparator(root), StringComparison.OrdinalIgnoreCase) || IsInside(trimmedPath, root);
         }
 
+        /// <summary>For comparisons only: a drive root becomes "D:", which as a path means the current folder of that drive.</summary>
         private static string TrimSeparator(string path) => path.TrimEnd('\\', '/');
 
         private static string Arg(List<string> args, int index) => index < args.Count ? args[index] : null;
@@ -1092,7 +1098,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         {
             using (SafeFileHandle handle = CreateFile(directory, FileReadAttributes, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagBackupSemantics, IntPtr.Zero))
             {
-                return handle.IsInvalid ? null : Of(handle)?.TrimEnd('\\');
+                return handle.IsInvalid ? null : DirectoryPath.TrimTrailingSeparators(Of(handle));
             }
         }
 

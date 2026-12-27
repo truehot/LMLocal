@@ -10,6 +10,7 @@ using LMLocal.Application.Usage;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.SubAgents;
 using LMLocal.Infrastructure.Tooling.BuiltInVs;
+using LMLocal.Infrastructure.Tooling.Mcp;
 using LMLocal.Infrastructure.Tooling.Mcp.Abstractions;
 
 namespace LMLocal.Infrastructure.Tooling
@@ -66,6 +67,20 @@ namespace LMLocal.Infrastructure.Tooling
             return _subAgentsToolSource.ToolExists(toolName);
         }
 
+        /// <summary>
+        /// Why a call did not run: the workspace reason of a built-in tool, or the name an MCP tool of that server name is called by now.
+        /// </summary>
+        public string GetUnavailableReason(string toolName)
+        {
+            if (string.IsNullOrEmpty(toolName))
+                return null;
+
+            if (!AreBuiltInToolsEnabled || !_builtInToolProvider.ToolExists(toolName))
+                return GetMcpNameHint(toolName);
+
+            return _builtInToolProvider.GetUnsupportedWorkspaceReason(toolName);
+        }
+
         public async Task<object> ExecuteAsync(
             string toolName,
             Dictionary<string, object> parameters,
@@ -84,7 +99,7 @@ namespace LMLocal.Infrastructure.Tooling
                 if (!IsBuiltInToolAccessAllowed(toolName))
                     throw new ArgumentException($"Tool '{toolName}' requires write access (EnableAiWriteTools).", nameof(toolName));
 
-                return await _builtInToolProvider.ExecuteAsync(toolName, parameters, cancellationToken, budget).ConfigureAwait(false);
+                return await _builtInToolProvider.ExecuteAsync(toolName, parameters, cancellationToken, budget, progress).ConfigureAwait(false);
             }
 
             if (_mcpToolManager.ToolExists(toolName))
@@ -101,6 +116,16 @@ namespace LMLocal.Infrastructure.Tooling
             throw new ArgumentException($"Unknown tool: '{toolName}'.", nameof(toolName));
         }
 
+        public string GetToolLabel(string toolName)
+        {
+            if (!string.IsNullOrEmpty(toolName)
+                && !(AreBuiltInToolsEnabled && _builtInToolProvider.ToolExists(toolName))
+                && _mcpToolManager.TryGetTool(toolName, out McpDynamicTool mcpTool))
+                return $"'{mcpTool.ServerToolName}' ({mcpTool.GetServerId()})";
+
+            return $"'{toolName}'";
+        }
+
         public string GetProcessingMessage(string toolName, Dictionary<string, object> parameters)
         {
             if (string.IsNullOrEmpty(toolName))
@@ -109,13 +134,10 @@ namespace LMLocal.Infrastructure.Tooling
             if (AreBuiltInToolsEnabled && _builtInToolProvider.ToolExists(toolName))
                 return _builtInToolProvider.GetProcessingMessage(toolName, parameters);
 
-            if (_mcpToolManager.ToolExists(toolName))
-                return $"Executing tool '{toolName}'...";
-
-            if (_subAgentsToolSource.ToolExists(toolName))
+            if (IsSubAgentTool(toolName))
                 return $"Running {_subAgentsToolSource.GetDisplayName(toolName)}...";
 
-            return $"Executing tool '{toolName}'...";
+            return $"Executing tool {GetToolLabel(toolName)}...";
         }
 
         public string GetCompletionMessage(string toolName, object result)
@@ -126,13 +148,10 @@ namespace LMLocal.Infrastructure.Tooling
             if (AreBuiltInToolsEnabled && _builtInToolProvider.ToolExists(toolName))
                 return _builtInToolProvider.GetCompletionMessage(toolName, result);
 
-            if (_mcpToolManager.ToolExists(toolName))
-                return $"Tool '{toolName}' execution completed.";
-
-            if (_subAgentsToolSource.ToolExists(toolName))
+            if (IsSubAgentTool(toolName))
                 return GetSubAgentCompletionMessage(toolName, result);
 
-            return $"Tool '{toolName}' execution completed.";
+            return $"Tool {GetToolLabel(toolName)} execution completed.";
         }
 
         public TimeSpan? GetToolTimeout(string toolName)
@@ -150,6 +169,32 @@ namespace LMLocal.Infrastructure.Tooling
                 return _subAgentsToolSource.GetToolTimeout(toolName);
 
             return null;
+        }
+
+        /// <summary>
+        /// Tells the model the name of the MCP tool it called by the server's own tool name, or by a model name the tool had
+        /// before a tool of that server differing only in case appeared or went away, and the names of all servers that answer.
+        /// </summary>
+        private string GetMcpNameHint(string toolName)
+        {
+            IReadOnlyList<McpDynamicTool> tools = _mcpToolManager.FindByFormerName(toolName);
+            if (tools == null || tools.Count == 0)
+                return null;
+
+            if (tools.Count == 1)
+                return $"Tool '{toolName}' is now named '{tools[0].ToolName}'. Call it by that name.";
+
+            var names = new List<string>();
+            foreach (McpDynamicTool tool in tools)
+                names.Add("'" + tool.ToolName + "'");
+
+            return $"Tool '{toolName}' has several MCP tools: {string.Join(", ", names)}. Call it by one of those names.";
+        }
+
+        /// <summary>An MCP tool of the same name runs first, so the messages follow the same order.</summary>
+        private bool IsSubAgentTool(string toolName)
+        {
+            return !_mcpToolManager.ToolExists(toolName) && _subAgentsToolSource.ToolExists(toolName);
         }
 
         private string GetSubAgentCompletionMessage(string toolName, object result)

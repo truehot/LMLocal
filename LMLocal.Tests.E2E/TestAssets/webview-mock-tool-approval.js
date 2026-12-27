@@ -7,6 +7,8 @@
 //   window.__approvalCode          Code of a script call (shown as code instead of the arguments, and sent as StreamToolCode
 //                                  before the card); unset for other tools
 //   window.__approvalCodeNote      Line the card shows under the code, such as the file a script call replaces
+//   window.__approvalToolName      ToolName of the call (default 'read_text_file')
+//   window.__approvalExactCallOnly Value of ExactCallOnly on the card (default false)
 // Every answer the page sends is recorded in window.__approvalCalls.
 const _listeners = [];
 const _timers = [];
@@ -19,8 +21,11 @@ window.__emitBridgeMessage = (msg) => {
 };
 
 const APPROVAL_CALL_ID = 'ui_approval_001';
-const APPROVAL_TOOL = 'read_text_file';
 const APPROVAL_SERVER = 'filesystem';
+
+function __approvalTool() {
+    return window.__approvalToolName || 'read_text_file';
+}
 
 function __approvalSettings() {
     const mode = window.__approvalDisplay || 'flat';
@@ -47,7 +52,7 @@ function __finishApprovedCall(decision) {
 
     __emitLater({
         Type: 'StreamToolEnd',
-        FunctionName: APPROVAL_TOOL,
+        FunctionName: __approvalTool(),
         CallId: APPROVAL_CALL_ID,
         Message: denied ? 'User denied the tool call.' : 'File read (20 lines)',
         IsError: denied
@@ -70,16 +75,16 @@ const __mockBridge = {
     ExecutePromptAsync: async (requestJson) => {
         __emitLater({
             Type: 'StreamToolCall',
-            FunctionName: APPROVAL_TOOL,
+            FunctionName: __approvalTool(),
             CallId: APPROVAL_CALL_ID,
             ArgumentsJson: __approvalArguments(),
-            Message: 'Running read_text_file...'
+            Message: 'Running ' + __approvalTool() + '...'
         }, 50);
         // A script call: the code checked before the card goes under the status line of the call.
         if (typeof window.__approvalCode === 'string') {
             __emitLater({
                 Type: 'StreamToolCode',
-                FunctionName: APPROVAL_TOOL,
+                FunctionName: __approvalTool(),
                 CallId: APPROVAL_CALL_ID,
                 Code: window.__approvalCode
             }, 90);
@@ -89,10 +94,11 @@ const __mockBridge = {
             Type: 'StreamToolApproval',
             CallId: APPROVAL_CALL_ID,
             ServerName: APPROVAL_SERVER,
-            ToolName: APPROVAL_TOOL,
+            ToolName: __approvalTool(),
             ArgumentsJson: __approvalArguments(),
             Code: window.__approvalCode,
-            CodeNote: window.__approvalCodeNote
+            CodeNote: window.__approvalCodeNote,
+            ExactCallOnly: window.__approvalExactCallOnly === true
         }, 120);
     },
     ResolveToolApprovalAsync: async (callId, decision) => {

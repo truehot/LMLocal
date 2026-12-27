@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 
 namespace LMLocal.Core.Models
@@ -21,10 +22,19 @@ namespace LMLocal.Core.Models
         [JsonProperty("providers")]
         public List<CustomProvider> Providers { get; set; } = new List<CustomProvider>();
 
+        /// <summary>
+        /// Highest profile ID ever given out, so the ID of a removed profile is not reused; 0 in files saved before this field existed.
+        /// </summary>
+        [JsonProperty("lastId")]
+        public int LastId { get; set; }
+
         public bool Equals(ProvidersConfigFile other)
         {
             if (ReferenceEquals(this, other)) return true;
             if (other == null) return false;
+
+            if (LastId != other.LastId)
+                return false;
 
             if ((DefaultProviders == null && other.DefaultProviders != null) || (DefaultProviders != null && other.DefaultProviders == null))
                 return false;
@@ -68,6 +78,7 @@ namespace LMLocal.Core.Models
                 int hash = 17;
                 hash = hash * 23 + (DefaultProviders?.GetHashCode() ?? 0);
                 hash = hash * 23 + (Providers?.GetHashCode() ?? 0);
+                hash = hash * 23 + LastId.GetHashCode();
                 return hash;
             }
         }
@@ -173,6 +184,66 @@ namespace LMLocal.Core.Models
             }
 
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Finds the provider profile a reference by provider type and ID points to when a built-in and an own profile share that pair.
+    /// </summary>
+    internal static class ProviderProfileLookup
+    {
+        /// <summary>
+        /// Finds the profile with the given type and ID: the only match, or the best of several by base URL and API key, then by a filled base URL when the address is unknown, then the first one in the list.
+        /// </summary>
+        public static CustomProvider FindById(ProvidersConfigFile config, string providerType, int providerId, string baseUrl, string apiKey)
+        {
+            if (config == null)
+                return null;
+
+            var candidates = All(config)
+                .Where(p => p.Id == providerId
+                    && (string.IsNullOrEmpty(providerType) || string.Equals(p.ProviderType, providerType, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            if (candidates.Count == 0)
+                return null;
+
+            if (candidates.Count == 1)
+                return candidates[0];
+
+            string url = NormalizeBaseUrl(baseUrl);
+            if (url.Length > 0)
+            {
+                var sameUrl = candidates
+                    .Where(p => string.Equals(NormalizeBaseUrl(p.CustomBaseUrl), url, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (sameUrl.Count == 0)
+                    return candidates[0];
+
+                return sameUrl.FirstOrDefault(p => string.IsNullOrEmpty(p.CustomApiKey) || string.Equals(p.CustomApiKey, apiKey, StringComparison.Ordinal))
+                    ?? sameUrl[0];
+            }
+
+            return candidates.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.CustomBaseUrl)) ?? candidates[0];
+        }
+
+        /// <summary>
+        /// Built-in profiles followed by the own ones.
+        /// </summary>
+        public static IEnumerable<CustomProvider> All(ProvidersConfigFile config)
+        {
+            var defaults = config.DefaultProviders ?? Enumerable.Empty<CustomProvider>();
+            var providers = config.Providers ?? Enumerable.Empty<CustomProvider>();
+            return defaults.Concat(providers).Where(p => p != null);
+        }
+
+        /// <summary>
+        /// Base URL without surrounding spaces and a trailing slash, for comparison.
+        /// </summary>
+        public static string NormalizeBaseUrl(string url)
+        {
+            return (url ?? string.Empty).Trim().TrimEnd('/');
         }
     }
 }

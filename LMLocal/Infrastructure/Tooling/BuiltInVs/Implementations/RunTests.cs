@@ -1,5 +1,6 @@
 using EnvDTE;
 using LMLocal.Core.Common;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections.Generic;
@@ -17,6 +18,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing;
+using LMLocal.Infrastructure.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
@@ -32,6 +34,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     internal class RunTests : IRunTests, IBuiltInToolAppliedTimeout
     {
         private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly IToolPathResolver _toolPathResolver;
@@ -76,6 +79,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "run_tests";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         /// <summary>
         /// Default run budget. A caller with less time (SubAgent) passes a smaller value through the budget-aware overload.
         /// </summary>
@@ -83,6 +88,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public RunTests(
             IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IFileSystem fileSystem,
             IToolPathResolver toolPathResolver = null,
@@ -94,6 +100,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             ICppTestFrameworkDetector cppTestFrameworkDetector = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _toolPathResolver = toolPathResolver ?? new ToolPathResolver(pathResolver, fileSystem);
@@ -114,14 +121,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             TimeSpan customTimeout = TimeSpan.FromSeconds(appliedTimeoutSeconds);
 
             cancellationToken.ThrowIfCancellationRequested();
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            await TaskScheduler.Default;
 
-            if (!_vsDependencies.IsSolutionOpen)
-                return ErrorResponse("No solution is open.");
-
-            var dte = _vsDependencies.GetDTE();
-            if (dte == null)
-                return ErrorResponse("DTE service not available.");
+            var workspace = _workspace.Current;
+            if (!workspace.IsOpen)
+                return ErrorResponse(WorkspaceMessages.NothingOpen);
 
             if (parameters?.TryGetValue("project_path", out var pp) != true || !(pp is string projectPathParam) || string.IsNullOrEmpty(projectPathParam))
                 return ErrorResponse("Parameter 'project_path' is required (path to a .csproj, .vbproj, .fsproj, .vcxproj, .pyproj, pyproject.toml, pytest.ini, Python test folder or .py test file).");
@@ -132,13 +136,28 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (parameters?.TryGetValue("filter", out var filterObj) == true && filterObj is string filterStr && !string.IsNullOrWhiteSpace(filterStr))
                 rawFilter = filterStr.Trim();
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
+            string solutionDir = workspace.RootDirectory;
 
             string requestedPath = projectPathParam.Trim().Trim('"');
+
+            if (workspace.Kind == WorkspaceKind.Folder)
+            {
+                if (IsSupportedProjectFile(requestedPath) || IsCppProjectFile(requestedPath))
+                    return ErrorResponse("Only Python tests can run in an open folder. Open the solution to run .NET or C++ tests.");
+
+                PythonTestTarget folderTarget = ResolvePythonTarget(projectPathParam, solutionDir, out string folderTargetError);
+                if (folderTargetError != null)
+                    return ErrorResponse(folderTargetError);
+
+                if (folderTarget == null)
+                    return ErrorResponse("Only Python tests can run in an open folder, and the path is not a Python test target: " + projectPathParam + ". Use a .pyproj, pyproject.toml, pytest.ini, a folder or a .py file.");
+
+                return await RunPythonTestsAsync(
+                    folderTarget, rawFilter, requestedFullOutput, appliedTimeoutSeconds, customTimeout, cancellationToken).ConfigureAwait(false);
+            }
+
             if (!IsSupportedProjectFile(requestedPath) && !IsCppProjectFile(requestedPath))
             {
-                await TaskScheduler.Default;
-
                 PythonTestTarget pythonTarget = ResolvePythonTarget(projectPathParam, solutionDir, out string pythonTargetError);
                 if (pythonTarget != null)
                 {
@@ -148,8 +167,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 if (pythonTargetError != null)
                     return ErrorResponse(pythonTargetError);
-
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
             }
 
             string filter = rawFilter != null ? TestArgumentsBuilder.NormalizeFilter(rawFilter) : null;
@@ -167,8 +184,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             if (!IsSupportedProjectFile(absoluteProjectPath) && !isCppProject)
                 return ErrorResponse($"Specified file is not a project file (.csproj, .vbproj, .fsproj, .vcxproj) nor a Python test target: {absoluteProjectPath}");
 
-            // Path resolution continues on a background thread; the DTE calls below need the UI thread.
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+
+            if (!ReferenceEquals(workspace, _workspace.Current))
+                return ErrorResponse(WorkspaceMessages.ChangedDuringCall);
+
+            var dte = _vsDependencies.GetDTE();
+            if (dte == null)
+                return ErrorResponse("DTE service not available.");
 
             Project buildProject = null;
             try
@@ -181,6 +204,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
 
             var buildConfiguration = ProjectConfigurationReader.ReadActive(dte, buildProject);
+            await TaskScheduler.Default;
 
             string configurationProblem = buildProject == null
                 ? $"project '{absoluteProjectPath}' is not loaded in the open solution, so its configuration cannot be read"
@@ -294,7 +318,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!IsInsideDirectory(absolute, solutionDir))
                 {
                     if (IsPythonLookingPath(path))
-                        error = $"Path is outside the solution folder: {requestedPath}";
+                        error = $"Path is outside the workspace root: {requestedPath}";
 
                     return null;
                 }
@@ -863,8 +887,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
-            await TaskScheduler.Default;
-
             string filter = rawFilter != null ? CppTestArgumentsBuilder.NormalizeFilter(rawFilter) : null;
             if (rawFilter != null && filter == null)
                 return ErrorResponse(UnusableCppFilterMessage(rawFilter), buildConfiguration);
@@ -1094,7 +1116,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Runs the pre-built tests of a .NET or C++ project in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. A C++ project (.vcxproj) runs its built test binary: a Native Unit Test through Visual Studio's vstest.console.exe, or a GoogleTest, Catch2, doctest or Boost.Test executable through its own runner; a project without test framework metadata is refused and nothing is started. A Python target (.pyproj, pyproject.toml, pytest.ini or a folder/file with Python tests) runs pytest, or unittest when pytest is not installed, and needs no build_solution. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
+                Description = "Runs the pre-built tests of a .NET or C++ project in the configuration the active solution configuration maps the project to - the same configuration build_solution builds - and returns summary statistics plus failure details (not the full log). It does not build the project; run build_solution first when you change code, otherwise the existing build is tested. A C++ project (.vcxproj) runs its built test binary: a Native Unit Test through Visual Studio's vstest.console.exe, or a GoogleTest, Catch2, doctest or Boost.Test executable through its own runner; a project without test framework metadata is refused and nothing is started. A Python target (.pyproj, pyproject.toml, pytest.ini or a folder/file with Python tests) runs pytest, or unittest when pytest is not installed, and needs no build_solution. In an open folder only Python targets can run: .NET and C++ test projects need an open solution. Use 'filter' to run only tests whose name matches; together with 'filter', 'include_full_output': true returns the console log. The response's 'filter' is the filter that was applied; when it is absent, the whole project ran.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",

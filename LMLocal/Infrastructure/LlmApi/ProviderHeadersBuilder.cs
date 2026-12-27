@@ -66,10 +66,7 @@ namespace LMLocal.Infrastructure.LlmApi
 
             if (settings.ProviderId.HasValue)
             {
-                var byId = AllProviders(config).FirstOrDefault(p =>
-                    p.Id == settings.ProviderId.Value
-                    && (string.IsNullOrEmpty(settings.Provider)
-                        || string.Equals(p.ProviderType, settings.Provider, StringComparison.OrdinalIgnoreCase)));
+                var byId = ProviderProfileLookup.FindById(config, settings.Provider, settings.ProviderId.Value, settings.LmStudioBaseUrl, settings.ApiKey);
 
                 if (byId != null)
                     return byId;
@@ -86,7 +83,7 @@ namespace LMLocal.Infrastructure.LlmApi
             if (config == null)
                 return null;
 
-            return AllProviders(config).FirstOrDefault(p =>
+            return ProviderProfileLookup.All(config).FirstOrDefault(p =>
                 string.Equals(p.ProviderType, providerType, StringComparison.OrdinalIgnoreCase)
                 && Serves(p, baseUrl, apiKey));
         }
@@ -103,7 +100,7 @@ namespace LMLocal.Infrastructure.LlmApi
             if (active != null && Serves(active, baseUrl, apiKey))
                 return active;
 
-            return AllProviders(config).FirstOrDefault(p => Serves(p, baseUrl, apiKey));
+            return ProviderProfileLookup.All(config).FirstOrDefault(p => Serves(p, baseUrl, apiKey));
         }
 
         /// <summary>
@@ -111,19 +108,10 @@ namespace LMLocal.Infrastructure.LlmApi
         /// </summary>
         private static bool Serves(CustomProvider provider, string baseUrl, string apiKey)
         {
-            string url = (baseUrl ?? string.Empty).TrimEnd('/');
-
-            if (!string.Equals((provider.CustomBaseUrl ?? string.Empty).TrimEnd('/'), url, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(ProviderProfileLookup.NormalizeBaseUrl(provider.CustomBaseUrl), ProviderProfileLookup.NormalizeBaseUrl(baseUrl), StringComparison.OrdinalIgnoreCase))
                 return false;
 
             return string.IsNullOrEmpty(provider.CustomApiKey) || string.Equals(provider.CustomApiKey, apiKey, StringComparison.Ordinal);
-        }
-
-        private static IEnumerable<CustomProvider> AllProviders(ProvidersConfigFile config)
-        {
-            var defaults = config.DefaultProviders ?? Enumerable.Empty<CustomProvider>();
-            var providers = config.Providers ?? Enumerable.Empty<CustomProvider>();
-            return defaults.Concat(providers).Where(p => p != null);
         }
 
         private static string ExpandChatId(string value, Guid? chatId)

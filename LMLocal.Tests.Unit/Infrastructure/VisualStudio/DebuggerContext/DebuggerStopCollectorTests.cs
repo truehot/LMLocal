@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using System.Linq;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.VisualStudio.DebuggerContext;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -16,7 +16,7 @@ namespace LMLocal.Tests.Unit
 
         private Mock<IDebuggerSessionReader> _session;
         private Mock<IManagedExceptionReader> _managed;
-        private Mock<IVsDependencies> _vs;
+        private TestWorkspaceContext _workspace;
         private DebuggerStopCollector _collector;
 
         [SetUp]
@@ -24,7 +24,7 @@ namespace LMLocal.Tests.Unit
         {
             _session = new Mock<IDebuggerSessionReader>();
             _managed = new Mock<IManagedExceptionReader>();
-            _vs = new Mock<IVsDependencies>();
+            _workspace = TestWorkspaceContext.ForSolution(SolutionDirectory);
 
             _session.Setup(reader => reader.IsBreakMode()).Returns(true);
             _session.Setup(reader => reader.ReadCurrentRuntimeFamily()).Returns(DebugRuntimeFamily.Managed);
@@ -37,12 +37,10 @@ namespace LMLocal.Tests.Unit
                 .Returns(new List<DebugLocalVariable> { new DebugLocalVariable { Name = "count", Type = "int", Value = "42" } });
             _managed.Setup(reader => reader.ReadExceptionChain(It.IsAny<DebuggerCollectBudget>()))
                 .Returns(new List<DebugExceptionInfo>());
-            _vs.Setup(dependencies => dependencies.GetSolutionDirectory()).Returns(SolutionDirectory);
-
             _collector = new DebuggerStopCollector(
                 _session.Object,
                 _managed.Object,
-                _vs.Object,
+                _workspace,
                 new FixedBudgetFactory());
         }
 

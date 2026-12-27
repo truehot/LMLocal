@@ -211,6 +211,146 @@ public class McpSettingsTests : AppTestBase
 
     [Test]
     [Category("McpSettings")]
+    public async Task Save_Refused_ShowsTheReasonAndStillAllowsSwitchingOff()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{}' }");
+        await Page.EvaluateAsync(@"() => {
+            window.__mcpOverride.UpdateMcpConfigAsync = async (json) => {
+                const config = JSON.parse(json);
+                if (config.EnableMcp) return JSON.stringify({ success: false, error: 'Rename one of them.' });
+                window.__mcpSaved = config;
+                return JSON.stringify({ success: true });
+            };
+        }");
+
+        var dialog = await OpenMcpDialogAsync();
+        await dialog.Locator("#mcp-dialog-confirm").ClickAsync();
+        await Expect(dialog.Locator("#mcp-dialog-status-message")).ToHaveTextAsync("Rename one of them.", new() { Timeout = 3000 });
+
+        await dialog.Locator("label.checkbox-container:has(#mcp-dialog-enable-checkbox)").ClickAsync();
+        await dialog.Locator("#mcp-dialog-confirm").ClickAsync();
+
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__mcpSaved.EnableMcp === false"), Is.True);
+    }
+
+    [Test]
+    [Category("McpSettings")]
+    public async Task Save_ListWithAComment_IsSent()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{ /* mine */ }' }");
+
+        var dialog = await OpenMcpDialogAsync();
+        await dialog.Locator("#mcp-dialog-confirm").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var saved = await Page.EvaluateAsync<string?>("() => window.__mcpSaved?.McpServersJson ?? null");
+        Assert.That(saved, Is.EqualTo("{ /* mine */ }"));
+    }
+
+    [Test]
+    [Category("McpSettings")]
+    public async Task EditedListWithAComment_CanBeDiscoveredAndSaved()
+    {
+        const string servers = "{\n  // mine\n  \"mcpServers\": { \"docs\": { \"url\": \"https://a//b\" }, /* old */ }\n}";
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{}' }");
+        await Page.EvaluateAsync(@"() => {
+            window.__mcpOverride.TestMcpConnectionAsync = async (json) => {
+                window.__mcpDiscovered = JSON.parse(JSON.parse(json).McpServersJson);
+                return JSON.stringify({ servers: [{ serverName: 'docs', tools: [] }], hasErrors: false, hasSuccesses: true });
+            };
+        }");
+
+        var dialog = await OpenMcpDialogAsync();
+        await dialog.Locator("#mcp-dialog-textarea").FillAsync(servers);
+        await Expect(dialog.Locator("#mcp-json-error")).ToBeHiddenAsync();
+
+        await dialog.Locator("#mcp-dialog-test-btn").ClickAsync();
+        await Expect(dialog.Locator("#mcp-dialog-status-badge")).ToContainTextAsync("Connected successfully", new() { Timeout = 3000 });
+        Assert.That(await Page.EvaluateAsync<string>("() => window.__mcpDiscovered.mcpServers.docs.url"), Is.EqualTo("https://a//b"));
+
+        await dialog.Locator("#mcp-dialog-confirm").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+        Assert.That(await Page.EvaluateAsync<string>("() => window.__mcpSaved.McpServersJson"), Is.EqualTo(servers));
+    }
+
+    [Test]
+    [Category("McpSettings")]
+    public async Task Open_ShowsServersThatAreNotConnectedAndAllowsSaving()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{}', ConnectionErrors: ['wiki: connection refused'] }");
+
+        var dialog = await OpenMcpDialogAsync();
+
+        await Expect(dialog.Locator("#mcp-dialog-status-message")).ToHaveTextAsync("wiki: connection refused", new() { Timeout = 3000 });
+        await Expect(dialog.Locator("#mcp-dialog-confirm")).ToBeEnabledAsync();
+    }
+
+    [Test]
+    [Category("McpSettings")]
+    public async Task Discover_WhenOneServerFails_ShowsBothAndAllowsSaving()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{}' }");
+        await Page.EvaluateAsync(@"() => {
+            window.__mcpOverride.TestMcpConnectionAsync = async () => JSON.stringify({
+                servers: [
+                    { serverName: 'docs', tools: [{ name: 'search', modelName: 'mcp__docs__search', description: 'Finds pages' }] },
+                    { serverName: 'wiki', error: 'wiki is down' }
+                ],
+                hasErrors: true,
+                hasSuccesses: true
+            });
+        }");
+
+        var dialog = await OpenMcpDialogAsync();
+        await dialog.Locator("#mcp-dialog-test-btn").ClickAsync();
+
+        await Expect(dialog.Locator("#mcp-dialog-status-message")).ToHaveTextAsync("wiki: wiki is down", new() { Timeout = 3000 });
+        await Expect(dialog.Locator(".capability-tag")).ToHaveAttributeAsync("title", "Name for the model: mcp__docs__search\nFinds pages");
+        await Expect(dialog.Locator("#mcp-dialog-confirm")).ToBeEnabledAsync();
+    }
+
+    [TestCase("disable")]
+    [TestCase("Disable")]
+    [Category("McpSettings")]
+    public async Task Discover_DisabledTool_IsStruckOut(string permission)
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+        await UseMcpConfigAsync("{ EnableMcp: true, McpApprovalMode: 'ask', McpServersJson: '{\"mcpServers\":{\"docs\":{\"url\":\"https://a\",\"permissions\":{\"delete_page\":\"" + permission + "\"}}}}' }");
+        await Page.EvaluateAsync(@"() => {
+            window.__mcpOverride.TestMcpConnectionAsync = async () => JSON.stringify({
+                servers: [{ serverName: 'docs', tools: [{ name: 'search' }, { name: 'delete_page' }] }],
+                hasErrors: false,
+                hasSuccesses: true
+            });
+        }");
+
+        var dialog = await OpenMcpDialogAsync();
+        await dialog.Locator("#mcp-dialog-test-btn").ClickAsync();
+
+        await Expect(dialog.Locator(".capability-tag")).ToHaveCountAsync(2, new() { Timeout = 3000 });
+        await Expect(dialog.Locator(".capability-tag del")).ToHaveTextAsync("delete_page");
+    }
+
+    [Test]
+    [Category("McpSettings")]
     public async Task ApprovalMode_IsSavedWithTheConfiguration()
     {
         await GotoWithMockAsync("webview-mock.js");

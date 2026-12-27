@@ -58,7 +58,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
     /// <summary>Answers the script API calls of one run (see <see cref="ScriptBroker"/>).</summary>
     internal interface IScriptCallHandler
     {
-        ScriptReplyMessage Handle(ScriptCallMessage call, CancellationToken stop);
+        Task<ScriptReplyMessage> HandleAsync(ScriptCallMessage call, CancellationToken stop);
     }
 
     /// <summary>How one script run ended.</summary>
@@ -463,7 +463,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
                                 continue;
 
                             ScriptCallMessage call = message.ToObject<ScriptCallMessage>();
-                            ScriptReplyMessage reply = HandleSafely(handler, call, stop);
+                            ScriptReplyMessage reply = await HandleSafelyAsync(handler, call, stop).ConfigureAwait(false);
                             if (reply == null || stop.IsCancellationRequested)
                                 break;
 
@@ -574,11 +574,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         }
 
         /// <summary>Answers a call; null means the run was stopped and the exchange with the host must end without writing a reply.</summary>
-        private static ScriptReplyMessage HandleSafely(IScriptCallHandler handler, ScriptCallMessage call, CancellationToken stop)
+        private static async Task<ScriptReplyMessage> HandleSafelyAsync(IScriptCallHandler handler, ScriptCallMessage call, CancellationToken stop)
         {
             try
             {
-                return handler.Handle(call, stop) ?? ScriptReplyMessage.Failure(call.Id, "The host has no answer for '" + call.Call + "'.");
+                ScriptReplyMessage reply = await handler.HandleAsync(call, stop).ConfigureAwait(false);
+                return reply ?? ScriptReplyMessage.Failure(call.Id, "The host has no answer for '" + call.Call + "'.");
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {

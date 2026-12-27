@@ -58,6 +58,10 @@ namespace LMLocal.Application.Changes.Models
         [JsonProperty("has_more_results")]
         public bool HasMoreResults { get; set; }
 
+        /// <summary>Changed files that are missing from the response, with the reason; omitted from the JSON when null.</summary>
+        [JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+        public string Note { get; set; }
+
         /// <summary>Reason for an empty or partial response. Not serialized.</summary>
         [JsonIgnore]
         internal ChangesOutcome Outcome { get; set; }

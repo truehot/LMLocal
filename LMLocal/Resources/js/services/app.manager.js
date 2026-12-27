@@ -371,11 +371,10 @@ class AppManager {
         }
     }
 
-    /**
-     * A solution was opened or closed: the running answer stops. Closing keeps the chat on screen; opening keeps it
-     * when it belongs to the opened solution, and replaces it otherwise.
-     */
+    /** A solution was opened or closed: the running answer stops only when the opened solution replaces the chat or write tools are enabled; otherwise it continues. Closing keeps the chat on screen; opening keeps it when it belongs to the opened solution, and replaces it otherwise. */
     async onSolutionChanged(opened) {
+        if (appSelectors.canStop(appStore.getState().status) && !(await this._stopsAnswerAsync(opened))) return;
+
         if (appSelectors.isBusy(appStore.getState().status)) {
             await this.performStop();
             await this._waitUntilIdle();
@@ -391,6 +390,19 @@ class AppManager {
         if (await this._keepsChatInOpenSolutionAsync()) return;
 
         await this.replaceChatWithOpenSolutionAsync();
+    }
+
+    /** Whether the running answer must stop: the opened solution replaces the chat, or write tools are enabled, so an answer started in one solution could change files of another. Settings that cannot be read stop it too, as write tools may be on. */
+    async _stopsAnswerAsync(opened) {
+        if (opened && !(await this._keepsChatInOpenSolutionAsync())) return true;
+
+        try {
+            const settings = await this.getSettings();
+            return settings.EnableAiWriteTools === true;
+        } catch (e) {
+            console.error("onSolutionChanged: the settings could not be read; the answer stops.", e);
+            return true;
+        }
     }
 
     /**

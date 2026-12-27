@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
-using LMLocal.Infrastructure.VisualStudio;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 {
@@ -26,32 +25,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
     internal class ToolFileOpener : IToolFileOpener
     {
         private readonly ISettingsManager _settingsManager;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly Func<string, Task> _openFile;
 
+        /// <summary>
+        /// Opens each file through <paramref name="openFile"/>: the editor is the caller's choice, so this class holds no Visual Studio dependency.
+        /// </summary>
         public ToolFileOpener(
             ISettingsManager settingsManager,
-            IVsDependencies vsDependencies,
-            IPathResolver pathResolver,
-            IFileSystem fileSystem)
-            : this(settingsManager, vsDependencies, pathResolver, fileSystem, FileViewer.OpenFileAsync)
-        {
-        }
-
-        /// <summary>
-        /// Test seam: <paramref name="openFile"/> replaces <see cref="FileViewer.OpenFileAsync"/>.
-        /// </summary>
-        internal ToolFileOpener(
-            ISettingsManager settingsManager,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IFileSystem fileSystem,
             Func<string, Task> openFile)
         {
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _openFile = openFile ?? throw new ArgumentNullException(nameof(openFile));
@@ -65,7 +55,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 if (files.Count == 0 || !IsOpenInEditorEnabled())
                     return;
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = _workspace.Current.RootDirectory;
                 if (string.IsNullOrEmpty(solutionDir))
                     return;
 

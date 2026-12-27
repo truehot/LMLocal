@@ -7,6 +7,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -30,17 +31,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             _cache = new SearchResultCache();
 
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
-            _tool = new SearchFileContent(vs.Object, Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), _cache, Mock.Of<IFileSystem>());
+            _tool = new SearchFileContent(TestWorkspaceContext.ForSolution(SolutionDir), Mock.Of<LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.IWorkspaceSourceFactory>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), _cache, Mock.Of<IFileSystem>());
         }
 
         /// <summary>Files of 10 matches each: file i holds lines 1..10.</summary>
         private string CacheFiles(string text, int files, SearchGrouping grouping = SearchGrouping.File)
         {
             string key = SearchFileContent.BuildCacheKey(text, null, null, grouping);
-            _cache.Set(key, SolutionDir, new CachedToolResults<SearchResult>
+            _cache.Set(key, _cache.Version, new CachedToolResults<SearchResult>
             {
                 AllResults = Enumerable.Range(1, files).Select(i => new SearchResult
                 {
@@ -57,7 +55,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         private string CacheGroups(string text, int groups)
         {
             string key = SearchFileContent.BuildCacheKey(text, null, null, SearchGrouping.Text);
-            _cache.Set(key, SolutionDir, new CachedToolResults<SearchTextGroupResult>
+            _cache.Set(key, _cache.Version, new CachedToolResults<SearchTextGroupResult>
             {
                 AllResults = Enumerable.Range(1, groups).Select(i => new SearchTextGroupResult
                 {
@@ -93,7 +91,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             var page = await RunFileAsync(new Dictionary<string, object> { ["text"] = "Alpha", ["max_results"] = 50 });
 
             Assert.That(page.Results.Sum(r => r.MatchCount), Is.EqualTo(50));
-            Assert.That(page.NextPageToken, Is.EqualTo(_cache.GetId(key) + ":50"));
+            Assert.That(page.NextPageToken, Is.EqualTo(_cache.GetId(key, _cache.Version) + ":50"));
             Assert.That(page.Showing, Is.EqualTo("page 1 of 3"));
             Assert.That(page.Warning, Is.Null);
         }
@@ -132,7 +130,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
             string key = CacheGroups("Alpha", 80);
             var first = await RunTextAsync(new Dictionary<string, object> { ["text"] = "Alpha", ["group_by"] = "text", ["max_results"] = 25 });
 
-            Assert.That(first.NextPageToken, Is.EqualTo(_cache.GetId(key) + ":25"));
+            Assert.That(first.NextPageToken, Is.EqualTo(_cache.GetId(key, _cache.Version) + ":25"));
             Assert.That(first.Showing, Is.EqualTo("page 1 of 4"));
 
             // group_by is dropped as well: the entry knows its grouping.
@@ -147,7 +145,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             CacheFiles("Alpha", 12);
             CacheFiles("Beta", 1);
-            string token = _cache.GetId(SearchFileContent.BuildCacheKey("Alpha", null, null, SearchGrouping.File)) + ":50";
+            string token = _cache.GetId(SearchFileContent.BuildCacheKey("Alpha", null, null, SearchGrouping.File), _cache.Version) + ":50";
 
             var page = await RunFileAsync(new Dictionary<string, object> { ["text"] = "Beta", ["page_token"] = token });
 
@@ -174,7 +172,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             string key = CacheFiles("Alpha", 12);
 
-            var page = await RunFileAsync(new Dictionary<string, object> { ["page_token"] = _cache.GetId(key) + ":last", ["max_results"] = 50 });
+            var page = await RunFileAsync(new Dictionary<string, object> { ["page_token"] = _cache.GetId(key, _cache.Version) + ":last", ["max_results"] = 50 });
 
             Assert.That(page.Results.Sum(r => r.MatchCount), Is.EqualTo(50));
             Assert.That(page.Results.Last().FilePath, Is.EqualTo("f12.cs"));
@@ -208,7 +206,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         public async Task TokenOfAClearedCache_WithoutText_SaysToRepeatTheFirstRequest()
         {
             string key = CacheFiles("Alpha", 12);
-            string token = _cache.GetId(key) + ":50";
+            string token = _cache.GetId(key, _cache.Version) + ":50";
             _cache.Clear();
 
             var page = await RunFileAsync(new Dictionary<string, object> { ["page_token"] = token });

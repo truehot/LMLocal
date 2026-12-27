@@ -5,10 +5,10 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
-using LMLocal.Infrastructure.VisualStudio;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 {
@@ -71,27 +71,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
             @"(?:::\s*[A-Za-z_$][\w$.]*|:\d+(?:[-\u2013]\d+)?)+$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly SearchScopeResolver _scopeResolver;
         private readonly Func<string, Task> _openFile;
 
-        public FileLinkResolver(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem)
-            : this(vsDependencies, pathResolver, fileSystem, FileViewer.OpenFileAsync)
-        {
-        }
-
         /// <summary>
-        /// Test seam: <paramref name="openFile"/> replaces <see cref="FileViewer.OpenFileAsync"/>.
+        /// Opens each resolved file through <paramref name="openFile"/>: the editor is the caller's choice, so this class holds no Visual Studio dependency.
         /// </summary>
-        internal FileLinkResolver(
-            IVsDependencies vsDependencies,
+        public FileLinkResolver(
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IFileSystem fileSystem,
             Func<string, Task> openFile)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _openFile = openFile ?? throw new ArgumentNullException(nameof(openFile));
@@ -107,12 +102,13 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 if (normalized == null)
                     return FileLinkOpenResult.ForStatus(FileLinkStatus.NotFound);
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return NotFound(normalized, "no solution is open");
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return NotFound(normalized, "nothing is open in Visual Studio");
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
                 if (string.IsNullOrEmpty(solutionDir))
-                    return NotFound(normalized, "the solution directory is unknown");
+                    return NotFound(normalized, "the workspace root is unknown");
 
                 if (_pathResolver.TryResolveFilePath(normalized, solutionDir, out string absolute) && !string.IsNullOrEmpty(absolute))
                 {
@@ -124,7 +120,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
                     // An absolute link is taken literally: it is never searched for by suffix.
                     if (Path.IsPathRooted(normalized))
-                        return NotFound(normalized, "the absolute path does not exist or is outside the solution");
+                        return NotFound(normalized, "the absolute path does not exist or is outside the workspace root");
                 }
 
                 string fileName = Path.GetFileName(normalized);

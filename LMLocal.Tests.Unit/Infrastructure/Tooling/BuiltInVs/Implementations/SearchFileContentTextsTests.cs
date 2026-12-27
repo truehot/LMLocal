@@ -10,6 +10,7 @@ using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search.FileContent;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -356,16 +357,14 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private static SearchFileContent Tool(ISearchResultCache cache)
         {
-            var vs = new Mock<IVsDependencies>();
-            vs.SetupGet(v => v.IsSolutionOpen).Returns(true);
-            vs.Setup(v => v.GetSolutionDirectory()).Returns(SolutionDir);
-            return new SearchFileContent(vs.Object, Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), cache, Mock.Of<IFileSystem>());
+            var workspace = TestWorkspaceContext.ForSolution(SolutionDir);
+            return new SearchFileContent(workspace, Mock.Of<LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.IWorkspaceSourceFactory>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), cache, Mock.Of<IFileSystem>());
         }
 
         /// <summary>Every text of a test is cached, so ExecuteAsync never enumerates solution files.</summary>
         private static void Cache(ISearchResultCache cache, string text, params SearchResult[] results)
         {
-            cache.Set(SearchFileContent.BuildCacheKey(text, null, null, SearchGrouping.File), SolutionDir,
+            cache.Set(SearchFileContent.BuildCacheKey(text, null, null, SearchGrouping.File), cache.Version,
                 new CachedToolResults<SearchResult> { AllResults = results.ToList(), ItemsScanned = 1 });
         }
 

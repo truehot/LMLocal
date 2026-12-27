@@ -78,8 +78,12 @@ namespace LMLocal.Tests.Architecture
             },
             ["LMLocal.Application.SubAgents.ReadRefs.SymbolReferenceRecorder"] = new[]
             {
-                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.GetSymbolInfo",
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.DefinitionItem",
                 "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.GetSymbolInfoJs",
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.ReferenceItem",
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.SymbolDefinitionsBlock",
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.SymbolInfoMultiResponse",
+                "LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.SymbolInfoResponse",
             },
             ["LMLocal.Application.SubAgents.SubAgentsService"] = new[]
             {

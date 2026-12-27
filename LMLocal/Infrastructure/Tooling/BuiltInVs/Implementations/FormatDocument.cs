@@ -5,13 +5,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using EnvDTE;
 using LMLocal.Core.Common;
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Parameters;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Infrastructure.VisualStudio;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json;
 
 namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
@@ -21,6 +24,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     internal class FormatDocument : IFormatDocument
     {
         private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly ISnapshotManager _snapshotManager;
         private readonly IFileSystem _fileSystem;
@@ -29,9 +33,12 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "format_document";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.FullAccess;
 
-        public FormatDocument(IVsDependencies vsDependencies, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public FormatDocument(IVsDependencies vsDependencies, IWorkspaceContext workspace, IPathResolver pathResolver, ISnapshotManager snapshotManager, IFileSystem fileSystem, IToolPathResolver toolPathResolver = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _snapshotManager = snapshotManager ?? throw new ArgumentNullException(nameof(snapshotManager));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -40,7 +47,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
-            if (!FilePathList.TryParse(parameters, out List<string> filePaths, out string pathsError, ExistingFileCheck()))
+            string solutionDir = _workspace.Current.RootDirectory;
+
+            if (!FilePathList.TryParse(parameters, out List<string> filePaths, out string pathsError, ExistingFileCheck(solutionDir)))
                 return ErrorResponse(pathsError);
 
             bool organizeUsings = true;
@@ -51,14 +60,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
 
             if (filePaths.Count == 1)
-                return await FormatOneAsync(filePaths[0], organizeUsings, cancellationToken);
+                return await FormatOneAsync(filePaths[0], solutionDir, organizeUsings, cancellationToken);
 
             var batch = new FileBatchResponse<FormatCodeResponse> { TotalFiles = filePaths.Count };
             foreach (string filePath in filePaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                FormatCodeResponse one = await FormatOneAsync(filePath, organizeUsings, cancellationToken);
+                FormatCodeResponse one = await FormatOneAsync(filePath, solutionDir, organizeUsings, cancellationToken);
                 if (!one.Success && string.IsNullOrEmpty(one.FilePath))
                     one.FilePath = filePath;
 
@@ -76,9 +85,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         /// <summary>
         /// Lets <see cref="FilePathList"/> keep a single path that contains a comma when that path is an existing file.
         /// </summary>
-        private Func<string, bool> ExistingFileCheck()
+        private Func<string, bool> ExistingFileCheck(string solutionDir)
         {
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
             if (string.IsNullOrEmpty(solutionDir))
                 return null;
 
@@ -86,13 +94,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                            && _fileSystem.FileExists(absolutePath);
         }
 
-        private async Task<FormatCodeResponse> FormatOneAsync(string filePathParam, bool organizeUsings, CancellationToken cancellationToken)
+        private async Task<FormatCodeResponse> FormatOneAsync(string filePathParam, string solutionDir, bool organizeUsings, CancellationToken cancellationToken)
         {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
             if (string.IsNullOrEmpty(solutionDir))
-                return ErrorResponse("Solution directory not available.");
+                return ErrorResponse("Workspace root not available.");
 
             ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                 filePathParam, "file_path", ToolPathKind.File, false, solutionDir, cancellationToken).ConfigureAwait(false);
@@ -100,6 +105,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return ErrorResponse(resolved.Error);
 
             string absolutePath = resolved.AbsolutePath;
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
             var dte = _vsDependencies.GetDTE();
             if (dte == null)
@@ -157,11 +164,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                     };
                 }
 
-                await _snapshotManager.SnapshotFileAsync(absolutePath, SnapshotChangeStatus.BeforeModify, cancellationToken);
+                await TaskScheduler.Default;
+                await _snapshotManager.SnapshotFileAsync(absolutePath, SnapshotChangeStatus.BeforeModify, cancellationToken).ConfigureAwait(false);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
+                string note = null;
                 bool isCSharpFile = string.Equals(Path.GetExtension(absolutePath), ".cs", StringComparison.OrdinalIgnoreCase);
                 if (organizeUsings && isCSharpFile)
-                    dte.ExecuteCommand("Edit.RemoveAndSort");
+                {
+                    if (IsCommandAvailable(dte, "Edit.RemoveAndSort") == false)
+                    {
+                        note = "organize_usings was skipped: the 'Edit.RemoveAndSort' command is not available in this workspace (an open folder has no C# project); the file was formatted without sorting usings.";
+                    }
+                    else
+                    {
+                        dte.ExecuteCommand("Edit.RemoveAndSort");
+                    }
+                }
 
                 dte.ExecuteCommand("Edit.FormatDocument");
 
@@ -169,7 +188,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return new FormatCodeResponse
                 {
                     Success = true,
-                    FilePath = ReportedPath(absolutePath, solutionDir)
+                    FilePath = ReportedPath(absolutePath, solutionDir),
+                    Note = note
                 };
             }
             catch (Exception ex)
@@ -277,7 +297,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Formats a code file using Visual Studio's built-in formatting engine. Normalizes indentation, spacing, and line breaks according to the solution's .editorconfig or VS settings. Works on any file type supported by the VS editor (C#, XML, JSON, etc.); for a file type VS cannot format (e.g. Markdown) the file is left unchanged and the response has skipped=true; the organize_usings step optionally removes unused 'using' directives and sorts them first and applies only to C# files. Fails if the file does not exist or cannot be resolved. Several files: one call with comma-separated paths in file_path.",
+                Description = "Formats a code file using Visual Studio's built-in formatting engine. Normalizes indentation, spacing, and line breaks according to the workspace's .editorconfig or VS settings. Works on any file type supported by the VS editor (C#, XML, JSON, etc.); for a file type VS cannot format (e.g. Markdown) the file is left unchanged and the response has skipped=true; the organize_usings step optionally removes unused 'using' directives and sorts them first and applies only to C# files. Fails if the file does not exist or cannot be resolved. Several files: one call with comma-separated paths in file_path.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",

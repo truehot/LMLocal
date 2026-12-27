@@ -46,6 +46,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                 .Returns(new List<ToolDefinition> { readOnly, write }.AsReadOnly());
             _builtIn.Setup(b => b.ToolExists("read_file_lines")).Returns(true);
             _builtIn.Setup(b => b.ToolExists("replace_file_content")).Returns(true);
+
+            // Every tool of these tests works in the open workspace; the workspace rule has its own tests.
+            _builtIn.Setup(b => b.IsSupportedInWorkspace("read_file_lines")).Returns(true);
+            _builtIn.Setup(b => b.IsSupportedInWorkspace("replace_file_content")).Returns(true);
             _builtIn.Setup(b => b.GetToolAccessLevel("read_file_lines")).Returns(ToolAccessLevel.ReadOnly);
             _builtIn.Setup(b => b.GetToolAccessLevel("replace_file_content")).Returns(ToolAccessLevel.FullAccess);
 
@@ -56,7 +60,8 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                 _builtIn.Object,
                 _mcp.Object,
                 _catalog.Object,
-                _parallel.Object);
+                _parallel.Object,
+                LMLocal.Tests.Unit.Internal.TestHelpers.TestWorkspaceContext.ForSolution(@"C:\Work\Solution"));
         }
 
         private static SubAgentDefinition Agent(string id, bool enabled = true, bool? exposed = null, params string[] allowedTools)

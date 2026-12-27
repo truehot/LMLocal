@@ -39,7 +39,7 @@ namespace LMLocal.Infrastructure.WebView.Models
         public List<UsageModelResponse> Models { get; set; } = new List<UsageModelResponse>();
 
         /// <summary>
-        /// BY SOLUTION rows; the dialog shows the block only when the selection holds more than one solution.
+        /// BY WORKSPACE rows; the dialog shows the block only when the selection holds more than one solution.
         /// </summary>
         [JsonProperty("solutions")]
         public List<UsageSolutionResponse> Solutions { get; set; } = new List<UsageSolutionResponse>();
@@ -233,11 +233,11 @@ namespace LMLocal.Infrastructure.WebView.Models
     }
 
     /// <summary>
-    /// One BY SOLUTION row: the tokens spent in one solution and the time of its main requests.
+    /// One BY WORKSPACE row: the tokens spent in one solution and the time of its main requests.
     /// </summary>
     public class UsageSolutionResponse
     {
-        /// <summary>Name of the solution; null for the records made with no solution open, which the dialog shows as "No solution".</summary>
+        /// <summary>Name of the solution; null for the records made with nothing open, which the dialog shows as "No workspace".</summary>
         [JsonProperty("name")]
         public string Name { get; set; }
 

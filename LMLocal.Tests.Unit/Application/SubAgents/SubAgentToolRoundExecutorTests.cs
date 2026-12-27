@@ -82,8 +82,9 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             Assert.That(results.Select(r => r.ToolCallId), Is.EqualTo(new[] { "c1", "c2" }));
             Assert.That(results[0].Result, Is.EqualTo("found"));
-            Assert.That(_events.Select(e => e.Step), Is.EqualTo(new[] { 1, 2 }));
-            Assert.That(_events.Select(e => e.ToolName), Is.EqualTo(new[] { "find_files", "read_file_lines" }));
+            Assert.That(_events.Select(e => e.Step), Is.EqualTo(new[] { 1, 2, 2 }));
+            Assert.That(_events.Select(e => e.ToolName), Is.EqualTo(new[] { "find_files", "read_file_lines", null }));
+            Assert.That(_events.Last().Message, Is.EqualTo("done"), "one done per round, after its last tool");
             Assert.That(executor.Steps, Is.EqualTo(2));
             Assert.That(executor.UsedTools, Is.EquivalentTo(new[] { "find_files", "read_file_lines" }));
         }
@@ -99,6 +100,59 @@ namespace LMLocal.Tests.Unit.Application.SubAgents
 
             Assert.That(executor.Steps, Is.EqualTo(2));
             Assert.That(executor.UsedTools, Has.Count.EqualTo(1), "used tools are a case-insensitive set");
+        }
+
+        [Test]
+        public async Task Done_TakesNoStepNumber()
+        {
+            Returns("find_files", "found");
+            var executor = CreateExecutor(Queue("find_files"));
+
+            await executor.ExecuteAsync(new[] { Call("find_files", "c1") }, CancellationToken.None);
+            await executor.ExecuteAsync(new[] { Call("find_files", "c2") }, CancellationToken.None);
+
+            Assert.That(_events.Select(e => e.Step), Is.EqualTo(new[] { 1, 1, 2, 2 }));
+            Assert.That(_events.Select(e => e.Message), Is.EqualTo(new[] { null, "done", null, "done" }));
+        }
+
+        [Test]
+        public async Task ToolError_IsFollowedByDone()
+        {
+            Returns("find_files", null, error: "Access denied");
+            var executor = CreateExecutor(Queue("find_files"));
+
+            await executor.ExecuteAsync(new[] { Call("find_files", "c1") }, CancellationToken.None);
+
+            Assert.That(_events.Select(e => e.Message), Is.EqualTo(new[] { null, "done" }));
+        }
+
+        [Test]
+        public async Task RoundWithoutAllowedTools_DoesNotRepeatDone()
+        {
+            Returns("find_files", "found");
+            var executor = CreateExecutor(Queue("find_files"));
+
+            await executor.ExecuteAsync(new[] { Call("find_files", "c1") }, CancellationToken.None);
+            await executor.ExecuteAsync(new[] { Call("delete_file", "c2") }, CancellationToken.None);
+
+            Assert.That(_events.Select(e => e.Message), Is.EqualTo(new[] { null, "done" }));
+        }
+
+        /// <summary>The manager returns a cancelled tool as a result with an error, it does not throw.</summary>
+        [Test]
+        public async Task CancelledDuringTool_ReportsNoDone()
+        {
+            using (var cts = new CancellationTokenSource())
+            {
+                _manager
+                    .Setup(m => m.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<ToolQueue>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
+                    .Callback(() => cts.Cancel())
+                    .ReturnsAsync(new ToolExecutionResult { ToolName = "find_files", Error = "Tool execution stopped before completion: find_files" });
+
+                await CreateExecutor(Queue("find_files")).ExecuteAsync(new[] { Call("find_files", "c1") }, cts.Token);
+            }
+
+            Assert.That(_events.Select(e => e.ToolName), Is.EqualTo(new[] { "find_files" }));
         }
 
         [Test]

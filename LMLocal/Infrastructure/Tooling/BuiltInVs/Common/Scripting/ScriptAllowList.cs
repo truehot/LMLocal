@@ -116,6 +116,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
 
                 "LMLocal.ScriptHost.Api.Solution", "LMLocal.ScriptHost.Api.Files", "LMLocal.ScriptHost.Api.Scratch",
                 "LMLocal.ScriptHost.Api.Json", "LMLocal.ScriptHost.Api.Csv", "LMLocal.ScriptHost.Api.Bench",
+                "LMLocal.ScriptHost.Api.Llm", "LMLocal.ScriptHost.Api.LlmOptions",
                 "LMLocal.ScriptHost.Api.BenchResult", "LMLocal.ScriptHost.Api.FileEntry",
                 "LMLocal.ScriptHost.ScriptApiException"
             };

@@ -1,3 +1,4 @@
+using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Models;
 using System;
 using System.Collections;
@@ -21,7 +22,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
     internal class ReadFileLines : IReadFileLines
     {
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly IMissingFileHint _missingFileHint;
@@ -44,9 +45,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "read_file_lines";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
-        public ReadFileLines(IVsDependencies vsDependencies, IPathResolver pathResolver, IFileSystem fileSystem, IMissingFileHint missingFileHint = null, IToolPathResolver toolPathResolver = null)
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
+        public ReadFileLines(IWorkspaceContext workspace, IPathResolver pathResolver, IFileSystem fileSystem, IMissingFileHint missingFileHint = null, IToolPathResolver toolPathResolver = null)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _missingFileHint = missingFileHint ?? new MissingFileHint(pathResolver, fileSystem);
@@ -58,7 +61,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Read lines from files in the open solution. Set start_line and end_line if you know the line range. " +
+                Description = "Read lines from files in the open workspace (solution). Set start_line and end_line if you know the line range. " +
                     "To read the last N lines of a file, set start_line to -N (e.g. start_line: -60) and omit end_line. " +
                     $"With positive start_line and no end_line, one call reads up to {DefaultWindowLines} lines. " +
                     $"When several ranges are known up front, read them in ONE call: one entry of files per range (up to {MaxFiles}), including different ranges of the same file or multiple files - do not send separate read_file_lines calls for them. " +
@@ -133,10 +136,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (!string.IsNullOrEmpty(error))
                     return Error(error, parameters?.TryGetValue("file_path", out var fp) == true ? fp?.ToString() : "");
 
-                if (!_vsDependencies.IsSolutionOpen)
-                    return Error("No solution is currently open.", filePath);
+                var workspace = _workspace.Current;
+                if (!workspace.IsOpen)
+                    return Error(WorkspaceMessages.NothingOpen, filePath);
 
-                string solutionDir = _vsDependencies.GetSolutionDirectory();
+                string solutionDir = workspace.RootDirectory;
                 ToolPathResult resolved = await _toolPathResolver.ResolveAsync(
                     filePath, "file_path", ToolPathKind.File, true, solutionDir, cancellationToken).ConfigureAwait(false);
 

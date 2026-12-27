@@ -28,7 +28,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
     {
         private const int SnippetRadius = 150;
 
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IPathResolver _pathResolver;
         private readonly IFileSystem _fileSystem;
         private readonly ISettingsManager _settingsManager;
@@ -42,14 +42,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         public string ToolName => "search_solution_knowledge";
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
 
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
+
         public SearchKnowledge(
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IPathResolver pathResolver,
             IFileSystem fileSystem,
             ISettingsManager settingsManager,
             ISearchResultCache searchCache)
         {
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
@@ -77,7 +79,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Search the solution knowledge base stored in Markdown files for project conventions, architecture decisions, plans, and other documented knowledge. Use when you need information from project documentation or plans stored in the solution knowledge base. Do not use this tool for source code search or file content outside the knowledge base. Prefer short keyword phrases, technical terms, identifiers, feature names, or concise topics over full sentences. Exact-phrase matches score highest. Returns the most relevant matching files with their file path, last-modified date, closest Markdown heading, and a short relevant snippet. If the needed information is not found, do not guess. Lines are 1-indexed. When deciding which document to update or whether to create a new one, use this tool first to find relevant existing documentation. Independent: several calls can go in one response.",
+                Description = "Search the workspace knowledge base stored in Markdown files for project conventions, architecture decisions, plans, and other documented knowledge. Use when you need information from project documentation or plans stored in the workspace knowledge base. Do not use this tool for source code search or file content outside the knowledge base. Prefer short keyword phrases, technical terms, identifiers, feature names, or concise topics over full sentences. Exact-phrase matches score highest. Returns the most relevant matching files with their file path, last-modified date, closest Markdown heading, and a short relevant snippet. If the needed information is not found, do not guess. Lines are 1-indexed. When deciding which document to update or whether to create a new one, use this tool first to find relevant existing documentation. Independent: several calls can go in one response.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -93,20 +95,23 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         public async Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
         {
+            int cacheVersion = _searchCache.Version;
+
             var (query, maxResults, error) = ExtractAndValidateParameters(parameters);
             if (error != null)
                 return Failure(error);
 
-            if (!_vsDependencies.IsSolutionOpen)
-                return Failure("No solution is currently open.");
+            var workspace = _workspace.Current;
+            if (!workspace.IsOpen)
+                return Failure(WorkspaceMessages.NothingOpen);
 
-            string solutionDir = _vsDependencies.GetSolutionDirectory();
+            string solutionDir = workspace.RootDirectory;
 
             await TaskScheduler.Default;
 
             try
             {
-                var files = EnumerateKnowledgeFiles(solutionDir, cancellationToken);
+                var files = EnumerateKnowledgeFiles(solutionDir, cacheVersion, cancellationToken);
                 if (files.Count == 0)
                     return Success(new List<KnowledgeMatchResult>(), 0, KnowledgeSearchOutcome.NoFiles);
 
@@ -180,14 +185,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
-        private List<KnowledgeFileEntry> EnumerateKnowledgeFiles(string solutionDir, CancellationToken cancellationToken)
+        private List<KnowledgeFileEntry> EnumerateKnowledgeFiles(string solutionDir, int cacheVersion, CancellationToken cancellationToken)
         {
             var paths = GetKnowledgePaths();
             if (paths.Length == 0)
                 return new List<KnowledgeFileEntry>();
 
             var cacheKey = BuildCacheKey(paths);
-            if (_searchCache.TryGet(cacheKey, solutionDir, out CachedToolResults<KnowledgeFileEntry> cached)
+            if (_searchCache.TryGet(cacheKey, cacheVersion, out CachedToolResults<KnowledgeFileEntry> cached)
                 && cached != null
                 && cached.AllResults != null)
             {
@@ -196,7 +201,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var entries = ScanKnowledgeFiles(solutionDir, paths, cancellationToken);
 
-            _searchCache.Set(cacheKey, solutionDir, new CachedToolResults<KnowledgeFileEntry>
+            _searchCache.Set(cacheKey, cacheVersion, new CachedToolResults<KnowledgeFileEntry>
             {
                 AllResults = entries
             });

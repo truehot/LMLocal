@@ -208,5 +208,28 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(resolver.TryGetRelativePath(fileWithParents, basePath, out string rel), Is.True);
             Assert.That(rel, Is.EqualTo("file.txt"));
         }
+
+        [TestCase(@"D:\Work\a.cs", @"Work\a.cs")]
+        [TestCase(@"D:\a.cs", "a.cs")]
+        [TestCase(@"D:\", ".")]
+        public void TryGetRelativePath_FromADriveRoot(string path, string expected)
+        {
+            Assert.That(new PathResolver().TryGetRelativePath(path, @"D:\", out string relative), Is.True);
+            Assert.That(relative, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void TryGetRelativePath_FromAnotherDriveRoot_IsFalse()
+        {
+            Assert.That(new PathResolver().TryGetRelativePath(@"C:\Work\a.cs", @"D:\", out string relative), Is.False);
+            Assert.That(relative, Is.Null);
+        }
+
+        [Test]
+        public void TryResolveFilePath_AgainstADriveRoot_StaysOnThatRoot()
+        {
+            Assert.That(new PathResolver().TryResolveFilePath(@"src\a.cs", @"D:\", out string resolved), Is.True);
+            Assert.That(resolved, Is.EqualTo(@"D:\src\a.cs"));
+        }
     }
 }

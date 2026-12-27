@@ -106,6 +106,39 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             Assert.That(result.Tools.Count, Is.EqualTo(0));
         }
 
+        [Test]
+        public async Task LoadAsync_OldToolName_KeepsTheToolDisabledUnderTheNewName()
+        {
+            var fs = new InMemoryFileSystem();
+            var settings = new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" };
+            await fs.WriteAllBytesAsync(
+                BuildExpectedFilePath("LMLocalChat"),
+                Encoding.UTF8.GetBytes("{\"tools\":[{\"id\":\"get_solution_overview\",\"enabled\":false}]}"));
+
+            var result = await new ToolsConfigManager(fs, settings).LoadAsync();
+
+            Assert.That(result.Tools.Count, Is.EqualTo(1));
+            Assert.That(result.Tools[0].Id, Is.EqualTo("get_workspace_overview"));
+            Assert.That(result.Tools[0].Enabled, Is.False);
+        }
+
+        [TestCase("get_solution_overview", "get_workspace_overview")]
+        [TestCase("get_workspace_overview", "get_solution_overview")]
+        public async Task LoadAsync_BothToolNames_TheEntryWithTheCurrentNameWins(string firstName, string secondName)
+        {
+            var fs = new InMemoryFileSystem();
+            var settings = new TestSettingsManager { LocalAppDataFolder = "LMLocalChat" };
+            string json = "{\"tools\":[{\"id\":\"" + firstName + "\",\"enabled\":" + (firstName == "get_workspace_overview" ? "true" : "false")
+                + "},{\"id\":\"" + secondName + "\",\"enabled\":" + (secondName == "get_workspace_overview" ? "true" : "false") + "}]}";
+            await fs.WriteAllBytesAsync(BuildExpectedFilePath("LMLocalChat"), Encoding.UTF8.GetBytes(json));
+
+            var result = await new ToolsConfigManager(fs, settings).LoadAsync();
+
+            Assert.That(result.Tools.Count, Is.EqualTo(1), "both entries name the same tool");
+            Assert.That(result.Tools[0].Id, Is.EqualTo("get_workspace_overview"));
+            Assert.That(result.Tools[0].Enabled, Is.True, "the entry written with the current name keeps its state whichever comes first");
+        }
+
         /// <summary>
         /// Verifies that LoadAsync returns a default configuration when the file exists but is empty.
         /// </summary>

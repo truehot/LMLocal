@@ -7,6 +7,7 @@ using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Application.Tool;
 using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations;
+using LMLocal.Infrastructure.Tooling.ConsoleCommands;
 using LMLocal.Infrastructure.Tooling.Scripts;
 using LMLocal.Infrastructure.WebView.Controllers;
 using Moq;
@@ -49,6 +50,17 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public async Task GetRequirement_NameInAnotherCase_StillNeedsTheCard()
+        {
+            var rules = new ScriptToolApprovalRules(_config.Object);
+
+            ToolApprovalRequirement requirement = await rules.GetRequirementAsync("CSharp_Script");
+
+            Assert.That(requirement.Required, Is.True);
+            Assert.That(requirement.ToolName, Is.EqualTo(RunCSharpScript.Name));
+        }
+
+        [Test]
         public async Task GetRequirement_OtherTool_IsNotRequired()
         {
             var rules = new ScriptToolApprovalRules(_config.Object);
@@ -63,7 +75,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         {
             var rules = new ScriptToolApprovalRules(_config.Object);
 
-            await rules.SetAlwaysAllowAsync(ScriptToolApprovalRules.ServerName, RunCSharpScript.Name);
+            await rules.SetAlwaysAllowAsync(new ToolApprovalRequirement { ToolName = RunCSharpScript.Name });
 
             _config.Verify(c => c.SetApprovalModeAsync(ToolApprovalModes.Allow, It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -76,20 +88,34 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
                 .ReturnsAsync(new ToolApprovalRequirement { Required = true, ServerName = "srv", ToolName = "mcp_tool", Mode = ToolApprovalModes.Ask });
             mcp.Setup(m => m.GetRequirementAsync(It.Is<string>(n => n != "mcp_tool"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ToolApprovalRequirement.NotRequired());
-            var composite = new CompositeToolApprovalRules(mcp.Object, new ScriptToolApprovalRules(_config.Object));
+            var composite = new CompositeToolApprovalRules(mcp.Object, new ScriptToolApprovalRules(_config.Object), new RunCommandApprovalRules(new Mock<ISettingsManager>().Object));
 
             ToolApprovalRequirement forMcp = await composite.GetRequirementAsync("mcp_tool");
             ToolApprovalRequirement forScript = await composite.GetRequirementAsync(RunCSharpScript.Name);
             ToolApprovalRequirement forOther = await composite.GetRequirementAsync("read_file_lines");
-            await composite.SetAlwaysAllowAsync("srv", "mcp_tool");
-            await composite.SetAlwaysAllowAsync(ScriptToolApprovalRules.ServerName, RunCSharpScript.Name);
+            await composite.SetAlwaysAllowAsync(forMcp);
+            await composite.SetAlwaysAllowAsync(forScript);
 
             Assert.That(forMcp.ServerName, Is.EqualTo("srv"));
             Assert.That(forScript.ServerName, Is.EqualTo(ScriptToolApprovalRules.ServerName));
             Assert.That(forOther.Required, Is.False);
-            mcp.Verify(m => m.SetAlwaysAllowAsync("srv", "mcp_tool", It.IsAny<CancellationToken>()), Times.Once);
-            mcp.Verify(m => m.SetAlwaysAllowAsync(ScriptToolApprovalRules.ServerName, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            mcp.Verify(m => m.SetAlwaysAllowAsync(forMcp, It.IsAny<CancellationToken>()), Times.Once);
+            mcp.Verify(m => m.SetAlwaysAllowAsync(forScript, It.IsAny<CancellationToken>()), Times.Never);
             _config.Verify(c => c.SetApprovalModeAsync(ToolApprovalModes.Allow, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(ScriptToolApprovalRules.ServerName)]
+        [TestCase(RunCommandApprovalRules.ServerName)]
+        public async Task Composite_McpServerNamedLikeABuiltInSource_KeepsItsOwnPermission(string serverName)
+        {
+            var requirement = new ToolApprovalRequirement { Required = true, ServerName = serverName, ToolName = "search", Journal = ToolApprovalJournals.Mcp };
+            var mcp = new Mock<IToolApprovalRules>();
+            var composite = new CompositeToolApprovalRules(mcp.Object, new ScriptToolApprovalRules(_config.Object), new RunCommandApprovalRules(new Mock<ISettingsManager>().Object));
+
+            await composite.SetAlwaysAllowAsync(requirement);
+
+            mcp.Verify(m => m.SetAlwaysAllowAsync(requirement, It.IsAny<CancellationToken>()), Times.Once);
+            _config.Verify(c => c.SetApprovalModeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

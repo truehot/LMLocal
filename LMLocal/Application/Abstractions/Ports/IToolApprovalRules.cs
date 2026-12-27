@@ -17,8 +17,8 @@ namespace LMLocal.Application.Abstractions.Ports
         Task<ToolApprovalRequirement> GetRequirementAsync(string toolName, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Stores the permanent permission of one tool, so its future calls run without a card.
+        /// Stores the permanent permission of the tool <paramref name="requirement"/> was given for, so its future calls run without a card.
         /// </summary>
-        Task SetAlwaysAllowAsync(string serverName, string toolName, CancellationToken cancellationToken = default);
+        Task SetAlwaysAllowAsync(ToolApprovalRequirement requirement, CancellationToken cancellationToken = default);
     }
 }

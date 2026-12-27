@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 using System.Threading;
 using System.Threading.Tasks;
@@ -129,6 +129,118 @@ namespace LMLocal.Tests.Unit.Services
             Assert.That(captured, Is.Not.Null);
             Assert.That(captured.Headers, Is.Not.Null);
             Assert.That(captured.Headers, Is.Empty);
+        }
+
+        // =========================================================================
+        // GetCompletionAsync — provider profile lookup
+        // =========================================================================
+
+        [TestCase("openai", 7, "https://own.example.com", "own-key")]
+        [TestCase("OpenAI", 7, "https://own.example.com", "own-key")]
+        [TestCase("openai", 1, "https://first.example.com", "first-key")]
+        [TestCase("ollama", 1, "http://localhost:11434", "")]
+        public async Task GetCompletionAsync_UsesTheProfileWithTheSavedTypeAndId(string providerType, int providerId, string expectedUrl, string expectedKey)
+        {
+            var context = await CaptureLookupContextAsync(providerType, providerId);
+
+            Assert.That(context.BaseUrl, Is.EqualTo(expectedUrl));
+            Assert.That(context.ApiKey, Is.EqualTo(expectedKey));
+            Assert.That(context.ProviderType, Is.EqualTo(providerType));
+        }
+
+        [Test]
+        public async Task GetCompletionAsync_RemovedProfile_PassesNoConnection()
+        {
+            var context = await CaptureLookupContextAsync("openai", 42);
+
+            Assert.That(context.BaseUrl, Is.Null);
+            Assert.That(context.ApiKey, Is.Null);
+            Assert.That(context.Headers, Is.Empty);
+        }
+
+        [Test]
+        public async Task GetCompletionAsync_OwnProfileWithTheBuiltInPair_UsesTheOwnConnectionAndHeaders()
+        {
+            _configManagerMock
+                .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AutocompletionsConfig { Enabled = true, ModelId = "deepseek-coder", ProviderId = 3, ProviderType = "openai" });
+
+            _providersConfigManagerMock
+                .Setup(p => p.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProvidersConfigFile
+                {
+                    DefaultProviders = new List<CustomProvider>
+                    {
+                        new CustomProvider { Id = 3, ProviderType = "openai", ProviderName = "OpenAI compatible", CustomBaseUrl = "" }
+                    },
+                    Providers = new List<CustomProvider>
+                    {
+                        new CustomProvider
+                        {
+                            Id = 3,
+                            ProviderType = "openai",
+                            ProviderName = "Own",
+                            CustomBaseUrl = "https://own.example.com",
+                            CustomApiKey = "own-key",
+                            Headers = new Dictionary<string, string> { ["X-Team"] = "backend" }
+                        }
+                    }
+                });
+
+            CompletionContext captured = null;
+            _openApiAdapterMock
+                .Setup(a => a.SendCompletionAsync(It.IsAny<CompletionContext>(), It.IsAny<CancellationToken>()))
+                .Callback<CompletionContext, CancellationToken>((context, ct) => captured = context)
+                .ReturnsAsync("x");
+
+            await _service.GetCompletionAsync(
+                new CompletionParameters { Prompt = "a", Suffix = "b", MaxTokens = 5, Temperature = 0 },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(captured.BaseUrl, Is.EqualTo("https://own.example.com"));
+                Assert.That(captured.ApiKey, Is.EqualTo("own-key"));
+                Assert.That(captured.Headers["X-Team"], Is.EqualTo("backend"));
+            }
+        }
+
+        /// <summary>
+        /// Runs a completion against a fixed set of profiles, where the built-in Ollama and an own profile share the ID 1.
+        /// </summary>
+        private async Task<CompletionContext> CaptureLookupContextAsync(string providerType, int providerId)
+        {
+            _configManagerMock
+                .Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AutocompletionsConfig { Enabled = true, ModelId = "deepseek-coder", ProviderId = providerId, ProviderType = providerType });
+
+            _providersConfigManagerMock
+                .Setup(p => p.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProvidersConfigFile
+                {
+                    DefaultProviders = new List<CustomProvider>
+                    {
+                        new CustomProvider { Id = 1, ProviderType = "ollama", CustomBaseUrl = "http://localhost:11434", CustomApiKey = "" }
+                    },
+                    Providers = new List<CustomProvider>
+                    {
+                        new CustomProvider { Id = 1, ProviderType = "openai", CustomBaseUrl = "https://first.example.com", CustomApiKey = "first-key" },
+                        new CustomProvider { Id = 7, ProviderType = "openai", CustomBaseUrl = "https://own.example.com", CustomApiKey = "own-key" }
+                    }
+                });
+
+            CompletionContext captured = null;
+            _openApiAdapterMock
+                .Setup(a => a.SendCompletionAsync(It.IsAny<CompletionContext>(), It.IsAny<CancellationToken>()))
+                .Callback<CompletionContext, CancellationToken>((context, ct) => captured = context)
+                .ReturnsAsync("x");
+
+            await _service.GetCompletionAsync(
+                new CompletionParameters { Prompt = "a", Suffix = "b", MaxTokens = 5, Temperature = 0 },
+                CancellationToken.None);
+
+            Assert.That(captured, Is.Not.Null);
+            return captured;
         }
 
         // =========================================================================

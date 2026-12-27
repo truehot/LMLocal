@@ -83,20 +83,20 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
         private readonly IScriptsConfigManager _config;
         private readonly IScriptSandbox _sandbox;
-        private readonly IVsDependencies _vsDependencies;
+        private readonly IWorkspaceContext _workspace;
         private readonly IChatPersistenceService _chatPersistence;
         private readonly ISettingsManager _settings;
 
         public ScriptFiles(
             IScriptsConfigManager config,
             IScriptSandbox sandbox,
-            IVsDependencies vsDependencies,
+            IWorkspaceContext workspace,
             IChatPersistenceService chatPersistence,
             ISettingsManager settings = null)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _sandbox = sandbox ?? throw new ArgumentNullException(nameof(sandbox));
-            _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
+            _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _chatPersistence = chatPersistence ?? throw new ArgumentNullException(nameof(chatPersistence));
             _settings = settings;
         }
@@ -107,6 +107,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         internal Func<string, ScriptHeader> HeaderReader { get; set; } = ScriptLibrary.ReadHeaderOfFile;
 
         public ToolAccessLevel AccessLevel => ToolAccessLevel.ReadOnly;
+
+        public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.All;
 
         /// <summary>
         /// Offered together with csharp_script only: scripts are switched on, write tools are on (as csharp_script
@@ -260,7 +262,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 if (action == null)
                     return Failure($"'{ActionParameter}' is required, one of: {string.Join(", ", Actions)}.");
 
-                string solutionDirectory = _vsDependencies.IsSolutionOpen ? _vsDependencies.GetSolutionDirectory() : null;
+                var workspace = _workspace.Current;
+                string solutionDirectory = workspace.IsOpen ? workspace.RootDirectory : null;
 
                 switch (action)
                 {
@@ -372,7 +375,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return DescribeFailure(folderError);
 
             if (folder == null)
-                return DescribeFailure($"The saved scripts folder '{configured}' was not found in the open solution.");
+                return DescribeFailure($"The saved scripts folder '{configured}' was not found in the open workspace.");
 
             FileStream stream = ScriptLibrary.OpenScript(folder, name, out string normalizedName, out string openError);
             if (stream == null)
@@ -485,7 +488,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return Failure(folderError);
 
             if (folder == null)
-                return Failure($"The saved scripts folder '{configured}' was not found in the open solution.");
+                return Failure($"The saved scripts folder '{configured}' was not found in the open workspace.");
 
             FileStream stream = ScriptLibrary.OpenScript(folder, name, out string normalizedName, out string openError);
             if (stream == null)

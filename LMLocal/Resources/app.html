@@ -340,7 +340,7 @@
                         <div class="settings-group">
                             <label for="provider-select" class="settings-label">AI provider</label>
                             <span class="settings-description">
-                                Select LM Studio, Ollama, Jan, llama.cpp, Unsloth, OpenAI compatible, or one of your profiles. For cloud providers, add a profile in <strong>Providers...</strong> — it keeps the base URL and API key together. <strong>DeepSeek</strong>, <strong>Gemini</strong> and <strong>Together AI</strong> are available only as profiles.
+                                Select LM Studio, Ollama, Jan, llama.cpp, Unsloth, OpenAI compatible, or one of your profiles. For cloud providers, add a profile in <strong>Providers...</strong> — it keeps the base URL and API key together. <strong>OpenAI Responses API</strong>, <strong>Anthropic Messages API</strong>, <strong>DeepSeek</strong>, <strong>Gemini</strong> and <strong>Together AI</strong> are available only as profiles.
                             </span>
                             <select name="Provider" id="provider-select" data-setting="Provider" class="settings-select">
                             </select>
@@ -348,7 +348,7 @@
                         <div class="settings-group">
                             <label for="base-url-input" class="settings-label">API base URL</label>
                             <span class="settings-description">
-                                Base URL of your local or remote LLM server. Enter the base URL without <code>/v1</code> — it is appended automatically.
+                                Base URL of your local or remote LLM server. Enter it without <code>/v1</code> — the API path is added automatically.
                                 <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
                                     Sending requests to external endpoints (non-localhost) will transmit your prompts and data to that provider. Make sure you trust their privacy policy.
                                 </span>
@@ -379,7 +379,7 @@
                         <div class="settings-group">
                             <label for="trusted-server-certifiate-path" class="settings-label">Trusted server certificate</label>
                             <span class="settings-description">
-                                Path to a public certificate (.cer/.crt/.pem) for self-signed or private CA servers. Leave empty for default trust.
+                                Path to the server's own public certificate (.cer/.crt/.pem), for servers with a self-signed or private CA certificate. Leave empty for default trust.
                             </span>
                             <div class="input-with-button">
                                 <input id="trusted-server-certifiate-path" type="text" name="TrustedServerCertificatePath" data-setting="TrustedServerCertificatePath" placeholder="C:\certs\my-server.cer">
@@ -426,7 +426,7 @@
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Enable built-in AI tools (read-only)</span>
                                     <span class="checkbox-description">
-                                        Allows the AI to see your open solution and read files for smarter, context‑aware help.
+                                        Allows the AI to see your open solution or folder and read files for smarter, context‑aware help.
                                         <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
                                             Requires a model that supports function calling.
                                         </span>
@@ -440,13 +440,32 @@
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Enable built-in AI tools (write/modify)</span>
                                     <span class="checkbox-description">
-                                        Extends AI tools to allow automatic file editing and applying modifications directly to your solution.
+                                        Extends AI tools to allow automatic file editing and applying modifications directly to your solution or folder.
                                         <span style="display: block; margin-top: 6px; opacity: 0.6; font-size: 0.9em; font-style: italic;">
-                                            Recommended only for solutions under source control (Git) so you can review and revert any automated changes.
+                                            Recommended only for code under source control (Git) so you can review and revert any automated changes.
                                         </span>
                                     </span>
                                 </span>
                             </label>
+                        </div>
+                        <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableAiWriteTools" data-reset-when-disabled>
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableRunCommand">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Let the AI run commands (dotnet, npm, npx)</span>
+                                    <span class="checkbox-description">
+                                        Commands run with your Windows permissions and can change or delete any file you can.
+                                        Their changes are not shown in the Changes panel and cannot be undone there.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group settings-sub" data-depends-on="EnableRunCommand">
+                            <label for="settings-run-command-approval" class="settings-label">Command runs</label>
+                            <select id="settings-run-command-approval" name="RunCommandApprovalMode" data-setting="RunCommandApprovalMode" class="settings-select">
+                                <option value="ask">Ask every time</option>
+                                <option value="allow">Allow all</option>
+                            </select>
                         </div>
                         <div class="settings-group checkbox-group settings-sub" data-depends-on="EnableAiTools">
                             <label class="checkbox-container">
@@ -477,7 +496,7 @@
                         <div class="settings-group">
                             <label for="settings-skills" class="settings-label">Skills</label>
                             <span class="settings-description">
-                                Folders searched for skills you call in the chat with <code>/name</code>: every folder below the solution folder that holds a <code>SKILL.md</code> file. The skill text comes from the repository: use it only with code you trust.
+                                Folders searched for skills you call in the chat with <code>/name</code>: every folder below the root of the open solution or folder that holds a <code>SKILL.md</code> file. The skill text comes from the repository: use it only with code you trust.
                             </span>
                             <select id="settings-skills" name="Skills" data-setting="Skills" class="settings-select">
                                 <option value="off">Off</option>
@@ -568,7 +587,7 @@
                                 <input type="checkbox" data-setting="AutoLoadLastHistory">
                                 <span class="checkbox-content-wrapper">
                                     <span class="checkbox-title">Auto-load last history on startup</span>
-                                    <span class="checkbox-description">Automatically restores the most recent conversation of the open solution from saved history (excluding tool execution steps).</span>
+                                    <span class="checkbox-description">Automatically restores the most recent conversation of the open solution or folder from saved history (excluding tool execution steps).</span>
                                 </span>
                             </label>
                         </div>
@@ -576,8 +595,8 @@
                             <label class="checkbox-container">
                                 <input type="checkbox" data-setting="KeepChatOnSolutionChange">
                                 <span class="checkbox-content-wrapper">
-                                    <span class="checkbox-title">Keep the chat when another solution is opened</span>
-                                    <span class="checkbox-description">The current conversation continues in the solution you open. When off, the chat of that solution is shown instead.</span>
+                                    <span class="checkbox-title">Keep the chat when another solution or folder is opened</span>
+                                    <span class="checkbox-description">The current conversation continues in the solution or folder you open. When off, the chat of that solution or folder is shown instead.</span>
                                 </span>
                             </label>
                         </div>
@@ -767,7 +786,7 @@
 
         <div class="modal-toolbar">
             <div class="toolbar-left">
-                <select id="chat-history-solution-select" title="Solution of the sessions"></select>
+                <select id="chat-history-solution-select" title="Solution or folder of the sessions"></select>
                 <input type="text" id="chat-history-filter-input" placeholder="Filter sessions..." autocomplete="off">
                 <button id="chat-history-sort-btn" class="ui-icon-btn" title="Sort by date">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" style="fill: none; stroke: currentColor;">
@@ -883,16 +902,16 @@
                     <div class="settings-group">
                         <label for="scripts-dialog-folder-preset" class="settings-label">Saved scripts folder</label>
                         <span class="settings-description">
-                            Folder with saved .cs scripts the AI can list, read and run via <code>script_files</code> and <code>csharp_script</code>. Created on Save if it does not exist. A saved script starts with a <code>///</code> header describing its arguments. Scripts in a solution folder come from the repository: use only with code you trust.
+                            Folder with saved .cs scripts the AI can list, read and run via <code>script_files</code> and <code>csharp_script</code>. Created on Save if it does not exist. A saved script starts with a <code>///</code> header describing its arguments. Scripts in a workspace folder come from the repository: use only with code you trust.
                         </span>
                         <div class="scripts-folder-toolbar">
                             <select id="scripts-dialog-folder-preset" class="settings-select">
                                 <option value="">Off (none)</option>
                                 <option value="auto">Auto (first folder found)</option>
-                                <option value=".lmlocal/scripts">.lmlocal/scripts (in solution)</option>
-                                <option value=".claude/scripts">.claude/scripts (in solution)</option>
-                                <option value=".github/scripts">.github/scripts (in solution)</option>
-                                <option value=".agents/scripts">.agents/scripts (in solution)</option>
+                                <option value=".lmlocal/scripts">.lmlocal/scripts (in workspace)</option>
+                                <option value=".claude/scripts">.claude/scripts (in workspace)</option>
+                                <option value=".github/scripts">.github/scripts (in workspace)</option>
+                                <option value=".agents/scripts">.agents/scripts (in workspace)</option>
                                 <option value="custom">Custom folder...</option>
                             </select>
                             <button type="button" id="scripts-dialog-scripts-btn" class="btn-secondary btn-small" title="Show scripts" aria-label="Show scripts" style="display: none;">
@@ -933,11 +952,89 @@
                         </div>
                         <div class="settings-group">
                             <label for="scripts-dialog-timeout" class="settings-label">Time limit, seconds</label>
-                            <input type="number" id="scripts-dialog-timeout" data-setting="TimeoutSeconds" class="settings-input" min="5" max="600" step="1">
+                            <input type="number" id="scripts-dialog-timeout" data-setting="TimeoutSeconds" class="settings-input" min="5" max="3600" step="1">
                         </div>
                         <div class="settings-group">
                             <label for="scripts-dialog-memory" class="settings-label">Memory limit, MB</label>
                             <input type="number" id="scripts-dialog-memory" data-setting="MemoryLimitMb" class="settings-input" min="64" max="4096" step="64">
+                        </div>
+                        <div class="settings-group checkbox-group">
+                            <label class="checkbox-container">
+                                <input type="checkbox" data-setting="EnableModelCalls" id="scripts-dialog-model-calls-checkbox">
+                                <span class="checkbox-content-wrapper">
+                                    <span class="checkbox-title">Let scripts call a model</span>
+                                    <span class="checkbox-description">
+                                        A script asks the model with <code>Llm.Ask</code>; the extension sends the request, so the address, the key and the headers stay out of the script and the sandbox stays without network. Each call is logged and counted in Usage as <strong>Scripts</strong>.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                        <div id="scripts-dialog-model-container" style="display: none;">
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-profile" class="settings-label">Fill from profile</label>
+                                <span class="settings-description">
+                                    Copies the provider type, address, key and headers of the chosen profile into the fields below. It is a copy: changing or deleting the profile later does not touch these values.
+                                </span>
+                                <div class="scripts-folder-row">
+                                    <select id="scripts-dialog-model-profile" class="settings-select"></select>
+                                    <button type="button" id="scripts-dialog-model-fill-btn" class="btn-secondary btn-small">Fill from profile</button>
+                                </div>
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-provider-type" class="settings-label">Provider type</label>
+                                <select id="scripts-dialog-model-provider-type" class="settings-select">
+                                    <option value="">Choose...</option>
+                                    <option value="lmstudio">LM Studio</option>
+                                    <option value="ollama">Ollama</option>
+                                    <option value="jan">Jan</option>
+                                    <option value="llamacpp">llama.cpp</option>
+                                    <option value="unsloth">Unsloth</option>
+                                    <option value="openai">OpenAI</option>
+                                    <option value="openairesponses">OpenAI Responses</option>
+                                    <option value="anthropicmessages">Anthropic Messages</option>
+                                    <option value="deepseek">DeepSeek</option>
+                                    <option value="gemini">Gemini</option>
+                                    <option value="githubmodelsazure">GitHub Models (Azure)</option>
+                                    <option value="togetherai">Together AI</option>
+                                </select>
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-base-url" class="settings-label">Address</label>
+                                <input type="text" id="scripts-dialog-model-base-url" class="settings-input" placeholder="http://localhost:1234">
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-api-key" class="settings-label">API key</label>
+                                <input type="password" id="scripts-dialog-model-api-key" class="settings-input" autocomplete="off">
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-headers" class="settings-label">Headers</label>
+                                <span class="settings-description">
+                                    One <code>Name: value</code> per line; empty when the server needs none.
+                                </span>
+                                <textarea id="scripts-dialog-model-headers" rows="3" spellcheck="false"></textarea>
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-id" class="settings-label">Model</label>
+                                <span class="settings-description">
+                                    The model id scripts ask; <strong>Load models</strong> asks the connection above for the list.
+                                </span>
+                                <div class="scripts-folder-row">
+                                    <input type="text" id="scripts-dialog-model-id" class="settings-input" placeholder="model id">
+                                    <button type="button" id="scripts-dialog-model-load-btn" class="btn-secondary btn-small">Load models</button>
+                                </div>
+                                <select id="scripts-dialog-model-select" class="settings-select" style="display: none;"></select>
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-tool-access" class="settings-label">Tools for script models</label>
+                                <select id="scripts-dialog-model-tool-access" data-setting="ModelToolAccess" class="settings-select">
+                                    <option value="none">No tools</option>
+                                    <option value="read">Read only</option>
+                                </select>
+                            </div>
+                            <div class="settings-group">
+                                <label for="scripts-dialog-model-max-calls" class="settings-label">Model calls per run</label>
+                                <input type="number" id="scripts-dialog-model-max-calls" data-setting="MaxModelCalls" class="settings-input" min="1" max="100000" step="1">
+                            </div>
                         </div>
                     </div>
                     <pre id="scripts-dialog-error" class="mcp-log-output" style="display: none;"></pre>
@@ -1013,7 +1110,7 @@
                         <span class="settings-description">
                             Give this configuration a recognizable name (e.g., Work Ollama, OpenRouter).
                         </span>
-                        <input type="text" id="settings-name" data-setting="name" name="name" placeholder="e.g. My Custom OpenAI" required autocomplete="off" maxlength="40">
+                        <input type="text" id="settings-name" data-setting="name" name="name" placeholder="e.g. My Custom OpenAI" required autocomplete="off" maxlength="80">
                     </div>
 
                     <div class="settings-group">
@@ -1028,7 +1125,7 @@
                     <div class="settings-group">
                         <label for="settingsCustomBaseUrl" class="settings-label">API base URL</label>
                         <span class="settings-description">
-                            The full endpoint URL for the API. Enter the base URL without <code>/v1</code> — it is appended automatically.
+                            Base URL of the API server. Enter it without <code>/v1</code> — the API path is added automatically.
                             For <strong>OpenAI compatible</strong>, start typing or pick a known provider from the suggestions.
                             <span style="display: block; margin-top: 6px; opacity: 0.8; font-size: 1em; font-style: italic;">
                                 Sending requests to external endpoints (non-localhost) will transmit your prompts and data to that provider. Make sure you trust their privacy policy.
@@ -1046,7 +1143,7 @@
                     <div class="settings-group">
                         <label for="settingsCustomApiKey" class="settings-label">API key</label>
                         <span class="settings-description">
-                            Your API key for authentication.
+                            Your API key for authentication. Optional for most local servers.
                         </span>
                         <div class="password-input-container">
                             <input type="password" id="settingsCustomApiKey" data-setting="customApiKey" name="customApiKey" autocomplete="off" placeholder="sk-...">
@@ -1063,7 +1160,7 @@
                     <div class="settings-group">
                         <label for="settingsProviderHeaders" class="settings-label">Headers</label>
                         <span class="settings-description">
-                            Optional. Extra HTTP headers sent with every request to this provider, as a JSON object. Use <code>{chat_id}</code> in a value to insert the ID of the current chat; a new chat gets a new ID. Leave empty to send no extra headers. Authorization, Content-Type, Content-Length, Host and User-Agent can't be overridden.
+                            Optional. Extra HTTP headers sent with every request to this provider, as a JSON object. Subagents do not send them. Use <code>{chat_id}</code> in a value to insert the ID of the current chat; a new chat gets a new ID. Leave empty to send no extra headers. Authorization, Content-Type, Content-Length, Host and User-Agent can't be overridden.
                         </span>
                         <textarea id="settingsProviderHeaders" data-setting="headers" name="headers" rows="4" spellcheck="false" placeholder='{&#10;  "X-LMLocal-Chat-Id": "{chat_id}"&#10;}'></textarea>
                         <div id="provider-headers-error" class="provider-headers-error" role="alert"></div>
@@ -1082,6 +1179,25 @@
                 <button type="button" id="provider-form-cancel" class="btn-secondary">Cancel</button>
                 <button type="submit" form="provider-crud-form" id="provider-form-save" class="btn-primary">Apply</button>
             </div>
+        </div>
+    </dialog>
+
+    <dialog id="save-profile-dialog">
+        <div class="modal-header" id="save-profile-title"></div>
+        <div class="modal-body">
+            <div class="settings-group">
+                <div class="settings-description" id="save-profile-message"></div>
+                <div class="settings-description" id="save-profile-hint"></div>
+            </div>
+            <div class="settings-group">
+                <label for="save-profile-name" class="settings-label" id="save-profile-name-label"></label>
+                <input type="text" id="save-profile-name" autocomplete="off" maxlength="80">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="save-profile-cancel" class="btn-secondary"></button>
+            <button type="button" id="save-profile-skip" class="btn-secondary"></button>
+            <button type="button" id="save-profile-confirm" class="btn-primary"></button>
         </div>
     </dialog>
 

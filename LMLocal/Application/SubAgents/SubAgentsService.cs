@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
@@ -28,6 +29,9 @@ namespace LMLocal.Application.SubAgents
     {
         private const string LogsFolderName = "SubAgentsLogs";
         private const int DefaultMaxRounds = 10;
+
+        /// <summary>Added to the prompt of an agent whose get_symbol_info is hidden in this run, for example in an open folder.</summary>
+        internal const string SymbolLookupFallbackRule = "`get_symbol_info` is not available in this run: find C# declarations and usages with `search_file_content`, then read the found place with `read_file_lines`.";
         internal const int DefaultTimeoutSeconds = 120;
 
         /// <summary>
@@ -112,7 +116,7 @@ namespace LMLocal.Application.SubAgents
             Guid? chatSessionId = null;
 
             var usageStartedUtc = DateTime.UtcNow;
-            var usage = new UsageAccumulator();
+            var usage = request?.Usage ?? new UsageAccumulator();
             var usageOutcome = UsageOutcome.Ok;
             string usageError = null;
 
@@ -195,15 +199,17 @@ namespace LMLocal.Application.SubAgents
                     : _settingsManager.SystemPrompt;
 
                 var toolQueue = _queueProvider.GetSubAgentQueue(request);
+                systemPrompt = AddSymbolLookupFallback(systemPrompt, request.AllowedTools, toolQueue);
                 var tools = toolQueue.Definitions;
                 var provider = new ProviderContext
                 {
                     ProviderType = request.ProviderType,
                     BaseUrl = request.BaseUrl,
-                    ApiKey = request.ApiKey
+                    ApiKey = request.ApiKey,
+                    Headers = request.Headers
                 };
 
-                var persistence = _chatPersistenceFactory.Create(_logsFolder);
+                var persistence = _chatPersistenceFactory.Create(string.IsNullOrWhiteSpace(request.LogsFolder) ? _logsFolder : request.LogsFolder);
                 var history = new ChatHistoryManager(_settingsManager, persistence, _providerPolicy);
                 await persistence.MarkNewSessionAsync(cancellationToken).ConfigureAwait(false);
                 chatSessionId = persistence.CurrentSessionId;
@@ -256,6 +262,7 @@ namespace LMLocal.Application.SubAgents
                             ReasoningEffort = request.ReasoningEffort,
                             MaxOutputTokens = request.MaxTokens,
                             Provider = provider,
+                            SkipModelProfile = request.SkipModelProfile,
                             Tools = finalAnswerRound ? NoTools : tools,
                             OnChunk = HandleChunk(tokenReporter, repeatDetector, roundCts)
                         };
@@ -520,7 +527,7 @@ namespace LMLocal.Application.SubAgents
             Guid? chatSessionId,
             DateTime startedUtc)
         {
-            if (_usageRecorder == null || request == null)
+            if (_usageRecorder == null || request == null || request.Usage != null)
                 return;
 
             try
@@ -676,6 +683,28 @@ namespace LMLocal.Application.SubAgents
         private static bool IsStoppedByCaller(SubAgentRunRequest request)
         {
             return request != null && request.Cancellation != null && request.Cancellation.StoppedByCaller;
+        }
+
+        /// <summary>
+        /// Names the replacement of get_symbol_info when the agent has the tool in its configuration but not in this run.
+        /// </summary>
+        internal static string AddSymbolLookupFallback(string systemPrompt, IEnumerable<string> allowedTools, ToolQueue toolQueue)
+        {
+            const string symbolTool = SymbolReferenceRecorder.GetSymbolInfoToolName;
+
+            bool isConfigured = allowedTools != null
+                && allowedTools.Any(name => string.Equals(name?.Trim(), symbolTool, StringComparison.OrdinalIgnoreCase));
+            if (!isConfigured
+                || toolQueue.Allows(symbolTool)
+                || !toolQueue.Allows(SearchResultRecorder.SearchFileContentToolName)
+                || !toolQueue.Allows(ReadResultRecorder.ReadFileLinesToolName))
+            {
+                return systemPrompt;
+            }
+
+            return string.IsNullOrWhiteSpace(systemPrompt)
+                ? SymbolLookupFallbackRule
+                : systemPrompt.TrimEnd() + "\n\n" + SymbolLookupFallbackRule;
         }
 
         private static int EffectiveTimeoutSeconds(SubAgentRunRequest request)

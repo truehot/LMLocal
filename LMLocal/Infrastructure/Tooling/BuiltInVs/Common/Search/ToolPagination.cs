@@ -253,7 +253,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Search
     /// </summary>
     internal sealed class PageSelection
     {
-        public const string StaleTokenWarning = "page_token is no longer valid (a file was edited, or the solution or chat session changed), so the result was computed again from the parameters of this call; it can differ from the pages you already have.";
+        public const string StaleTokenWarning = "page_token is no longer valid (a file was edited, or the open workspace or chat session changed), so the result was computed again from the parameters of this call; it can differ from the pages you already have.";
         public const string ForeignTokenWarning = "page_token was ignored: it belongs to another request than this call names, so the result was computed from the parameters of this call.";
 
         private PageSelection(PageToken token)

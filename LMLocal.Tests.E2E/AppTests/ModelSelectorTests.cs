@@ -720,6 +720,7 @@ public class ModelSelectorTests : AppTestBase
         await Page.WaitForFunctionAsync("() => document.getElementById('model-provider-select')?.options.length === 3");
 
         await SelectProviderByNameAsync("Ollama");
+        await Page.Locator("#save-profile-skip").ClickAsync();
         await Page.WaitForFunctionAsync("() => window.__lastSavedSettings != null");
         await Page.WaitForTimeoutAsync(250); // даём store обновиться после успешного save
 

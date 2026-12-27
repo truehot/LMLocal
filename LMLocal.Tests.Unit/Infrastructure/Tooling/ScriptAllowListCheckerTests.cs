@@ -288,6 +288,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
         }
 
         [Test]
+        public void Check_LlmAsk_IsAllowed()
+        {
+            const string code =
+                "var answer = Llm.Ask(\"Answer with one word\", \"sample\");\n" +
+                "Console.WriteLine(answer);\n" +
+                "var second = Llm.Ask(\"sys\", \"text\", new LlmOptions { Temperature = 0, MaxRounds = 2 }, \"read_file_lines\");";
+
+            IReadOnlyList<ScriptNotAllowed> violations = Check(code);
+
+            Assert.That(violations.Count, Is.EqualTo(0), "the script was rejected: " + Describe(violations));
+        }
+
+        [Test]
         public void Check_FailedCompilation_HasNoViolations()
         {
             ScriptCompilationResult compilation = Compiler.Compile("int a = \"x\";");

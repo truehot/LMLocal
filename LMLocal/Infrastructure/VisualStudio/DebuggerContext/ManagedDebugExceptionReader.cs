@@ -5,7 +5,6 @@ using Debugger = EnvDTE.Debugger;
 using Stopwatch = System.Diagnostics.Stopwatch;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
-using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using Microsoft.VisualStudio.Shell;
 
 namespace LMLocal.Infrastructure.VisualStudio.DebuggerContext
