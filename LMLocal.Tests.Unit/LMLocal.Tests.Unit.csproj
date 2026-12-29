@@ -160,6 +160,7 @@
     <Compile Include="Infrastructure\ChatCompletionsProtocolTests.cs" />
     <Compile Include="Infrastructure\ChatCompletionsRequestBuilderTests.cs" />
     <Compile Include="Infrastructure\ChatHistoryMigrationTests.cs" />
+    <Compile Include="Infrastructure\ChatLogSerializerRequestIdTests.cs" />
     <Compile Include="Infrastructure\ChatLogSerializerSkillFieldsTests.cs" />
     <Compile Include="Infrastructure\ChatLogSerializerTests.cs" />
     <Compile Include="Infrastructure\ChatPersistenceServiceSessionFileTests.cs" />
@@ -196,10 +197,12 @@
     <Compile Include="Infrastructure\OpenApiAdapterTestFactory.cs" />
     <Compile Include="Infrastructure\OpenApiAdapterToolsTests.cs" />
     <Compile Include="Infrastructure\ProtocolRoundFixture.cs" />
+    <Compile Include="Infrastructure\RequestIdNotSentToModelTests.cs" />
     <Compile Include="Infrastructure\ResponsesProtocolTests.cs" />
     <Compile Include="Infrastructure\ResponsesRequestBuilderTests.cs" />
     <Compile Include="Infrastructure\ResponsesSseParserTests.cs" />
     <Compile Include="Infrastructure\ResponsesTwoRoundTests.cs" />
+    <Compile Include="Infrastructure\SettingsChangesModesTests.cs" />
     <Compile Include="Infrastructure\StateSourceTests.cs" />
     <Compile Include="Infrastructure\Syntax\CppSyntaxCheckerTests.cs" />
     <Compile Include="Infrastructure\Syntax\PythonSyntaxCheckerTests.cs" />
@@ -269,6 +272,8 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CharacterMapTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CommandLineEscaperTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ContentSearchMatcherTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CMakeConfigureFailureWatchTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CMakeDiagnosticParserTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppProcessRunnerTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppTestFakes.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppToolchainLocatorTests.cs" />
@@ -300,6 +305,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\DeclarationMatcherTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\FilePathListTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\JsonEscapesTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SolutionInspectorTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestArgumentsBuilderTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestFrameworkDetectorTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Testing\CppTestOutputParserTests.cs" />
@@ -324,6 +330,7 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\SearchResultCacheTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ToolPathResolverTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\ToolPathResolverScopeTests.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\BuildSolutionFolderTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\BuildSolutionParseTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\BuildSolutionPythonRoutingTests.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Implementations\ChatHistoryExcerptTests.cs" />
@@ -418,6 +425,7 @@
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebuggerCollectBudgetTests.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebuggerStopCollectorTests.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\DebugStopCorrelationTests.cs" />
+    <Compile Include="Infrastructure\VisualStudio\SolutionRootResolverTests.cs" />
     <Compile Include="Infrastructure\Vs\FolderSourceTests.cs" />
     <Compile Include="Infrastructure\Vs\VsSolutionFilesScannerFilterTests.cs" />
     <Compile Include="Infrastructure\Vs\ToolUiThreadUsageTests.cs" />
@@ -461,6 +469,7 @@
     <Compile Include="Internal\ChatHistoryManagerFailedRoundTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerProjectInstructionsTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerProviderStateTests.cs" />
+    <Compile Include="Internal\ChatHistoryManagerRequestIdTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerSkillTests.cs" />
     <Compile Include="Internal\ChatHistoryManagerTests.cs" />
     <Compile Include="Internal\ChatHistoryServiceTests.cs" />

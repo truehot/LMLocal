@@ -21,7 +21,6 @@ namespace LMLocal.Tests.Unit
     {
         private Mock<IOpenApiAdapter> _clientMock;
         private Mock<IChatHistoryManager> _historyMock;
-        private Mock<IHistoryCompactor> _compactorMock;
         private Mock<ISettingsManager> _settingsMock;
         private Mock<IStreamProcessor> _mockProcessor;
         private Mock<IStreamProcessorFactory> _mockFactory;
@@ -33,7 +32,6 @@ namespace LMLocal.Tests.Unit
         {
             _clientMock = new Mock<IOpenApiAdapter>();
             _historyMock = new Mock<IChatHistoryManager>();
-            _compactorMock = new Mock<IHistoryCompactor>();
             _settingsMock = new Mock<ISettingsManager>();
             _settingsMock.Setup(s => s.WindowSeconds).Returns(5);
             _settingsMock.Setup(s => s.BatchIntervalMs).Returns(100);
@@ -137,7 +135,7 @@ namespace LMLocal.Tests.Unit
 
         private class DummyHistory : IChatHistoryManager
         {
-            public void AddUserMessage(string text, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null) { }
+            public void AddUserMessage(string text, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null, string requestId = null) { }
             public void AddAssistantMessage(string text, IReadOnlyList<ToolCallRecord> toolCalls, string modelId = null) { }
             public void Clear() { }
             public IReadOnlyList<ChatMessage> GetHistoryCopy() => new List<ChatMessage>();
@@ -152,7 +150,8 @@ namespace LMLocal.Tests.Unit
             public void SetNextAssistantMetadata(string reasoning, ProviderState providerState) { }
             public void DiscardLastAssistantFromFailedRound() { }
             public Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages) => Task.FromResult(true);
-            public Task<TruncateLastExchangeOutcome> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null) => Task.FromResult(TruncateLastExchangeOutcome.Replaced);
+            public TruncateLastExchangeResult CheckLastExchange(string expectedPrompt = null) => new TruncateLastExchangeResult(TruncateLastExchangeOutcome.Replaced);
+            public Task<TruncateLastExchangeResult> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null, string newRequestId = null) => Task.FromResult(new TruncateLastExchangeResult(TruncateLastExchangeOutcome.Replaced));
             public Task MoveLastExchangeToNewSessionAsync() => Task.CompletedTask;
             public Task ConsolidateLastExchangeAsync() => Task.CompletedTask;
             public Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey) => Task.FromResult(new List<ChatSessionSummary>());
@@ -169,16 +168,6 @@ namespace LMLocal.Tests.Unit
             public void EnsureProjectInstructions(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) { }
 
             public LMLocal.Application.Abstractions.Ports.ProjectInstructions GetProjectInstructionsInfo(LMLocal.Application.Abstractions.Ports.IProjectInstructionsProvider provider) => null;
-        }
-
-        private class DummyCompactor : IHistoryCompactor
-        {
-            public Task<AfterAnswerCompaction> PrepareAfterAnswerAsync(string modelId, CancellationToken ct) => Task.FromResult<AfterAnswerCompaction>(null);
-            public Task<SummaryResult> CompactAfterAnswerAsync(AfterAnswerCompaction plan, CancellationToken ct) => Task.FromResult<SummaryResult>(null);
-            public bool IsCompactionEnabled() => false;
-            public int? GetKnownContext() => null;
-            public Task<(CompactionOutcome Outcome, IReadOnlyList<ChatMessage> Messages)> CompactForcedAsync(string modelId, int attempt, CancellationToken ct) => Task.FromResult((CompactionOutcome.NothingChanged, (IReadOnlyList<ChatMessage>)null));
-            public Task<SummaryResult> SummarizeAsync(IReadOnlyList<ChatMessage> history, string modelId, CancellationToken ct) => Task.FromResult<SummaryResult>(null);
         }
 
         [Test]
@@ -245,7 +234,7 @@ namespace LMLocal.Tests.Unit
             _clientMock.Setup(c => c.SendChatStreamingAsync(It.IsAny<MessageContext>(), It.IsAny<ModelContext>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(streamingResponse);
 
-            _historyMock.Setup(h => h.AddUserMessage(It.IsAny<string>(), null, null, null, null));
+            _historyMock.Setup(h => h.AddUserMessage(It.IsAny<string>(), null, null, null, null, null));
 
             Task onChunk(TextStreamChunk chunk, TokenGenerationStats t) => Task.CompletedTask;
 
@@ -259,7 +248,7 @@ namespace LMLocal.Tests.Unit
 
             await _service.GenerateStreamAsync(context, null, onChunk, completion => Task.CompletedTask, CancellationToken.None);
 
-            _historyMock.Verify(h => h.AddUserMessage("prompt", null, null, null, null), Times.Once);
+            _historyMock.Verify(h => h.AddUserMessage("prompt", null, null, null, null, null), Times.Once);
         }
 
         [Test]
@@ -298,7 +287,7 @@ namespace LMLocal.Tests.Unit
 
             // Tool round: AddToolExecutionResultMessages called (not AddUserMessage)
             _historyMock.Verify(h => h.AddToolExecutionResultMessages(It.IsAny<IEnumerable<ChatMessage>>()), Times.Once);
-            _historyMock.Verify(h => h.AddUserMessage(It.IsAny<string>(), It.IsAny<string>(), null, null, null), Times.Never);
+            _historyMock.Verify(h => h.AddUserMessage(It.IsAny<string>(), It.IsAny<string>(), null, null, null, null), Times.Never);
 
             // Assistant message saved with result
             _historyMock.Verify(h => h.AddAssistantMessage(It.IsAny<string>(), It.IsAny<IReadOnlyList<ToolCallRecord>>(), It.IsAny<string>()), Times.Once);
@@ -441,7 +430,7 @@ namespace LMLocal.Tests.Unit
                 Times.Never);
 
             // User message is added before the streaming call, so it's already in history
-            _historyMock.Verify(h => h.AddUserMessage(It.IsAny<string>(), It.IsAny<string>(), null, null, null), Times.Once);
+            _historyMock.Verify(h => h.AddUserMessage(It.IsAny<string>(), It.IsAny<string>(), null, null, null, null), Times.Once);
         }
 
         [Test]

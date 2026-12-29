@@ -1,4 +1,5 @@
 import { createCallback } from '@app/lib/callback.js';
+import { UIText } from '@app/constants/app.globals.js';
 /**
  * Lightweight component that manages a simple dropdown menu controlled by a
  * menu button. The component wires DOM elements, attaches event handlers and
@@ -37,7 +38,7 @@ class MenuComponent {
     _handleDropdownClick = async (e) => {
         e.stopPropagation();
         const button = e.target.closest('button');
-        if (!button) return;
+        if (!button || button.disabled) return;
         const action = button.dataset.action;
         if (await this.onClick.emit(action)) {
             this.hideMenu();
@@ -65,6 +66,26 @@ class MenuComponent {
         this.elements = this._getElements();
         this._attachEvents();
         return this;
+    }
+
+    /**
+     * Shows the Changes item with the number of changed files, or hides it; with no change it stays visible but inactive.
+     */
+    updateChangesItem(visible, count, enabled) {
+        const button = this.elements.dropDownMenu
+            ? this.elements.dropDownMenu.querySelector('[data-action="changes"]')
+            : null;
+        if (!button) return;
+
+        button.classList.toggle('hidden', !visible);
+        button.disabled = !enabled;
+
+        const label = button.querySelector('.menu-changes-label');
+        if (label) {
+            label.textContent = count > 0
+                ? UIText.CHANGES_MENU_COUNT.replace('{count}', String(count))
+                : UIText.CHANGES_LABEL;
+        }
     }
 
     reset() {

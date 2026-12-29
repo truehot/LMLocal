@@ -426,6 +426,9 @@ namespace LMLocal.Infrastructure.Settings
             settings.ProjectInstructions = ProjectInstructionsMode.Normalize(settings.ProjectInstructions);
             settings.Skills = SkillsMode.Normalize(settings.Skills);
             settings.ReviewMode = ReviewModes.Normalize(settings.ReviewMode);
+            settings.ChangesPanelMode = ChangesPanelModes.Normalize(settings.ChangesPanelMode);
+            settings.KeepChangesMode = KeepChangesModes.Normalize(settings.KeepChangesMode);
+            settings.ReplacedAnswerMode = ReplacedAnswerModes.Normalize(settings.ReplacedAnswerMode);
 
             settings.CollapseToolCalls = !string.Equals(settings.ToolCallsDisplay, ToolCallsDisplayFlat, StringComparison.Ordinal);
         }

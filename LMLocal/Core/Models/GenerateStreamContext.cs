@@ -47,6 +47,12 @@ namespace LMLocal.Core.Models
         public bool IsContextOverflowRetry { get; set; }
 
         /// <summary>
+        /// Id of the request the prompt belongs to; written on the user message, so the file changes of this request can be
+        /// found when its answer is replaced. Null when the caller has no request id.
+        /// </summary>
+        public string RequestId { get; set; }
+
+        /// <summary>
         /// Set when the session must replace the last exchange before its first round, one of
         /// <see cref="ReplaceLastModes"/>. Null for a normal prompt.
         /// </summary>

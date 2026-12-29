@@ -115,7 +115,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         }
 
         [TestCase(null, "root of the open folder")]
-        [TestCase("Api", "'Api' is not a Python project")]
+        [TestCase("Api", "'Api' is not a CMake or Python project")]
         public void DescribeMissingFolderTarget_SaysWhatToPassInsteadOfTheProject(string projectName, string expected)
         {
             string text = BuildSolution.DescribeMissingFolderTarget(projectName);

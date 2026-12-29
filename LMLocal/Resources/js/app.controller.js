@@ -38,7 +38,7 @@ import { UsageStatsDialog } from '@app/dialogs/usage.stats.dialog.js';
 
 import { providerResolver } from '@app/lib/provider.resolver.js';
 import toast from '@app/lib/toast.js';
-import { ReplaceLastMode } from '@app/constants/app.globals.js';
+import { ChangesPanelModes, ReplaceLastMode, resolveChangesPanelMode } from '@app/constants/app.globals.js';
 
 /**
  * AppController - central initializer and event router.
@@ -171,6 +171,8 @@ class AppController {
             statusComponent.updateSettingsState(state, prev);
             chatController.updateSettingsState(state, prev);
             inputComponent.updateSettingsState(state, prev);
+            changesPanelComponent.updateSettingsState(state, prev);
+            this._refreshChangesUi();
 
             if (prev && state.ProjectInstructions !== prev.ProjectInstructions) {
                 this._refreshProjectInstructions();
@@ -184,6 +186,7 @@ class AppController {
 
         this._changesStoreListener = (state, prev) => {
             changesPanelComponent.updateChangesState(state, prev);
+            this._refreshChangesUi();
         };
         changesStore.subscribe(this._changesStoreListener);
 
@@ -313,6 +316,11 @@ class AppController {
             return inputComponent.startEditLastPrompt(text);
         });
 
+        chatController.onToggleChanges.on(() => {
+            changesPanelComponent.toggle();
+            this._refreshChangesUi();
+        });
+
         chatController.onToolApprovalDecision.on(async (callId, decision) => {
             return await appDataService.resolveToolApprovalAsync(callId, decision);
         });
@@ -325,6 +333,11 @@ class AppController {
 
         menuComponent.onClick.on(async (action) => {
             switch (action) {
+                case 'changes':
+                    menuComponent.hideMenu();
+                    changesPanelComponent.toggle();
+                    this._refreshChangesUi();
+                    return true;
                 case 'open-settings':
                     const settingsDialog = new SettingsDialog();
                     settingsDialog.onLoad.on(async () => {
@@ -591,7 +604,8 @@ class AppController {
 
     /**
      * A regenerate/edit request was refused before its session started, so the backend kept the exchange the chat
-     * already removed. The chat is drawn again from the history; an edited prompt goes back to the input.
+     * already removed. The chat is drawn again from the history; an edited prompt goes back to the input and goes on
+     * replacing its exchange when the history still ends with it.
      */
     async _resyncAfterRefusedReplace(refused, errorMessage) {
         const messages = await appManager.loadCurrentHistory();
@@ -604,7 +618,11 @@ class AppController {
         if (errorMessage) toast.show(`${errorMessage}`, 'error');
 
         if (refused?.mode === ReplaceLastMode.Exchange && refused.prompt) {
-            inputComponent.appendText(refused.prompt);
+            const exchangeIsBack = !!messages && !!refused.replacedPrompt && chatController.getLastPromptText() === refused.replacedPrompt;
+
+            if (!exchangeIsBack || !inputComponent.startEditLastPrompt(refused.prompt)) {
+                inputComponent.appendText(refused.prompt);
+            }
         }
     }
 
@@ -621,6 +639,21 @@ class AppController {
 
         inputComponent.appendImages(prompt.images);
         if (prompt.text) inputComponent.appendText(prompt.text);
+    }
+
+    /**
+     * Updates the Changes menu item and the button under the last answer: the setting decides from where the panel can be
+     * opened, the number of changed files what they show. The panel itself never changes while an answer is produced.
+     */
+    _refreshChangesUi() {
+        const count = (changesStore.getState().changedFiles || []).length;
+        const mode = resolveChangesPanelMode(settingsStore.getState().ChangesPanelMode);
+
+        menuComponent.updateChangesItem(mode !== ChangesPanelModes.Panel, count, count > 0);
+
+        if (!appSelectors.isBusy(appStore.getState().status)) {
+            chatController.refreshChangesAction();
+        }
     }
 
     _detachEvents() {

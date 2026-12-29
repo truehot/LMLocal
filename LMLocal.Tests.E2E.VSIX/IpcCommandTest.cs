@@ -177,6 +177,16 @@ namespace LMLocal.Tests.E2E.VSIX
                         Assert.IsTrue(obj.ContainsKey("total_files"), "Response should contain 'total_files' key");
                         Assert.IsGreaterThan(0, (int)obj["total_projects"], "Should have at least one project");
                         Assert.IsGreaterThan(0, (int)obj["total_files"], "Should have at least one file");
+
+                        var projects = obj["projects"] as JArray;
+                        Assert.IsNotNull(projects, "Response should contain 'projects' array");
+                        Assert.IsGreaterThan(0, projects.Count, "Should list at least one project");
+                        foreach (var project in projects)
+                        {
+                            string projectPath = (string)project["path"];
+                            Assert.IsFalse(string.IsNullOrEmpty(projectPath), "Each project should have a 'path'");
+                            Assert.IsFalse(Path.IsPathRooted(projectPath), "Project path should be relative to the solution folder: " + projectPath);
+                        }
                     }
                 }
                 finally
@@ -335,7 +345,7 @@ namespace LMLocal.Tests.E2E.VSIX
                         Assert.Contains("open solution", symbol, "get_symbol_info should ask for a solution: " + symbol);
 
                         string build = await client.SendCommandAsync("RunTool|build_solution", cts.Token);
-                        Assert.Contains("only Python projects can be built", build, "build_solution should name its limit: " + build);
+                        Assert.Contains("a CMake project (CMakeLists.txt) or a Python project can be built", build, "build_solution should name what it can build: " + build);
 
                         string tests = await client.SendCommandAsync("RunTool|run_tests|App.csproj", cts.Token);
                         Assert.Contains("Only Python tests can run in an open folder", tests, "run_tests should name its limit: " + tests);

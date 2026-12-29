@@ -108,6 +108,7 @@
     <Compile Include="Application\ChatSessionStream\ToolCallArgumentsGuardFactory.cs" />
     <Compile Include="Application\ChatSession\ChatToolRoundRunner.cs" />
     <Compile Include="Application\ChatSession\ChatUsageWriter.cs" />
+    <Compile Include="Application\ChatSession\LastExchangeReplacer.cs" />
     <Compile Include="Application\ChatSession\Messages\BoundedMessageNotifier.cs" />
     <Compile Include="Application\ChatSession\Messages\SerializingMessageSink.cs" />
     <Compile Include="Application\ChatSession\Messages\SessionCompactionEndMessage.cs" />
@@ -125,14 +126,19 @@
     <Compile Include="Application\ChatSession\Messages\SessionToolTokensMessage.cs" />
     <Compile Include="Application\ChatSession\Messages\ToolActivityForwarder.cs" />
     <Compile Include="Application\Chat\ChatHistoryService.cs" />
+    <Compile Include="Application\Chat\ChatSessionRestorer.cs" />
     <Compile Include="Application\Chat\ChatSessionSummaryBuilder.cs" />
+    <Compile Include="Application\Chat\ChatSystemMessage.cs" />
     <Compile Include="Application\Chat\CurrentDateLine.cs" />
     <Compile Include="Application\Chat\ContentTextExtractor.cs" />
     <Compile Include="Application\Chat\ContextBudget.cs" />
     <Compile Include="Application\Chat\ConversationSegmenter.cs" />
+    <Compile Include="Application\Chat\IChatHistoryManager.cs" />
+    <Compile Include="Application\Chat\LastExchangeCarryOver.cs" />
     <Compile Include="Application\Chat\Normalization\HistoryNormalizer.cs" />
     <Compile Include="Application\Chat\SummaryInputFormatter.cs" />
     <Compile Include="Application\Chat\ToolHistoryPruner.cs" />
+    <Compile Include="Application\Chat\TruncateLastExchangeResult.cs" />
     <Compile Include="Application\ModelsList\TestConnectionResult.cs" />
     <Compile Include="Application\ModelsList\TestConnectionService.cs" />
     <Compile Include="Application\Skills\SkillInvocation.cs" />
@@ -216,6 +222,7 @@
     <Compile Include="Core\Common\StreamedTokenEstimator.cs" />
     <Compile Include="Core\Common\TaskObserver.cs" />
     <Compile Include="Core\Common\TestProjectDetector.cs" />
+    <Compile Include="Core\Models\ChangesPanelModes.cs" />
     <Compile Include="Core\Models\ChatCompletionResult.cs" />
     <Compile Include="Core\Models\ChatHistoryImportResult.cs" />
     <Compile Include="Core\Models\ChatLog.cs" />
@@ -229,8 +236,10 @@
     <Compile Include="Core\Models\DebugStackFrameInfo.cs" />
     <Compile Include="Core\Models\DebugStopContext.cs" />
     <Compile Include="Core\Models\DebugStopInfo.cs" />
+    <Compile Include="Core\Models\KeepChangesModes.cs" />
     <Compile Include="Core\Models\ModelProfileLookup.cs" />
     <Compile Include="Core\Models\ProviderState.cs" />
+    <Compile Include="Core\Models\ReplacedAnswerModes.cs" />
     <Compile Include="Core\Models\RetryAfterSource.cs" />
     <Compile Include="Core\Models\ReviewModes.cs" />
     <Compile Include="Core\Models\ScriptsConfig.cs" />
@@ -308,6 +317,8 @@
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CanonicalWindowCache.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CharacterMap.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\CommandLineEscaper.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CMakeConfigureFailureWatch.cs" />
+    <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CMakeDiagnosticParser.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppProcessRunner.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\CppToolchainLocator.cs" />
     <Compile Include="Infrastructure\Tooling\BuiltInVs\Common\Cpp\VcxprojMetadataReader.cs" />
@@ -439,6 +450,8 @@
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\IManagedExceptionReader.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\ManagedDebugExceptionReader.cs" />
     <Compile Include="Infrastructure\VisualStudio\DebuggerContext\VsDebuggerExceptionEventSource.cs" />
+    <Compile Include="Infrastructure\VisualStudio\FolderBuildService.cs" />
+    <Compile Include="Infrastructure\VisualStudio\SolutionRootResolver.cs" />
     <Compile Include="Infrastructure\VisualStudio\TaskbarAttentionNotifier.cs" />
     <Compile Include="Infrastructure\VisualStudio\VsDependencies.cs" />
     <Compile Include="Infrastructure\VisualStudio\VsShortcutForwarder.cs" />
@@ -1216,6 +1229,10 @@
     </PackageReference>
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" NoWarn="NU1604">
       <IncludeAssets>compile; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.VisualStudio.Workspace.VSIntegration" Version="17.12.19">
+      <IncludeAssets>compile</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2120" NoWarn="NU1604">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

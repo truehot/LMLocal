@@ -95,7 +95,7 @@ namespace LMLocal.Infrastructure.VisualStudio
                         // An open folder is reported with the folder itself as the solution file; while the folder is not open yet the directory stays empty, so OnAfterOpenFolder announces it.
                         _current = IsFolderPath(solutionDirectory, solutionFile)
                             ? WorkspaceInfo.Folder(solutionDirectory)
-                            : WorkspaceInfo.Solution(solutionDirectory, solutionFile);
+                            : WorkspaceInfo.Solution(SolutionRootResolver.Resolve(solutionDirectory), solutionFile);
                     }
 
                     _solution.AdviseSolutionEvents(this, out _solutionEventsCookie);
@@ -199,7 +199,7 @@ namespace LMLocal.Infrastructure.VisualStudio
                 && _solution.GetSolutionInfo(out string solutionDirectory, out string solutionFile, out _) == VSConstants.S_OK
                 && !string.IsNullOrEmpty(solutionDirectory))
             {
-                next = WorkspaceInfo.Solution(solutionDirectory, solutionFile);
+                next = WorkspaceInfo.Solution(SolutionRootResolver.Resolve(solutionDirectory), solutionFile);
             }
 
             _dte = null;

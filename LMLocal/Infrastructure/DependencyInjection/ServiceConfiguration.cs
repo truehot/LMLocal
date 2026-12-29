@@ -159,6 +159,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
             services.AddSingleton<IVsDependencies>(sp => sp.GetRequiredService<VsDependencies>());
             services.AddSingleton<IWorkspaceContext>(sp => sp.GetRequiredService<VsDependencies>());
             services.AddSingleton<IUiThreadGuard, VsUiThreadGuard>();
+            services.AddSingleton<IFolderBuildService, FolderBuildService>();
             services.AddSingleton<ISearchResultCache, SearchResultCache>();
             services.AddSingleton<IToolFileOpener>(sp => new ToolFileOpener(
                 sp.GetRequiredService<ISettingsManager>(),
@@ -341,6 +342,7 @@ namespace LMLocal.Infrastructure.DependencyInjection
 
             services.AddSingleton<ChatUsageWriter>();
             services.AddSingleton<ChatToolRoundRunner>();
+            services.AddSingleton<LastExchangeReplacer>();
             services.AddSingleton<IChatSessionOrchestrator, ChatSessionOrchestrator>();
             services.AddSingleton<IStreamingRoundService, StreamingRoundService>();
             services.AddSingleton<IChatStreamService, ChatStreamService>();

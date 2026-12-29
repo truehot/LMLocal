@@ -1,10 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Changes.Models;
+using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Persistence;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot.Infrastructure;
+using LMLocal.Tests.Unit.Internal.TestHelpers;
 using Moq;
 using NUnit.Framework;
 
@@ -429,6 +434,68 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             // A process-level failure must not be downgraded to "this file was skipped".
             Assert.ThrowsAsync<OutOfMemoryException>(
                 async () => await _service.GetChangesAsync(null, true, 50, 2000));
+        }
+
+        // ── Requests without edits ───────────────────────────────────────────
+
+        [Test]
+        public async Task GetChangesAsync_AfterARequestWithoutEdits_StillShowsTheChangesOfTheEarlierRequest()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LMLocalChangesServiceTests", Guid.NewGuid().ToString("N"));
+            try
+            {
+                string solutionRoot = Path.Combine(root, "solution");
+                Directory.CreateDirectory(solutionRoot);
+                string file = Path.Combine(solutionRoot, "a.cs");
+                File.WriteAllText(file, "original");
+
+                var workspace = TestWorkspaceContext.ForSolution(solutionRoot);
+                var pathResolver = new PathResolver();
+
+                string snapshotDir = Path.Combine(root, "snapshot");
+                var paths = new SnapshotPaths(
+                    snapshotDir,
+                    Path.Combine(snapshotDir, "files"),
+                    Path.Combine(snapshotDir, "tmp"),
+                    Path.Combine(snapshotDir, "manifest.json"));
+                var pathsFactory = new Mock<ISnapshotPathsFactory>();
+                pathsFactory.Setup(f => f.Create(It.IsAny<WorkspaceInfo>())).Returns(paths);
+
+                var manager = new SnapshotManager(
+                    workspace,
+                    pathResolver,
+                    new DefaultFileSystem(),
+                    pathsFactory.Object,
+                    new Mock<IFileLockManager>().Object,
+                    new Mock<ISearchResultCache>().Object);
+                var service = new ChangesService(manager, new DefaultFileSystem());
+
+                await manager.BeginBatchAsync("request-1", false, CancellationToken.None);
+                await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+                File.WriteAllText(file, "changed");
+                await manager.EndBatchAsync(CancellationToken.None);
+
+                await manager.BeginBatchAsync("request-2", true, CancellationToken.None);
+                await manager.EndBatchAsync(CancellationToken.None);
+
+                ChangesResult result = await service.GetChangesAsync(null, true, 50, 2000);
+
+                Assert.That(result.Success, Is.True);
+                Assert.That(result.TotalFiles, Is.EqualTo(1), "a request that changed no files accepts nothing");
+                Assert.That(result.Files[0].FilePath, Is.EqualTo("a.cs"));
+                Assert.That(result.Files[0].Hunks, Is.Not.Null, "the diff of the earlier request is still available");
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(root))
+                        Directory.Delete(root, recursive: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────

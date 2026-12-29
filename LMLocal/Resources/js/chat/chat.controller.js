@@ -1,6 +1,9 @@
-import { Config, Icons, UIText } from '@app/constants/app.globals.js';
+import { ChangesPanelModes, Config, Icons, UIText } from '@app/constants/app.globals.js';
 import { AppStatus } from '@app/store/app.status.js';
 import { appSelectors } from '@app/store/app.selectors.js';
+import changesStore from '@app/store/changes.store.js';
+import settingsStore from '@app/store/settings.store.js';
+import { changesPanelComponent } from '@app/components/changes.panel.component.js';
 import { createCallback } from '@app/lib/callback.js';
 import { createScrollManager } from '@app/lib/scroll.manager.js';
 import { createUserMessage } from '@app/chat/user.message.js';
@@ -23,6 +26,7 @@ import { createHighlightParser } from '@app/workers/highlight.parser.js';
 import { createMarkDownParser, ParserType } from '@app/workers/markdown.parser.js';
 import { PipelineBuilder } from '@app/chat/chat.pipeline.builder.js';
 import {
+    attachChangesAction,
     attachCopyAction,
     attachExchangeActions,
     attachMessageTime,
@@ -32,6 +36,7 @@ import {
     isServicePromptText,
     refreshMessageTime,
     setExchangeActionsDisabled,
+    CHANGES_ACTION_SELECTOR,
     COPY_ACTION_SELECTOR,
     EDIT_ACTION_SELECTOR,
     MESSAGE_TIME_SELECTOR,
@@ -56,6 +61,7 @@ class ChatController {
         this.onContinue = createCallback();
         this.onRegenerate = createCallback();
         this.onEditLastPrompt = createCallback();
+        this.onToggleChanges = createCallback();
         this.onToolApprovalDecision = createCallback();
         this.toolCallsDisplay = ToolCallsDisplay.FLAT;
         this.showTokenStats = false;
@@ -145,6 +151,12 @@ class ChatController {
         if (messageEditBtn) {
             if (messageEditBtn.disabled) return;
             this.onEditLastPrompt.emit(getCopySource(messageEditBtn));
+            return;
+        }
+
+        const messageChangesBtn = e.target.closest(CHANGES_ACTION_SELECTOR);
+        if (messageChangesBtn) {
+            this.onToggleChanges.emit();
             return;
         }
 
@@ -539,7 +551,8 @@ class ChatController {
         if (state.status === prev.status &&
             state.ToolCallsDisplay === prev.ToolCallsDisplay &&
             state.CollapseToolCalls === prev.CollapseToolCalls &&
-            state.ShowTokenStats === prev.ShowTokenStats) {
+            state.ShowTokenStats === prev.ShowTokenStats &&
+            state.ChangesPanelMode === prev.ChangesPanelMode) {
             return;
         }
         this.toolCallsDisplay = resolveToolCallsDisplay(state);
@@ -642,7 +655,8 @@ class ChatController {
     }
 
     /**
-     * Puts Regenerate on the last answer and Edit on the last prompt; removes both everywhere else.
+     * Puts Regenerate on the last answer and Edit on the last prompt; removes both everywhere else. The changes button goes
+     * on the last answer even when no other action is possible: it shows the files the AI changed.
      */
     _attachLastExchangeActions() {
         if (!this.container) return;
@@ -651,6 +665,8 @@ class ChatController {
 
         const exchange = this._getLastExchange();
         if (!exchange) return;
+
+        this._attachChangesAction(exchange.answer);
 
         const promptText = getMessageSource(exchange.user);
 
@@ -667,6 +683,30 @@ class ChatController {
         attachExchangeActions(canRegenerate ? exchange.answer : null, canEdit ? exchange.user : null);
 
         if (this._editDimmed) this.setLastExchangeDimmed(true);
+    }
+
+    /**
+     * Puts the changes button on the last answer when the setting asks for it and there are changed files.
+     */
+    _attachChangesAction(answerEl) {
+        if (!answerEl) return;
+
+        if (settingsStore.getState().ChangesPanelMode !== ChangesPanelModes.Button) return;
+
+        const files = changesStore.getState().changedFiles || [];
+        if (files.length === 0) return;
+
+        attachChangesAction(answerEl, files.length, changesPanelComponent.isOpen());
+    }
+
+    /**
+     * Updates the changes button of the last answer after the list of changed files or the settings changed; the caller
+     * keeps it away while an answer is being produced.
+     */
+    refreshChangesAction() {
+        if (!this.container) return;
+
+        this._attachLastExchangeActions();
     }
 
     /**

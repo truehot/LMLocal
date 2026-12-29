@@ -82,7 +82,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var outcome = await manager.TruncateLastExchangeAsync(false, TypedText).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
         }
 
         [Test]
@@ -94,7 +94,7 @@ namespace LMLocal.Tests.Unit.Internal
 
             var outcome = await manager.TruncateLastExchangeAsync(false, SkillText).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
         }
 
         private static ChatHistoryManager CreateManager(IChatPersistenceService persistence = null)

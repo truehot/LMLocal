@@ -532,8 +532,9 @@ line six - foxtrot";
             };
             list.Add(a126);
 
+            const string carryOverFile = @"LMLocal\Application\Chat\LastExchangeCarryOver.cs";
             var a127 = Sc("A1.27", Explorer,
-                "Does ConsolidateLastExchangeAsync preserve the reference to ToolCalls on the final assistant message? " +
+                "Does LastExchangeCarryOver.Consolidate preserve the reference to ToolCalls on the final assistant message? " +
                 "Locate the method and read only its source range, stopping at the end of the method. Inside that range, " +
                 "find the local variable that holds the last message of the old fragment and the line where that same variable " +
                 "is the assistant entry of the new list. Give exactly three lines. Write SAME_REFERENCE if the reference is preserved " +
@@ -544,15 +545,15 @@ line six - foxtrot";
             a127.MustNotContain = new[] { "RECONSTRUCTED" };
             a127.ExpectedLocations = new[]
             {
-                ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "var finalAssistant = fragment[fragment.Count - 1];"),
-                ChatHistoryManagerFile + ":" + LineOf(ChatHistoryManagerFile, "finalAssistant")
+                carryOverFile + ":" + LineOf(carryOverFile, "var finalAssistant = fragment[fragment.Count - 1];"),
+                carryOverFile + ":" + LineOf(carryOverFile, "finalAssistant")
             };
             // A marker over the whole method or file must not count as "the deciding line".
             a127.MaxCoverLines = 25;
             list.Add(a127);
 
             list.Add(Sc("A1.28", Explorer,
-                "Find the C# method AddAssistantMessage in LMLocal/Application/Chat/ChatHistoryManager.cs. It has an interface declaration and two concrete overloads. Select the concrete implementation overload that accepts IReadOnlyList<ToolCallRecord> and return its declaration line together with its full implementation body.",
+                "Find the C# method AddAssistantMessage in LMLocal/Application/Chat/ChatHistoryManager.cs. It has an interface declaration in IChatHistoryManager.cs and two concrete overloads. Select the concrete implementation overload that accepts IReadOnlyList<ToolCallRecord> and return its declaration line together with its full implementation body.",
                 "AddAssistantMessage", Ev(ChatHistoryManagerFile, "toolCallObjects"), Ev(ChatHistoryManagerFile, "toolCall.ArgumentsJson")));
 
             // The first item checks expanded lines; the rest check locations.

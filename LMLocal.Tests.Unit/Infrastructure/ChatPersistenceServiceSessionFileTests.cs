@@ -1166,7 +1166,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 solution.Directory = null;
                 solution.Path = null;
 
-                Assert.That(await history.TruncateLastExchangeAsync(false), Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+                Assert.That((await history.TruncateLastExchangeAsync(false)).Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
                 history.AddUserMessage("edited");
 
                 solution.Directory = OtherSolutionDir;
@@ -1334,7 +1334,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
                 solution.Path = OtherSolutionPath;
                 _settings.Setup(s => s.Current).Returns(new AppSettings { EnableChatLogging = true });
 
-                Assert.That(await history.TruncateLastExchangeAsync(keepUserMessage: true, expectedPrompt: "in A"),
+                Assert.That((await history.TruncateLastExchangeAsync(keepUserMessage: true, expectedPrompt: "in A")).Outcome,
                     Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
                 await history.EnsureSessionSavedAsync();
 
@@ -1926,6 +1926,35 @@ namespace LMLocal.Tests.Unit.Infrastructure
             }
         }
 
+        [Test]
+        public async Task MessageSentWhileTheOldSessionIsRestored_LeavesTheOldFileAsItIs()
+        {
+            using (var first = CreateService())
+                await first.SaveLastMessageAsync(new ChatMessage("user", "old"));
+
+            string oldFile = SessionFiles().Single();
+            string[] oldLines = ReadSessionLines(oldFile);
+            var fileSystem = new CountingFileSystem();
+
+            using (var service = CreateService(fileSystem: fileSystem))
+            {
+                var history = new ChatHistoryManager(_settings.Object, service, new ProviderPolicy());
+                fileSystem.BeforeReadingLines = () => history.AddUserMessage("typed");
+
+                var messages = await history.LoadLastSessionAsync();
+                history.AddAssistantMessage("answer");
+
+                string currentFile = CurrentSessionFile(service);
+                await service.MarkNewSessionAsync();
+
+                Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "typed" }));
+                Assert.That(currentFile, Is.Not.EqualTo(oldFile));
+                Assert.That(ReadSessionLines(oldFile), Is.EqualTo(oldLines), "nothing is appended to the old chat");
+                Assert.That(ReadSessionLines(currentFile).Skip(1).Select(line => JObject.Parse(line).Value<string>("content")),
+                    Is.EqualTo(new[] { "typed", "answer" }), "the request and its answer are in one file");
+            }
+        }
+
         /// <summary>
         /// File system that delegates to the real one and remembers which files had their first line read, so a test can count the session headers a listing cost.
         /// </summary>
@@ -1941,6 +1970,9 @@ namespace LMLocal.Tests.Unit.Infrastructure
             /// ReadLinesAsync hands over this many lines and then fails the way a disk error does; null reads the whole file.
             /// </summary>
             public int? FailReadAfterLine { get; set; }
+
+            /// <summary>Runs before ReadLinesAsync reads a file.</summary>
+            public Action BeforeReadingLines { get; set; }
 
             public void CreateDirectory(string path) => _inner.CreateDirectory(path);
 
@@ -1960,6 +1992,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public void Replace(string sourceFileName, string destinationFileName) => _inner.Replace(sourceFileName, destinationFileName);
             public void Move(string sourceFileName, string destinationFileName) => _inner.Move(sourceFileName, destinationFileName);
             public void Delete(string path) => _inner.Delete(path);
+            public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => _inner.HasSameContentAsync(firstPath, secondPath, cancellationToken);
             public Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken = default) => _inner.CopyFileAsync(sourcePath, destPath, cancellationToken);
             public Task<string> ReadAllTextWithSharedReadAsync(string path, CancellationToken cancellationToken = default) => _inner.ReadAllTextWithSharedReadAsync(path, cancellationToken);
             public Task<(string content, Encoding encoding, bool hasBom)> ReadAllTextWithDetectedEncodingAsync(string path, CancellationToken cancellationToken = default) => _inner.ReadAllTextWithDetectedEncodingAsync(path, cancellationToken);
@@ -1970,6 +2003,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public Task ReadLinesAsync(string path, Action<int, string> lineHandler, CancellationToken cancellationToken = default)
             {
                 int read = 0;
+                BeforeReadingLines?.Invoke();
 
                 return _inner.ReadLinesAsync(path, (lineNumber, line) =>
                 {

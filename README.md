@@ -7,8 +7,9 @@
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 
-> [!NOTE]
 > **Safe & Controlled:** By default, all AI tools are **disabled** – the AI cannot browse or change your files on its own. You choose whether it may read files, or also change them. Edits made by the built‑in file tools are tracked in the Changes panel with one‑click rollback; changes made by [commands](https://github.com/truehot/LMLocal/blob/main/GUIDE.md#content--run-command) are not. The codebase is open‑source – inspect it or contribute on [GitHub](https://github.com/truehot/LMLocal).
+>
+> **Privacy:** With a local model on your computer, your code stays there. With a cloud provider, your prompts and the code the AI reads are sent to that provider: check its privacy policy before you use it with private code.
 
 
 ## 📸 Screenshots
@@ -74,9 +75,9 @@
 ## 🛠 Requirements
 
 To use LM Local, you need:
-- [x] **Visual Studio 2022 (17.8 or later) or 2026**
-- [x] Microsoft Edge WebView2 (included in Windows 10/11 by default; corporate users should ensure it is not disabled via Group Policy)
-- [x] **An AI Backend / Provider** (choose one):
+- **Visual Studio 2022 (17.8 or later) or 2026**
+- Microsoft Edge WebView2 (included in Windows 10/11 by default; corporate users should ensure it is not disabled via Group Policy)
+- **An AI Backend / Provider** (choose one):
   * **Cloud Providers:** Anthropic, OpenAI or any OpenAI-compatible API (DeepSeek, Groq, OpenRouter, Google AI Studio, etc. — requires an API key).
   * **Local Engines** (must be installed and running with a loaded model):
     * **LM Studio** (local server at `http://localhost:1234`)
@@ -129,33 +130,35 @@ To use LM Local, you need:
 4. **Verify the Connection:**
    * Click the **"Test"** button located directly to the right of the **API Base URL** input field. 
    * This pings the specified endpoint to verify if the server is active, accessible, and correctly responding.
+5. **Save and Select a Model:** Click **Save**. If the top header shows **Select model...**, click it and choose a model.
 
 
 ### Part 2. How to Use the Chat
 
-5. **Select an Instruction Preset (Optional):** Open the **AI Instructions...** window from the menu, pick a preset and click **Save**. After that, switch presets from the dropdown in the chat bar.
+6. **Select an Instruction Preset (Optional):** Open the **AI Instructions...** window from the menu, pick a preset and click **Save**. After that, switch presets from the dropdown in the chat bar.
    * Each preset has its own pre-configured system prompt and temperature.
    * You can toggle individual presets on/off.
-6. **Quick Tool Mode Switch (Optional):** Use the dropdown next to the message input to instantly switch between No tools (AI cannot read or write), Read only (AI can read files but not modify them), and Read & Write (full tool access). 
-7. **Context (Optional):** Click the **`+`** button to include the entire content of the active document into the conversation.
-8. **Chat:** Type your message and click **Send** or hit `Enter` ⌨️.
+7. **Quick Tool Mode Switch (Optional):** Use the dropdown next to the message input to instantly switch between No tools (AI cannot read or write), Read only (AI can read files but not modify them), and Read & Write (full tool access). 
+8. **Context (Optional):** Click the **`+`** button to include the entire content of the active document into the conversation.
+9. **Chat:** Type your message and click **Send** or hit `Enter` ⌨️.
 
 
 
 ## 💡 Interface & Interaction Tips
 
-* **Keyboard Shortcuts:** Standard Chromium browser hotkeys work inside the chat window:
+* **Shortcuts in the Editor:** Send code to the chat without leaving the editor:
+  * **`Alt + L`** — Send the selection (or the whole file) to LM Local, like the context menu command.
+  * **`Alt + K, Alt + L`** — Send all open files to LM Local.
+  * **`Alt + K, Alt + A`** — Send the active tab of each editor group to LM Local (with a split editor, one file from each side).
+* **Shortcuts in the Chat:** Standard Chromium browser hotkeys work while the chat has focus:
   * **`Ctrl + C`** / **`Ctrl + V`** — Copy text and paste messages (the right-click context menu is disabled).
   * **`Ctrl + F`** — Open the browser-native search bar to find text within the active conversation.
   * **`Ctrl + P`** — Open the print dialog to export or print the current chat log.
   * **`Ctrl + +`** / **`Ctrl + -`** / **`Ctrl + 0`** (or **`Ctrl + Mouse Wheel`**) — Zoom in, zoom out, or reset the chat font scale.
-  * **`Alt + L`** — Send the editor selection (or the whole file) to LM Local, like the context menu command.
-  * **`Alt + K, Alt + L`** — Send all open files to LM Local.
-  * **`Alt + K, Alt + A`** — Send the active tab of each editor group to LM Local (with a split editor, one file from each side).
-  * Visual Studio shortcuts, such as **`F5`**, **`F7`** or **`Ctrl + Shift + B`**, work while the chat has focus. Copy, paste, find, print, zoom and text editing keys stay in the chat. Two-step shortcuts, such as `Ctrl + K, Ctrl + D` or `Alt + K, Alt + L`, do nothing there.
+  * Visual Studio shortcuts, such as **`F5`**, **`Ctrl + Shift + B`** or **`Ctrl + \, E`**, work there too. Shortcuts of the text editor, such as `Ctrl + K, Ctrl + D`, work only in the editor.
 * **Copying AI Code:** To copy code blocks generated by the model, click the **`Copy`** button located in the top-right corner of the code block.
 * **Copying a Message:** Use the **Copy** button on a message to copy its text.
-* **Regenerate & Edit:** On the last exchange, **Regenerate** asks for a new answer (with the currently selected model), and **Edit** lets you change your last prompt and send it again. File edits made by the previous answer are not undone.
+* **Regenerate & Edit:** On the last exchange, **Regenerate** asks for a new answer (with the currently selected model), and **Edit** lets you change your last prompt and send it again. File edits made by the previous answer stay, unless you choose to discard them in Settings → **Changes**.
 * **File Links:** Click a file path in the model's answer to open that file in the editor.
 * **Model Reasoning:** The model's internal thinking process is neatly hidden inside the collapsible **`Thoughts`** block at the beginning of the response. Click it anytime to expand and view the full logic.
 * **Token & Context Tracking:** Hover your mouse over the top connection bar (where the model name is shown). If supported by your provider (like LM Studio), a tooltip will appear showing exactly how many tokens have been consumed out of the maximum available context limit.

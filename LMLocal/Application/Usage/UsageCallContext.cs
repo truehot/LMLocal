@@ -33,15 +33,5 @@ namespace LMLocal.Application.Usage
                 Origin = UsageOrigins.Chat
             };
         }
-
-        /// <summary>Context of a run started through IPC (benchmarks), which is written but never shown in the dialog.</summary>
-        internal static UsageCallContext ForIpc(string requestId = null)
-        {
-            return new UsageCallContext
-            {
-                RequestId = requestId,
-                Origin = UsageOrigins.Ipc
-            };
-        }
     }
 }

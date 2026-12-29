@@ -135,10 +135,10 @@ namespace LMLocal.Tests.Unit
             string serialized = "[{\"file_path\":\"src/A.cs\",\"position\":3,\"new_lines\":\"x\",\"_pruned\":true}]";
             var parameters = new Dictionary<string, object> { { "inserts", serialized } };
 
-            var extracted = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.InsertFileLines
+            var (_, _, error) = LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations.InsertFileLines
                 .ExtractInserts(parameters, serialized);
 
-            Assert.That(extracted.Error, Is.Not.Null);
+            Assert.That(error, Is.Not.Null);
         }
     }
 }

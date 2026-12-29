@@ -528,7 +528,7 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(cts.IsCancellationRequested, Is.True, "the test must reproduce a real Stop");
 
             _snapshotsMock.Verify(
-                m => m.BeginBatchAsync(It.IsAny<CancellationToken>()), Times.Once,
+                m => m.BeginBatchAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once,
                 "the tool round must open exactly one snapshot batch");
 
             // The important part: cleanup runs with a token that is NOT cancelled, even though the
@@ -606,6 +606,60 @@ namespace LMLocal.Tests.Unit.Internal
             Assert.That(endMsg, Is.Not.Null, "StreamToolEnd must be sent");
             Assert.That(endMsg.UiData, Is.SameAs(uiData));
             Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(WebView2SessionMessageMapper.ToWebView2(endMsg)), Does.Contain("UiData"));
+        }
+
+        /// <summary>Every tool round of one request opens its batch with the same request id, so the files of the answer can be discarded when it is replaced.</summary>
+        [Test]
+        public async Task ToolRoundsOfOneRequest_OpenTheirBatchesWithOneRequestId()
+        {
+            var messages = new List<SessionMessage>();
+
+            int callCount = 0;
+            _chatServiceMock.Setup(s => s.GenerateStreamAsync(
+                It.IsAny<GenerateStreamContext>(),
+                It.IsAny<List<ToolResultMessage>>(),
+                It.IsAny<Func<TextStreamChunk, TokenGenerationStats, Task>>(),
+                It.IsAny<Func<StreamCompletionResult, Task>>(),
+                It.IsAny<Func<RateLimitWaitInfo, Task>>(),
+                It.IsAny<CancellationToken>()))
+                .Returns<GenerateStreamContext, List<ToolResultMessage>, Func<TextStreamChunk, TokenGenerationStats, Task>, Func<StreamCompletionResult, Task>, Func<RateLimitWaitInfo, Task>, CancellationToken>(
+                    async (gctx, toolResults, onChunk, onComplete, onRateLimitWait, ct) =>
+                    {
+                        callCount++;
+                        var result = new StreamCompletionResult
+                        {
+                            StopReason = StreamStopReason.Completed,
+                            ErrorMessage = null,
+                            FinishReason = callCount <= 2 ? "tool_calls" : "stop",
+                            ToolCalls = callCount <= 2
+                                ? new[] { new ToolCallRecord { CallId = "call" + callCount, FunctionName = "tool1", ArgumentsJson = "{\"a\":" + callCount + "}" } }
+                                : new ToolCallRecord[0]
+                        };
+
+                        if (onComplete != null)
+                            await onComplete(result).ConfigureAwait(false);
+                    });
+
+            _toolManagerMock.Setup(t => t.GetProcessingMessage(It.IsAny<ToolCallRecord>())).Returns("processing");
+            _toolManagerMock.Setup(t => t.ExecuteToolAsync(It.IsAny<ToolCallRecord>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<ToolActivityEvent>>(), It.IsAny<ToolExecutionBudget>(), It.IsAny<LMLocal.Application.Usage.UsageCallContext>()))
+                .ReturnsAsync(new ToolExecutionResult { Result = "ok", CompletionMessage = "done" });
+
+            var requestIds = new List<string>();
+            _snapshotsMock
+                .Setup(m => m.BeginBatchAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Callback<string, CancellationToken>((requestId, token) => requestIds.Add(requestId))
+                .Returns(Task.CompletedTask);
+
+            var orchestrator = CreateOrchestrator();
+
+            await orchestrator.RunSessionAsync(
+                new GenerateStreamContext { Prompt = "prompt", ModelId = "m" },
+                msg => { messages.Add(msg); return Task.CompletedTask; },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(requestIds, Has.Count.EqualTo(2), "both tool rounds open a batch");
+            Assert.That(requestIds[0], Is.Not.Null.And.Not.Empty);
+            Assert.That(requestIds[1], Is.EqualTo(requestIds[0]), "both rounds belong to the same request");
         }
     }
 }

@@ -62,7 +62,7 @@ namespace LMLocal.Application.ChatSession
             if (calls == null || calls.Count == 0)
                 return results;
 
-            await _snapshots.BeginBatchAsync(ct).ConfigureAwait(false);
+            await _snapshots.BeginBatchAsync(usageContext?.RequestId, ct).ConfigureAwait(false);
             try
             {
                 var parallelIdx = new List<int>();

@@ -109,19 +109,6 @@ namespace LMLocal.Infrastructure.SubAgents
             return null;
         }
 
-        /// <summary>
-        /// Enabled agent with this id from the config, or null.
-        /// </summary>
-        internal static SubAgentDefinition FindEnabledAgent(SubAgentsConfig config, string id)
-        {
-            var name = Trim(id);
-            if (name == null)
-                return null;
-
-            var agent = FindAgent(config?.Agents, name);
-            return agent != null && agent.Enabled ? agent : null;
-        }
-
         private static SubAgentDefinition FindAgent(IEnumerable<SubAgentDefinition> agents, string id)
         {
             if (agents == null)

@@ -241,14 +241,17 @@ namespace LMLocal.Tests.Unit.Application.Usage
             // A regenerate truncates the history and starts a new log session BEFORE the first round. The Current tab
             // shows the live session, so the request must be recorded under the new one, not the one of the click.
             _history
-                .Setup(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()))
+                .Setup(h => h.CheckLastExchange(It.IsAny<string>()))
+                .Returns(new TruncateLastExchangeResult(TruncateLastExchangeOutcome.Replaced));
+            _history
+                .Setup(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<string>()))
                 .Callback(() => _history.Setup(h => h.CurrentSessionId).Returns(SessionB))
-                .ReturnsAsync(TruncateLastExchangeOutcome.Replaced);
+                .ReturnsAsync(new TruncateLastExchangeResult(TruncateLastExchangeOutcome.Replaced));
             StreamAnswers(CompletedRound(1000, 100));
 
             await RunSessionAsync(ReplaceLastModes.Answer);
 
-            _history.Verify(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>()), Times.Once);
+            _history.Verify(h => h.TruncateLastExchangeAsync(It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<string>()), Times.Once);
             Assert.That(_records, Has.Count.EqualTo(1));
             Assert.That(_records[0].SessionId, Is.EqualTo(SessionB.ToString("D")),
                 "The session is read after the regenerate replaced it, right before the first round.");

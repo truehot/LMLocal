@@ -767,6 +767,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
             public void Replace(string sourceFileName, string destinationFileName) { }
             public void Move(string sourceFileName, string destinationFileName) { }
             public void Delete(string path) { }
+            public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
             public Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
             public Task<string> ReadAllTextWithSharedReadAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult("{}");
             public Task<(string content, Encoding encoding, bool hasBom)> ReadAllTextWithDetectedEncodingAsync(string path, CancellationToken cancellationToken = default)

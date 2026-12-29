@@ -428,6 +428,43 @@ namespace LMLocal.Tests.Unit.Infrastructure
             }
         }
 
+        [TestCase(0, 0, true, TestName = "HasSameContentAsync_EmptyFiles")]
+        [TestCase(100000, 100000, true, TestName = "HasSameContentAsync_SameBytes")]
+        [TestCase(100000, 100001, false, TestName = "HasSameContentAsync_DifferentLength")]
+        public async Task HasSameContentAsync_ComparesFilesOfTheGivenLength(int firstLength, int secondLength, bool expected)
+        {
+            string first = Path.Combine(_tempDir, "first.bin");
+            string second = Path.Combine(_tempDir, "second.bin");
+            File.WriteAllBytes(first, new byte[firstLength]);
+            File.WriteAllBytes(second, new byte[secondLength]);
+
+            Assert.That(await new DefaultFileSystem().HasSameContentAsync(first, second).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task HasSameContentAsync_SeesADifferenceInTheLastByte()
+        {
+            string first = Path.Combine(_tempDir, "first.bin");
+            string second = Path.Combine(_tempDir, "second.bin");
+            byte[] data = new byte[100000];
+            File.WriteAllBytes(first, data);
+            data[data.Length - 1] = 1;
+            File.WriteAllBytes(second, data);
+
+            Assert.That(await new DefaultFileSystem().HasSameContentAsync(first, second).ConfigureAwait(false), Is.False);
+        }
+
+        [Test]
+        public async Task HasSameContentAsync_DiffersForBytesThatReadAsTheSameText()
+        {
+            string first = Path.Combine(_tempDir, "first.txt");
+            string second = Path.Combine(_tempDir, "second.txt");
+            File.WriteAllBytes(first, new byte[] { 0x61, 0xFF });
+            File.WriteAllBytes(second, new byte[] { 0x61, 0xFE });
+
+            Assert.That(await new DefaultFileSystem().HasSameContentAsync(first, second).ConfigureAwait(false), Is.False);
+        }
+
         [TestCase(0xA0000003u, true, TestName = "IsLinkTag_Junction")]
         [TestCase(0xA000000Cu, true, TestName = "IsLinkTag_SymbolicLink")]
         [TestCase(0x9000001Au, false, TestName = "IsLinkTag_CloudFolder")]

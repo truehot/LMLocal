@@ -1,5 +1,6 @@
 // Mock that simulates extremely long/infinite streaming until manually stopped
 const _listeners = [];
+window.__emitBridgeMessage = (msg) => _listeners.forEach(fn => fn({ data: msg }));
 
 const __mockBridge = {
     __webview: {

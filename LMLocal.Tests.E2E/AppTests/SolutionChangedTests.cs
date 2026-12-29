@@ -204,7 +204,7 @@ public partial class SolutionChangedTests : AppTestBase
         await EmitSolutionChangedAsync(opened: false);
         await Task.Delay(300);
 
-        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "read-only tools cannot change files of a solution that opens later");
+        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.Zero, "read-only tools cannot change files of a solution that opens later");
 
         await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 5000 });
         await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
@@ -233,7 +233,7 @@ public partial class SolutionChangedTests : AppTestBase
         await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "the chat stays and read-only tools cannot change files of the opened solution");
+            Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.Zero, "the chat stays and read-only tools cannot change files of the opened solution");
             Assert.That(await Page.EvaluateAsync<string>("window.__resetAction"), Is.Null, "the chat belongs to the opened solution");
             Assert.That(await Page.EvaluateAsync<int>("window.__lastSessionCalls"), Is.EqualTo(1), "the chat on screen is kept, so no other one is loaded");
         }
@@ -278,7 +278,7 @@ public partial class SolutionChangedTests : AppTestBase
         await EmitSolutionChangedAsync(opened: false);
         await Task.Delay(300);
 
-        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.EqualTo(0), "closing opens no solution whose files the answer could change");
+        Assert.That(await Page.EvaluateAsync<int>("window.__stopCalls"), Is.Zero, "closing opens no solution whose files the answer could change");
         await Expect(Page.Locator("#chat-container")).ToContainTextAsync("still answering");
 
         await EmitSolutionChangedAsync(opened: true);
@@ -342,16 +342,38 @@ public partial class SolutionChangedTests : AppTestBase
 
     [Test]
     [Category("SolutionChanged")]
+    public async Task Startup_KeepsTheInputAndTheModelSelectorClosed_UntilTheHistoryIsLoaded()
+    {
+        await Page.AddInitScriptAsync("window.__holdLastSession = true");
+        await GotoWithMockAsync("webview-mock-solution-changed.js");
+        await Page.WaitForFunctionAsync("() => window.__lastSessionCalls === 1", null, new() { Timeout = 3000 });
+
+        await Expect(Page.Locator("#userInput")).ToBeDisabledAsync(new() { Timeout = 500 });
+        await Page.EvaluateAsync("document.getElementById('model-name').click()");
+        await Expect(Page.Locator("#model-selector-dialog")).ToBeHiddenAsync(new() { Timeout = 500 });
+        await Expect(Page.Locator("#chat-container > *")).ToHaveCountAsync(0, new() { Timeout = 500 });
+
+        await Page.EvaluateAsync("window.__holdLastSession = false");
+
+        await Expect(Page.Locator("#chat-container")).ToContainTextAsync("restored response", new() { Timeout = 3000 });
+        await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
+        await Expect(Page.Locator("#model-selector-dialog")).ToBeHiddenAsync(new() { Timeout = 500 });
+    }
+
+    [Test]
+    [Category("SolutionChanged")]
     public async Task SolutionOpened_KeepsTheInputClosed_UntilTheHistoryIsLoaded()
     {
         await StartWithRestoredSessionAsync();
-        await Page.EvaluateAsync("window.__lastSessionDelay = 1000");
+        await Page.EvaluateAsync("window.__holdLastSession = true");
 
         await EmitSolutionChangedAsync(opened: true);
         await Page.WaitForFunctionAsync("() => window.__lastSessionCalls === 2", null, new() { Timeout = 3000 });
 
         await Expect(Page.Locator("#userInput")).ToBeDisabledAsync(new() { Timeout = 500 });
         await Expect(Page.Locator("#chat-container > *")).ToHaveCountAsync(0, new() { Timeout = 500 });
+
+        await Page.EvaluateAsync("window.__holdLastSession = false");
 
         await Expect(Page.Locator("#userInput")).ToBeEnabledAsync(new() { Timeout = 3000 });
         await Expect(Page.Locator("#chat-container > *")).ToHaveCountAsync(2, new() { Timeout = 3000 });

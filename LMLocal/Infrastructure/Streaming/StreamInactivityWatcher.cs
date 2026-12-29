@@ -96,18 +96,4 @@ namespace LMLocal.Infrastructure.Streaming
             }
         }
     }
-
-    internal sealed class NoopStreamInactivityWatcher : IStreamInactivityWatcher
-    {
-        public bool IsTimeout => false;
-
-        public void SignalCompletion() { }
-
-        public void SignalActivity() { }
-
-        public Task WatchAsync(CancellationToken cancellationToken)
-        {
-            return Task.CompletedTask;
-        }
-    }
 }

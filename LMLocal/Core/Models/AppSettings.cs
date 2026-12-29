@@ -140,6 +140,15 @@ namespace LMLocal.Core.Models
         /// <summary>How Review All and single-file review show the changes: "separate" (a compare tab per file), "combined" (one window with the full files) or "combined-changes" (one window with the changed lines and their context).</summary>
         public string ReviewMode { get; set; } = "separate";
 
+        /// <summary>How the file changes of the AI are shown in the chat: "panel" (the Changes panel), "button" (a button under the last answer) or "hidden".</summary>
+        public string ChangesPanelMode { get; set; } = "panel";
+
+        /// <summary>How long changes can be discarded: "accepted" (everything not accepted yet) or "last-request" (only the last request with file changes).</summary>
+        public string KeepChangesMode { get; set; } = "accepted";
+
+        /// <summary>What Regenerate and Edit do with the files changed by the answer they replace: "keep" or "discard".</summary>
+        public string ReplacedAnswerMode { get; set; } = "keep";
+
         /// <summary>
         /// When true, the number of tokens (total, prompt, completion) is displayed for each message to monitor usage and costs.
         /// </summary>
@@ -188,6 +197,9 @@ namespace LMLocal.Core.Models
                 && string.Equals(ProjectInstructions, other.ProjectInstructions, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(Skills, other.Skills, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(ReviewMode, other.ReviewMode, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(ChangesPanelMode, other.ChangesPanelMode, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(KeepChangesMode, other.KeepChangesMode, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(ReplacedAnswerMode, other.ReplacedAnswerMode, StringComparison.OrdinalIgnoreCase)
                 && ShowTokenStats == other.ShowTokenStats
                 && EnableRateLimitHandling == other.EnableRateLimitHandling
                 && string.Equals(ApiKey, other.ApiKey, StringComparison.Ordinal)
@@ -227,6 +239,9 @@ namespace LMLocal.Core.Models
                 hash = hash * 23 + (ProjectInstructions != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ProjectInstructions) : 0);
                 hash = hash * 23 + (Skills != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(Skills) : 0);
                 hash = hash * 23 + (ReviewMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ReviewMode) : 0);
+                hash = hash * 23 + (ChangesPanelMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ChangesPanelMode) : 0);
+                hash = hash * 23 + (KeepChangesMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(KeepChangesMode) : 0);
+                hash = hash * 23 + (ReplacedAnswerMode != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(ReplacedAnswerMode) : 0);
                 hash = hash * 23 + ShowTokenStats.GetHashCode();
                 hash = hash * 23 + EnableRateLimitHandling.GetHashCode();
                 hash = hash * 23 + (ApiKey != null ? StringComparer.Ordinal.GetHashCode(ApiKey) : 0);

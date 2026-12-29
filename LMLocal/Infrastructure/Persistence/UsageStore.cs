@@ -80,9 +80,6 @@ namespace LMLocal.Infrastructure.Persistence
             }
         }
 
-        /// <summary>Folder the usage files are written to; exposed for diagnostics and tests.</summary>
-        internal string UsageDirectory { get { return _usageDirectory; } }
-
         public async Task AppendAsync(UsageRecord record, CancellationToken cancellationToken = default)
         {
             if (record == null)

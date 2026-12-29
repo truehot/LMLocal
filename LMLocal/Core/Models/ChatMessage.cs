@@ -56,6 +56,12 @@ namespace LMLocal.Core.Models
         /// <summary>Original provider answer of this assistant message. Kept in memory only, not written to the chat log.</summary>
         public ProviderState ProviderState { get; set; }
 
+        /// <summary>
+        /// Id of the request the user message belongs to; persisted as request_id. It ties the file changes of a request to
+        /// the answer they came from, so a replaced answer can discard them. UI and history bookkeeping only, it is never sent to the model.
+        /// </summary>
+        public string RequestId { get; set; }
+
         public ChatMessage(string role, object content, string toolCallId = null)
         {
             Role = role;
@@ -73,7 +79,8 @@ namespace LMLocal.Core.Models
                 Timestamp = Timestamp,
                 DisplayText = DisplayText,
                 SkillName = SkillName,
-                ReasoningContent = ReasoningContent
+                ReasoningContent = ReasoningContent,
+                RequestId = RequestId
             };
         }
     }

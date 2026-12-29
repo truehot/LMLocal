@@ -63,6 +63,9 @@ namespace LMLocal.Infrastructure.Persistence
             if (!string.IsNullOrEmpty(message.SkillName))
                 entry["skill_name"] = message.SkillName;
 
+            if (!string.IsNullOrEmpty(message.RequestId))
+                entry["request_id"] = message.RequestId;
+
             return JsonConvert.SerializeObject(entry) + Environment.NewLine;
         }
 
@@ -145,6 +148,7 @@ namespace LMLocal.Infrastructure.Persistence
                     ModelId = obj.Value<string>("model_id"),
                     DisplayText = obj.Value<string>("display_text"),
                     SkillName = obj.Value<string>("skill_name"),
+                    RequestId = obj.Value<string>("request_id"),
                     Timestamp = created == DateTime.MinValue ? (DateTime?)null : created
                 };
             }

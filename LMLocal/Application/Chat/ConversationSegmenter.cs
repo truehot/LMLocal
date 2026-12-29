@@ -6,21 +6,6 @@ using LMLocal.Core.Models;
 namespace LMLocal.Application.Chat
 {
     /// <summary>
-    /// Inclusive message range of one completed step in the past: user follow-ed by an assistant message with text.
-    /// </summary>
-    internal readonly struct ChatStepRange
-    {
-        public readonly int Start;
-        public readonly int End;
-
-        public ChatStepRange(int start, int end)
-        {
-            Start = start;
-            End = end;
-        }
-    }
-
-    /// <summary>
     /// Inclusive message range of one round of the current tool cycle: an assistant message with tool calls plus all tool results that answer it.
     /// </summary>
     internal readonly struct ConversationRound
@@ -106,40 +91,6 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Completed steps in the past: a user message followed (not necessarily directly) by an assistant message with text.
-        /// </summary>
-        public static List<ChatStepRange> GetCompletedSteps(IReadOnlyList<ChatMessage> messages)
-        {
-            var steps = new List<ChatStepRange>();
-            if (messages == null)
-                return steps;
-
-            int end = -1;
-
-            for (int i = messages.Count - 1; i >= 0; i--)
-            {
-                var message = messages[i];
-                if (message == null)
-                    continue;
-
-                if (end == -1 && message.Role == "assistant" && HasText(message))
-                {
-                    end = i;
-                    continue;
-                }
-
-                if (message.Role == "user" && end != -1)
-                {
-                    steps.Add(new ChatStepRange(i, end));
-                    end = -1;
-                }
-            }
-
-            steps.Reverse();
-            return steps;
-        }
-
-        /// <summary>
         /// Rounds of the current tool cycle, in chronological order.
         /// </summary>
         public static List<ConversationRound> GetCurrentCycleRounds(IReadOnlyList<ChatMessage> messages, int lastUser)
@@ -172,14 +123,6 @@ namespace LMLocal.Application.Chat
             }
 
             return rounds;
-        }
-
-        /// <summary>
-        /// True when the message carries visible text (plain string or text content parts).
-        /// </summary>
-        public static bool HasText(ChatMessage message)
-        {
-            return message != null && !string.IsNullOrWhiteSpace(ContentTextExtractor.ExtractTextContent(message.Content));
         }
 
         /// <summary>

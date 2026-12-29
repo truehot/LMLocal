@@ -3,10 +3,7 @@ using System.Globalization;
 
 namespace LMLocal.Application.Chat
 {
-    /// <summary>
-    /// Builds the single line with the date and time the chat started, which <see cref="ChatHistoryManager"/> puts at
-    /// the end of the main chat's system message once per chat.
-    /// </summary>
+    /// <summary>Builds the single line with the date and time the chat started, which <see cref="ChatSystemMessage"/> puts at the end of the chat's system message once per chat.</summary>
     internal static class CurrentDateLine
     {
         /// <summary>

@@ -160,20 +160,17 @@ const LmApi = {
         const el = document.activeElement;
         if (!el || !('selectionStart' in el)) return false;
 
-        const caret = el.selectionDirection === 'backward'
-            ? el.selectionStart
-            : el.selectionEnd;
+        const isBackward = el.selectionDirection === 'backward';
+        const caret = isBackward ? el.selectionStart : el.selectionEnd;
+        const anchor = isBackward ? el.selectionEnd : el.selectionStart;
 
         const text = el.value;
         const textLength = text.length;
 
-        let anchor = el.dataset.selAnchor
-            ? Number.parseInt(el.dataset.selAnchor, 10)
-            : caret;
-
         const isWordChar = (ch) => !/\s/.test(ch);
 
         const getLineStart = (pos) => {
+            if (pos === 0) return 0;
             const idx = text.lastIndexOf('\n', pos - 1);
             return idx === -1 ? 0 : idx + 1;
         };
@@ -220,12 +217,8 @@ const LmApi = {
         }
 
         if (!isShift) {
-            delete el.dataset.selAnchor;
             el.setSelectionRange(newPos, newPos, 'none');
         } else {
-            if (!el.dataset.selAnchor) {
-                el.dataset.selAnchor = anchor;
-            }
             const start = Math.min(anchor, newPos);
             const end = Math.max(anchor, newPos);
             const direction = anchor <= newPos ? 'forward' : 'backward';

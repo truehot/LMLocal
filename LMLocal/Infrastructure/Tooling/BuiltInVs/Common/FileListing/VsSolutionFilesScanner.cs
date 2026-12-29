@@ -71,8 +71,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             }
 
             var listings = new List<WorkspaceFileListing>(groups.Count);
-            foreach (var group in groups)
-                listings.Add(await source.GetFilesAsync(workspace, group.IncludeProjects, cancellationToken).ConfigureAwait(false));
+            foreach (var (includeProjects, _) in groups)
+                listings.Add(await source.GetFilesAsync(workspace, includeProjects, cancellationToken).ConfigureAwait(false));
 
             var fileExists = new Dictionary<string, bool>(StringComparer.Ordinal);
             for (int g = 0; g < groups.Count; g++)

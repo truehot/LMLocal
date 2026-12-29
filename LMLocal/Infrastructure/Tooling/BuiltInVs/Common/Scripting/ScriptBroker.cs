@@ -84,8 +84,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Scripting
         /// <summary>Scratch files this run created or changed, as <c>scratch:name</c>.</summary>
         public IReadOnlyList<string> ScratchWritten => _scratchWritten;
 
-        public long TransferredBytes => _transferred;
-
         /// <summary>Called at each cancellation checkpoint of a read, so a test can stop the run at an exact point after the file is open.</summary>
         internal Action ReadCheckpoint { get; set; }
 

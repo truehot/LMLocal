@@ -36,6 +36,22 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         [JsonProperty("lastWriteTimeUtc")]
         public DateTime LastWriteTimeUtc { get; set; }
+
+        /// <summary>Id of the last request that changed the file; null when the change belongs to no request (a file of an older manifest or an edit outside a chat request).</summary>
+        [JsonProperty("requestId")]
+        public string RequestId { get; set; }
+
+        /// <summary>Copy of the file made before the first change of <see cref="RequestId"/>; <see cref="Guid.Empty"/> when the file did not exist then or was not in the list yet.</summary>
+        [JsonProperty("previousBackupId")]
+        public Guid PreviousBackupId { get; set; }
+
+        /// <summary>Whether the file existed before the request of <see cref="PreviousBackupId"/>; null when there is no such copy, so the file was not in the list before that request.</summary>
+        [JsonProperty("existedBeforeRequest", NullValueHandling = NullValueHandling.Ignore)]
+        public bool? ExistedBeforeRequest { get; set; }
+
+        /// <summary>True when <see cref="RequestId"/> returned the file to its rollback point: the file is not in the list of changes, the record only lets that request be rolled back.</summary>
+        [JsonProperty("returnedToOriginal", DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool ReturnedToOriginal { get; set; }
     }
 
     /// <summary>

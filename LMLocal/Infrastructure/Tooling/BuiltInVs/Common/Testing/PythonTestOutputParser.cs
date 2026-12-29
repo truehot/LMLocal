@@ -44,9 +44,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
         private static readonly Regex PytestCollectionLine = new Regex(@"^[_\s]*(?:E\s+)?ERROR collecting .+$", RegexOptions.CultureInvariant);
         private static readonly Regex PytestCollectionSummary = new Regex(@"\berrors? during collection\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
         private static readonly Regex PytestResultLine = new Regex(@"^\s*(?:FAILED|ERROR)\s+\S+", RegexOptions.CultureInvariant);
-        private static readonly Regex UnittestResultLine = new Regex(
-            @"^(?<name>.+?)\s+\.\.\.\s+(?<outcome>ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)\s*$",
-            RegexOptions.CultureInvariant);
         private static readonly Regex UnittestBaseTestName = new Regex(
             @"^(?<base>[^\s(]+\s+\([^)]+\))",
             RegexOptions.CultureInvariant);
@@ -181,24 +178,6 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Testing
                 statistics.CollectionError = Limit(importFailure, CollectionErrorMaxChars);
 
             return statistics;
-        }
-
-        /// <summary>
-        /// Names of the executed tests, as the console lines of unittest report them; used only for diagnostics.
-        /// </summary>
-        internal static int CountUnittestResults(string output)
-        {
-            if (string.IsNullOrEmpty(output))
-                return 0;
-
-            int count = 0;
-            foreach (string line in SplitLines(output))
-            {
-                if (UnittestResultLine.IsMatch(line))
-                    count++;
-            }
-
-            return count;
         }
 
         /// <summary>Collection failure of a pytest run, with the framework's own wording; null when the tests were collected.</summary>

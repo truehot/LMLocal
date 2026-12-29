@@ -1,5 +1,6 @@
 import { createCallback } from '@app/lib/callback.js';
 import { appSelectors } from '@app/store/app.selectors.js';
+import { ChangesPanelModes, resolveChangesPanelMode } from '@app/constants/app.globals.js';
 
 class ChangesPanelComponent {
     static RESIZE_MIN = 80;
@@ -16,6 +17,8 @@ class ChangesPanelComponent {
 
         this._isExpanded = false;
         this._viewMode = 'list';// 'list' | 'tree'
+        this._mode = ChangesPanelModes.Panel;
+        this._isOpenManually = false;
         this._cachedFiles = [];
         this._processingCounter = 0;
         this._resizeState = { active: false, startY: 0, startHeight: 0 };
@@ -56,6 +59,7 @@ class ChangesPanelComponent {
 
         this._attachEvents();
         this._initResizer();
+        this._applyVisibility();
         this._updateUiState();
     }
 
@@ -79,6 +83,8 @@ class ChangesPanelComponent {
         this.onReviewAll.off();
         this.onDiscardSingleFile.off();
         this._processingCounter = 0;
+        this._mode = ChangesPanelModes.Panel;
+        this._isOpenManually = false;
     }
 
     _attachEvents() {
@@ -228,28 +234,90 @@ class ChangesPanelComponent {
     updateChangesState(state, prev) {
         if (!this.panelElement) return;
 
-        if (prev && state.visible === prev.visible && state.changedFiles === prev.changedFiles) {
+        if (prev && state.changedFiles === prev.changedFiles) {
             return;
         }
 
         this._cachedFiles = state.changedFiles || [];
-        const hasChanges = this._cachedFiles.length > 0;
 
-        if (hasChanges) {
-            this.panelElement.classList.remove('hidden');
-        } else {
-            this.panelElement.classList.add('hidden');
-            this._isExpanded = false;
-            this.panelElement.classList.remove('expanded');
-            const body = this.panelElement.querySelector('.changes-body');
-            if (body) {
-                body.style.removeProperty('height');
-                body.style.removeProperty('max-height');
-            }
+        if (this._cachedFiles.length === 0) {
+            this._isOpenManually = false;
         }
 
+        this._applyVisibility();
         this._renderFiles();
         this._updateUiState();
+    }
+
+    /**
+     * Applies the Changes panel setting: the mode decides whether the panel is on screen by itself or only after a click
+     * on the button under the answer or the Changes menu item.
+     */
+    updateSettingsState(state, prev) {
+        const mode = resolveChangesPanelMode(state.ChangesPanelMode);
+
+        if (this._mode === mode) return;
+
+        this._mode = mode;
+        this._isOpenManually = false;
+        this._applyVisibility();
+    }
+
+    /**
+     * Shows or hides the panel from one place: the mode, the number of changed files and whether the user asked for it.
+     */
+    _applyVisibility() {
+        if (!this.panelElement) return;
+
+        const hasChanges = this._cachedFiles.length > 0;
+        const visible = hasChanges && (this._mode === ChangesPanelModes.Panel || this._isOpenManually);
+
+        this.panelElement.classList.toggle('hidden', !visible);
+
+        if (!visible) this._collapse();
+
+        this.panelElement.classList.toggle('expanded', visible && this._isExpanded);
+    }
+
+    _collapse() {
+        this._isExpanded = false;
+        if (!this.panelElement) return;
+
+        this.panelElement.classList.remove('expanded');
+        const body = this.panelElement.querySelector('.changes-body');
+        if (body) {
+            body.style.removeProperty('height');
+            body.style.removeProperty('max-height');
+        }
+    }
+
+    /**
+     * True when the panel is on screen.
+     */
+    isOpen() {
+        return !!this.panelElement && !this.panelElement.classList.contains('hidden');
+    }
+
+    /**
+     * Opens or closes the panel for the button under the answer and the Changes menu item; the panel mode always shows it.
+     */
+    setOpen(open) {
+        if (this._cachedFiles.length === 0) {
+            this._isOpenManually = false;
+        } else if (this._mode !== ChangesPanelModes.Panel) {
+            this._isOpenManually = !!open;
+            this._isExpanded = !!open;
+        }
+
+        this._applyVisibility();
+    }
+
+    toggle() {
+        this.setOpen(!this.isOpen());
+    }
+
+    close() {
+        this.setOpen(false);
     }
 
     async _handleReviewAll() {

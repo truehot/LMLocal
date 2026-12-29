@@ -292,19 +292,51 @@ public class RegenerateTests : AppTestBase
         await OpenEditModeAsync();
         await Expect(PromptInput).ToHaveValueAsync("Hello");
 
-        await Page.EvaluateAsync("() => { window.__failReplacement = true; }");
+        // The history ends with another prompt than the chat shows.
+        await Page.EvaluateAsync("() => { window.__failReplacement = true; window.__history[0].content = 'Hello from the log'; }");
 
         await PromptInput.FillAsync("Hello, corrected");
         await Page.Locator("#mainBtn").ClickAsync();
 
         await Expect(Page.Locator("#app-toast")).ToContainTextAsync("out of sync", new() { Timeout = 5000 });
-        await Expect(UserMessageText).ToHaveTextAsync("Hello", new() { Timeout = 5000 });
+        await Expect(UserMessageText).ToHaveTextAsync("Hello from the log", new() { Timeout = 5000 });
         await Expect(Page.Locator(".ai-message")).ToHaveCountAsync(1);
         await Expect(AiMessage.Locator(".ai-response-container")).ToContainTextAsync("Answer #1");
 
         // The corrected prompt is not lost: it waits in the field as a normal prompt.
         await Expect(PromptInput).ToHaveValueAsync("Hello, corrected");
         await Expect(EditBanner).ToBeHiddenAsync(new() { Timeout = 3000 });
+    }
+
+    [Test]
+    [Category("Regenerate")]
+    public async Task Edit_FilesNotDiscarded_StaysInEditMode_AndSendTriesAgain()
+    {
+        await StartAsync("webview-mock-regenerate.js");
+
+        await SendPromptAsync("Hello");
+        await WaitForIdleAsync();
+
+        await OpenEditModeAsync();
+        await Page.EvaluateAsync("() => { window.__failReplacement = true; window.__failReplacementText = 'could not be discarded'; }");
+
+        await PromptInput.FillAsync("Hello, corrected");
+        await Page.Locator("#mainBtn").ClickAsync();
+
+        // The exchange is still in the history, so the corrected prompt goes on replacing it.
+        await Expect(Page.Locator("#app-toast")).ToContainTextAsync("could not be discarded", new() { Timeout = 5000 });
+        await Expect(UserMessageText).ToHaveTextAsync("Hello", new() { Timeout = 5000 });
+        await Expect(PromptInput).ToHaveValueAsync("Hello, corrected");
+        await Expect(EditBanner).ToBeVisibleAsync(new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync("() => { window.__failReplacement = false; }");
+        await Page.Locator("#mainBtn").ClickAsync();
+        await WaitForIdleAsync();
+
+        await Expect(UserMessageText).ToHaveTextAsync("Hello, corrected", new() { Timeout = 5000 });
+        await Expect(Page.Locator(".ai-message")).ToHaveCountAsync(1);
+        Assert.That(await Page.EvaluateAsync<string>("() => { const r = window.__bridgeCalls.at(-1); return r.replaceLast + '|' + r.replaceLastPrompt; }"),
+            Is.EqualTo("exchange|Hello"));
     }
 
     [Test]

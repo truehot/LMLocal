@@ -133,6 +133,7 @@ function __startMock() {
         window.__chatSessionOverride = {
             GetLastChatSessionAsync: async () => {
                 window.__lastSessionCalls++;
+                while (window.__holdLastSession) await new Promise(resolve => setTimeout(resolve, 20));
                 if (window.__lastSessionDelay) await new Promise(resolve => setTimeout(resolve, window.__lastSessionDelay));
                 window.__hostHasHistory = true;
                 return __restoredSession;

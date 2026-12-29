@@ -189,5 +189,42 @@ namespace LMLocal.Tests.Unit.Infrastructure
             Assert.That(a.Equals(b), Is.True, "the mode is compared without case");
             Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
         }
+
+        [Test]
+        public void AppSettings_Equals_IncludesChangesPanelSettings()
+        {
+            var a = new AppSettings();
+            var b = new AppSettings();
+
+            Assert.That(a.ChangesPanelMode, Is.EqualTo("panel"), "the panel is shown as before by default");
+            Assert.That(a.KeepChangesMode, Is.EqualTo("accepted"), "every change stays discardable by default");
+            Assert.That(a.ReplacedAnswerMode, Is.EqualTo("keep"), "a replaced answer keeps its files by default");
+            Assert.That(a.Equals(b), Is.True);
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.ChangesPanelMode = "button";
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.ChangesPanelMode = "PANEL";
+            Assert.That(a.Equals(b), Is.True, "the mode is compared without case");
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.KeepChangesMode = "last-request";
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.KeepChangesMode = "ACCEPTED";
+            Assert.That(a.Equals(b), Is.True, "the mode is compared without case");
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+
+            b.ReplacedAnswerMode = "discard";
+            Assert.That(a.Equals(b), Is.False);
+            Assert.That(a.GetHashCode(), Is.Not.EqualTo(b.GetHashCode()));
+
+            b.ReplacedAnswerMode = "KEEP";
+            Assert.That(a.Equals(b), Is.True, "the mode is compared without case");
+            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
+        }
     }
 }

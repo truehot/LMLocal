@@ -197,7 +197,7 @@ class AppManager {
             accumulatedText: "",
             accumulatedThoughtText: "",
             error: null,
-            replacePending: request.replaceLast ? { mode: request.replaceLast, prompt: request.prompt || '' } : null,
+            replacePending: request.replaceLast ? { mode: request.replaceLast, prompt: request.prompt || '', replacedPrompt: request.replaceLastPrompt || '' } : null,
             stoppedByUser: false,
             roundNumber: 0
         });

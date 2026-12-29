@@ -2151,7 +2151,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
 
             var history = manager.GetHistoryCopy();
             Assert.That(history.Count, Is.EqualTo(3), "Everything after the last prompt must go, including tool rounds");
@@ -2167,7 +2167,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(false).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
 
             var history = manager.GetHistoryCopy();
             Assert.That(history.Count, Is.EqualTo(2));
@@ -2184,7 +2184,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.NothingToReplace));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.NothingToReplace));
             persistence.Verify(
                 p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
@@ -2203,7 +2203,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.NothingToReplace));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.NothingToReplace));
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(2), "A service message must not be dropped");
         }
 
@@ -2260,7 +2260,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(false).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced),
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced),
                 "A missing log entry must not turn the replacement into a refusal");
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(2));
         }
@@ -2276,7 +2276,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true, "first").ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
         }
 
         [Test]
@@ -2288,7 +2288,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true, "fix it").ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(1));
         }
 
@@ -2303,7 +2303,7 @@ namespace LMLocal.Tests.Unit
             // The UI shows a prompt that never reached the history (session never started).
             var outcome = await manager.TruncateLastExchangeAsync(false, "prompt that was never committed").ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
             Assert.That(manager.GetHistoryCopy().Count, Is.EqualTo(2), "Nothing may be dropped when the prompt does not match");
             persistence.Verify(
                 p => p.StartSessionWithMessagesAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
@@ -2320,7 +2320,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true, expected).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync),
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync),
                 "A stored prompt that merely ends with the expected one is a different prompt");
         }
 
@@ -2333,7 +2333,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true, string.Empty).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.OutOfSync));
         }
 
         [Test]
@@ -2345,7 +2345,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true, string.Empty).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
         }
 
         [Test]

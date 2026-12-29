@@ -1,8 +1,10 @@
-﻿import { Icons, UIText } from '@app/constants/app.globals.js';
+﻿import { formatFileCount, Icons, UIText } from '@app/constants/app.globals.js';
+import { ReplacedAnswerModes, KeepChangesModes } from '@app/constants/app.globals.js';
 import { formatMessageTime } from '@app/lib/formatting.js';
+import settingsStore from '@app/store/settings.store.js';
 
 /**
- * Per-message actions: copy on every message, plus regenerate (answer) and edit (prompt) on the last exchange.
+ * Per-message actions: copy on every message, plus regenerate (answer), changes (answer) and edit (prompt) on the last exchange.
  */
 const copySources = new WeakMap();
 
@@ -11,6 +13,7 @@ const copySources = new WeakMap();
  */
 export const COPY_ACTION_SELECTOR = '.message-copy-btn';
 export const REGENERATE_ACTION_SELECTOR = '.message-regenerate-btn';
+export const CHANGES_ACTION_SELECTOR = '.message-changes-btn';
 export const EDIT_ACTION_SELECTOR = '.message-edit-btn';
 export const MESSAGE_TIME_SELECTOR = '.message-time';
 
@@ -107,16 +110,70 @@ export function attachMessageTime(messageEl, date) {
 }
 
 /**
+ * Tooltips of Regenerate and Edit: the beginning stays, the last sentence says what happens to the files of the
+ * answer that is replaced, which the settings decide.
+ */
+function exchangeTooltips() {
+    const settings = settingsStore.getState();
+
+    let edits = UIText.EDITS_KEPT_TOOLTIP;
+    if (settings.ReplacedAnswerMode === ReplacedAnswerModes.Discard)
+        edits = UIText.EDITS_DISCARDED_TOOLTIP;
+    else if (settings.KeepChangesMode === KeepChangesModes.LastRequest)
+        edits = UIText.EDITS_KEPT_LAST_REQUEST_TOOLTIP;
+
+    return {
+        'message-regenerate-btn': `${UIText.REGENERATE_TOOLTIP} ${edits}`,
+        'message-edit-btn': `${UIText.EDIT_TOOLTIP} ${edits}`
+    };
+}
+
+/**
  * Attaches the regenerate button to an answer and the edit button to its prompt. Either node may be missing.
  */
 export function attachExchangeActions(aiEl, userEl) {
+    const tooltips = exchangeTooltips();
+
     if (aiEl) {
-        attachAction(aiEl, 'message-regenerate-btn', UIText.REGENERATE_LABEL, UIText.REGENERATE_TOOLTIP, Icons.REGENERATE);
+        attachAction(aiEl, 'message-regenerate-btn', UIText.REGENERATE_LABEL, tooltips['message-regenerate-btn'], Icons.REGENERATE);
     }
 
     if (userEl) {
-        attachAction(userEl, 'message-edit-btn', UIText.EDIT_LABEL, UIText.EDIT_TOOLTIP, Icons.EDIT);
+        attachAction(userEl, 'message-edit-btn', UIText.EDIT_LABEL, tooltips['message-edit-btn'], Icons.EDIT);
     }
+}
+
+/**
+ * Attaches the changes button to an answer: the icon and the number of changed files, with the tooltip that says whether
+ * a click opens or hides the panel. No files means no button.
+ */
+export function attachChangesAction(messageEl, count, isOpen = false) {
+    if (!messageEl) return;
+
+    const files = Math.max(0, count || 0);
+    const actions = ensureActions(messageEl);
+    let button = actions.querySelector(CHANGES_ACTION_SELECTOR);
+
+    if (files === 0) {
+        if (button) button.remove();
+        return;
+    }
+
+    if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'message-changes-btn';
+
+        const regenerate = actions.querySelector(REGENERATE_ACTION_SELECTOR);
+        if (regenerate) actions.insertBefore(button, regenerate);
+        else actions.appendChild(button);
+    }
+
+    const tooltip = isOpen ? UIText.CHANGES_HIDE_TOOLTIP : UIText.CHANGES_SHOW_TOOLTIP.replace('{files}', formatFileCount(files));
+
+    button.title = tooltip;
+    button.setAttribute('aria-label', tooltip);
+    button.innerHTML = `${Icons.CHANGES}<span class="message-changes-count">${files}</span>`;
 }
 
 /**
@@ -125,7 +182,7 @@ export function attachExchangeActions(aiEl, userEl) {
 export function detachExchangeActions(container) {
     if (!container) return;
 
-    const buttons = container.querySelectorAll(`${REGENERATE_ACTION_SELECTOR}, ${EDIT_ACTION_SELECTOR}`);
+    const buttons = container.querySelectorAll(`${REGENERATE_ACTION_SELECTOR}, ${EDIT_ACTION_SELECTOR}, ${CHANGES_ACTION_SELECTOR}`);
     for (const button of buttons) {
         const actions = button.parentElement;
         button.remove();
@@ -142,10 +199,7 @@ export function detachExchangeActions(container) {
 export function setExchangeActionsDisabled(container, disabled) {
     if (!container) return;
 
-    const idleTooltips = {
-        'message-regenerate-btn': UIText.REGENERATE_TOOLTIP,
-        'message-edit-btn': UIText.EDIT_TOOLTIP
-    };
+    const idleTooltips = exchangeTooltips();
 
     const buttons = container.querySelectorAll(`${REGENERATE_ACTION_SELECTOR}, ${EDIT_ACTION_SELECTOR}`);
     for (const button of buttons) {

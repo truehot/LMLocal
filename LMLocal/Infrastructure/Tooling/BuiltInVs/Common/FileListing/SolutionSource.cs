@@ -48,7 +48,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing
             EnsureSameWorkspace(workspace);
 
             IVsSolution solution = _vsDependencies.GetSolution() ?? throw new InvalidOperationException("No solution is currently open.");
-            SolutionInspector.SolutionInfo info = SolutionInspector.GetSolutionOverview(solution, maxProjects);
+            SolutionInspector.SolutionInfo info = SolutionInspector.GetSolutionOverview(solution, workspace.RootDirectory, maxProjects);
 
             var projects = new List<WorkspaceProject>(info.Projects.Count);
             foreach (SolutionInspector.ProjectInfo project in info.Projects)

@@ -161,6 +161,163 @@ namespace LMLocal.Tests.Unit.Internal
                 "the conversation of another window is copied so both can continue apart");
         }
 
+        [Test]
+        public async Task OwnSessionOlderThanAForeignOne_IsContinued_AndTheForeignOneIsNeverOpened()
+        {
+            SetupSessions(Session("theirs", vs: "18.0_ce0e8ea2"), Session("mine"));
+            SetupLoad("mine", true, Conversation("mine"));
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "mine" }));
+            Assert.That(_manager.GetHistoryCopy(), Has.Count.EqualTo(1));
+            _persistence.Verify(
+                p => p.LoadSessionAsync(It.Is<ChatSessionInfo>(session => session.SessionId == "theirs"), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                "a newer session of another window is not read when this window has its own");
+            _persistence.Verify(
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [Test]
+        public async Task NewestForeignSession_WhenTaken_CopiesTheNextOne()
+        {
+            SetupSessions(Session("newest", vs: "18.0_ce0e8ea2"), Session("next", vs: "18.0_ce0e8ea2"));
+            SetupTaken("newest");
+            SetupLoad("next", false, Conversation("next"));
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "next" }));
+            _persistence.Verify(
+                p => p.LoadSessionAsync(It.Is<ChatSessionInfo>(session => session.SessionId == "newest"), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                "a session taken by another window is not opened");
+        }
+
+        [Test]
+        public async Task SessionWithOnlyToolMessages_IsSkipped()
+        {
+            SetupSessions(Session("theirs", vs: "18.0_ce0e8ea2"));
+            SetupLoad("theirs", false, new List<ChatMessage> { new ChatMessage("tool", "result", "c1") });
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(_manager.GetHistoryCopy(), Is.Empty);
+            _persistence.Verify(
+                p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                "the tool steps of a crashed run are not a conversation");
+        }
+
+        [Test]
+        public async Task ListSessionsThrows_LeavesTheChatEmpty()
+        {
+            _persistence
+                .Setup(p => p.ListSessionsAsync(Key, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("the history folder is locked"));
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages, Is.Empty);
+            Assert.That(_manager.GetHistoryCopy(), Is.Empty);
+        }
+
+        [TestCase(Vs, true, TestName = "UserMessageTypedWhileTheOwnSessionIsRead_IsKept_InASessionOfItsOwn")]
+        [TestCase("18.0_ce0e8ea2", false, TestName = "UserMessageTypedWhileAForeignSessionIsRead_IsKept_InASessionOfItsOwn")]
+        public async Task UserMessageTypedWhileTheSessionIsRead_IsKept_InASessionOfItsOwn(string vs, bool continued)
+        {
+            SetupSessions(Session("old", vs: vs));
+            SetupLoadDuringWhichTheUserTypes("old", continued);
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(_manager.GetHistoryCopy().Select(message => message.Content), Is.EqualTo(new object[] { "typed" }),
+                "the conversation the user started while the file was read is kept");
+            Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "typed" }),
+                "the page gets the conversation the history holds");
+            _persistence.Verify(
+                p => p.StartSessionWithMessagesAsync(
+                    It.Is<IReadOnlyList<ChatMessage>>(m => m.Count == 1 && (string)m[0].Content == "typed"), true, It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the new conversation is not written into the file of the old one");
+        }
+
+        [Test]
+        public async Task UserMessageTypedWhileTheSessionIsRead_WhenNothingIsRestored_IsReturned()
+        {
+            SetupSessions(Session("theirs", vs: "18.0_ce0e8ea2"));
+            SetupLoadDuringWhichTheUserTypes("theirs", false);
+            _persistence
+                .Setup(p => p.TryStartCopyAsync(It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "typed" }));
+            VerifyNoSessionStarted("the current session was not replaced, so the message is already in its own file");
+        }
+
+        [Test]
+        public async Task RestoredSession_StartsNoOtherSession()
+        {
+            SetupSessions(Session("mine"));
+            SetupLoad("mine", true, Conversation("mine"));
+
+            await _manager.LoadLastSessionAsync();
+
+            VerifyNoSessionStarted("the restored session goes on");
+        }
+
+        [Test]
+        public async Task SecondRestoreStartedDuringTheFirst_GetsTheRestoredChat_AndStartsNoSession()
+        {
+            var read = new TaskCompletionSource<List<ChatMessage>>();
+            SetupSessions(Session("mine"));
+            _persistence
+                .Setup(p => p.LoadSessionAsync(It.Is<ChatSessionInfo>(session => session.SessionId == "mine"), true, It.IsAny<CancellationToken>()))
+                .Returns(read.Task);
+
+            Task<List<ChatMessage>> first = _manager.LoadLastSessionAsync();
+            Task<List<ChatMessage>> second = _manager.LoadLastSessionAsync();
+            read.SetResult(Conversation("mine"));
+
+            Assert.That((await first).Select(message => message.Content), Is.EqualTo(new object[] { "mine" }));
+            Assert.That((await second).Select(message => message.Content), Is.EqualTo(new object[] { "mine" }));
+            _persistence.Verify(
+                p => p.LoadSessionAsync(It.IsAny<ChatSessionInfo>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the second restore waits for the first one");
+            VerifyNoSessionStarted("the restored chat is not a new one");
+        }
+
+        [Test]
+        public async Task UserMessageTypedDuringARestoreThatFails_IsReturned()
+        {
+            _persistence
+                .Setup(p => p.ListSessionsAsync(Key, It.IsAny<CancellationToken>()))
+                .Callback(() => _manager.AddUserMessage("typed"))
+                .ThrowsAsync(new InvalidOperationException("the history folder is locked"));
+
+            var messages = await _manager.LoadLastSessionAsync();
+
+            Assert.That(messages.Select(message => message.Content), Is.EqualTo(new object[] { "typed" }),
+                "the page gets the conversation the history holds");
+        }
+
+        /// <summary>
+        /// The user sends a message while the session is being read.
+        /// </summary>
+        private void SetupLoadDuringWhichTheUserTypes(string sessionId, bool continueSession)
+        {
+            _persistence
+                .Setup(p => p.LoadSessionAsync(It.Is<ChatSessionInfo>(session => session.SessionId == sessionId), continueSession, It.IsAny<CancellationToken>()))
+                .Callback(() => _manager.AddUserMessage("typed"))
+                .ReturnsAsync(Conversation(sessionId));
+        }
+
         [TestCase(OtherKey, TestName = "SessionToCopy_WhenAnotherSolutionOpensMeanwhile_IsNotRestored")]
         [TestCase(ChatLogConstants.NoSolutionKey, TestName = "SessionToCopy_WhenTheSolutionClosesMeanwhile_IsNotRestored")]
         public async Task SessionToCopy_WhenTheSolutionChangesMeanwhile_IsNotRestored(string keyAfterTheRead)
@@ -493,6 +650,19 @@ namespace LMLocal.Tests.Unit.Internal
             SetupOpenSolution(Key, "LMLocal");
 
             Assert.That(_manager.KeepsChatInOpenSolution(), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task KeepsChatInOpenSolution_OfAChatStartedWhileAnotherWasRestored_IsTrueWithSettingOn()
+        {
+            SetupSettings(keepChat: true);
+            SetupRestoredChatWithoutASolution();
+            SetupLoadDuringWhichTheUserTypes("loose", true);
+            await _manager.LoadLastSessionAsync();
+
+            SetupOpenSolution(Key, "LMLocal");
+
+            Assert.That(_manager.KeepsChatInOpenSolution(), Is.True, "the user started this chat, it was not restored");
         }
 
         [TestCase(true, false, false, TestName = "KeepsChatInOpenSolution_OfARestoredChatAskedAgain_IsFalseWithHistoryOnAndSettingOff")]

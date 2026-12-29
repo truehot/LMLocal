@@ -102,6 +102,24 @@ namespace LMLocal.Tests.Unit
         }
 
         [Test]
+        public void EnsureProjectInstructions_SolutionChangesDuringTheRead_DoesNotKeepTheTextForTheFirstSolution()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule of B") };
+            string firstKey = provider.Key;
+            provider.OnRead = () => provider.Key = "other-solution|auto";
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+
+            provider.OnRead = null;
+            provider.Key = firstKey;
+            provider.Value = Instructions("AGENTS.md", "rule of A");
+            manager.EnsureProjectInstructions(provider);
+
+            Assert.That(provider.Reads, Is.EqualTo(2));
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("rule of A").And.Not.Contain("rule of B"));
+        }
+
+        [Test]
         public void Clear_StartsANewChat_AndReadsTheFileAgain()
         {
             var provider = new FakeProvider { Value = Instructions("AGENTS.md", "old rule") };
@@ -203,12 +221,139 @@ namespace LMLocal.Tests.Unit
             Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Is.EqualTo("sys"));
         }
 
+        [Test]
+        public void EnsureProjectInstructions_KeyThrowsAfterTheFileWasLoaded_KeepsTheLoadedText()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+
+            provider.ThrowOnKey = true;
+            manager.EnsureProjectInstructions(provider);
+
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public void EnsureProjectInstructions_ReadThrows_AddsNoBlock_AndReadsTheFileOnce()
+        {
+            var provider = new FakeProvider { ThrowOnRead = true };
+            var manager = CreateManager();
+
+            manager.EnsureProjectInstructions(provider);
+            manager.EnsureProjectInstructions(provider);
+
+            Assert.That(provider.Reads, Is.EqualTo(1), "a failed read of the same key is not repeated on every request");
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Is.EqualTo("sys"));
+        }
+
+        [Test]
+        public void GetProjectInstructionsInfo_ProviderThrows_ReturnsNull()
+        {
+            var manager = CreateManager();
+
+            Assert.That(manager.GetProjectInstructionsInfo(new ThrowingProvider()), Is.Null);
+        }
+
+        [Test]
+        public async Task ClearAndSaveMessagesAsync_KeepsTheInstructions()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+
+            await manager.ClearAndSaveMessagesAsync(new List<ChatMessage> { new ChatMessage("user", "summary placeholder") });
+
+            Assert.That(provider.Reads, Is.EqualTo(1), "a new session of the same chat keeps the prompt prefix");
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public async Task ReplaceHistoryWithNewSessionAsync_KeepsTheInstructions()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+
+            await manager.ReplaceHistoryWithNewSessionAsync(new List<ChatMessage> { new ChatMessage("user", "summary placeholder") });
+
+            Assert.That(provider.Reads, Is.EqualTo(1));
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public async Task MoveLastExchangeToNewSessionAsync_KeepsTheInstructions()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+            manager.AddUserMessage("first");
+            manager.AddAssistantMessage("answer");
+
+            await manager.MoveLastExchangeToNewSessionAsync();
+
+            Assert.That(provider.Reads, Is.EqualTo(1));
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public async Task ConsolidateLastExchangeAsync_KeepsTheInstructions()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager();
+            manager.EnsureProjectInstructions(provider);
+            manager.AddUserMessage("first");
+            manager.AddAssistantMessage("answer");
+
+            await manager.ConsolidateLastExchangeAsync();
+
+            Assert.That(provider.Reads, Is.EqualTo(1));
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public async Task LoadSessionById_WithoutMessages_KeepsTheInstructions()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var persistence = new Mock<IChatPersistenceService>();
+            persistence
+                .Setup(p => p.LoadSessionByIdAsync("empty-chat", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<ChatMessage>());
+
+            var manager = CreateManager(persistence: persistence.Object);
+            manager.EnsureProjectInstructions(provider);
+
+            await manager.LoadSessionByIdAsync("empty-chat").ConfigureAwait(false);
+
+            Assert.That(provider.Reads, Is.EqualTo(1));
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Does.Contain("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public void BuildUserMessages_WithoutSystemPrompt_TheInstructionsAreTheWholeSystemMessage()
+        {
+            var provider = new FakeProvider { Value = Instructions("AGENTS.md", "rule") };
+            var manager = CreateManager(systemPrompt: null);
+            manager.EnsureProjectInstructions(provider);
+
+            Assert.That(SystemText(manager.BuildUserMessagesWithHistory()), Is.EqualTo("Project instructions (AGENTS.md):\nrule"));
+        }
+
+        [Test]
+        public void BuildUserMessages_WithNothingToAdd_HasNoSystemMessage()
+        {
+            var manager = CreateManager(systemPrompt: null);
+
+            Assert.That(manager.BuildUserMessagesWithHistory(), Has.None.Matches<ChatMessage>(m => m.Role == "system"));
+        }
+
         private static ChatHistoryManager CreateManager(
             ITimeProvider timeProvider = null,
-            IChatPersistenceService persistence = null)
+            IChatPersistenceService persistence = null,
+            string systemPrompt = "sys")
         {
             var settings = new Mock<ISettingsManager>();
-            settings.Setup(s => s.SystemPrompt).Returns("sys");
+            settings.Setup(s => s.SystemPrompt).Returns(systemPrompt);
 
             return new ChatHistoryManager(
                 settings.Object,
@@ -265,13 +410,31 @@ namespace LMLocal.Tests.Unit
 
             public ProjectInstructions Value { get; set; }
 
+            public bool ThrowOnKey { get; set; }
+
+            public bool ThrowOnRead { get; set; }
+
+            /// <summary>Runs inside Read, before the file is returned.</summary>
+            public Action OnRead { get; set; }
+
             public int Reads { get; private set; }
 
-            public string GetCurrentKey() => Key;
+            public string GetCurrentKey()
+            {
+                if (ThrowOnKey)
+                    throw new InvalidOperationException("no settings");
+
+                return Key;
+            }
 
             public ProjectInstructions Read()
             {
                 Reads++;
+                OnRead?.Invoke();
+
+                if (ThrowOnRead)
+                    throw new InvalidOperationException("no file");
+
                 return Value;
             }
         }

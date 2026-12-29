@@ -9,6 +9,51 @@ export const ReplaceLastMode = Object.freeze({
 });
 
 /**
+ * Values of AppSettings.ChangesPanelMode. Must match LMLocal.Core.Models.ChangesPanelModes.
+ */
+export const ChangesPanelModes = Object.freeze({
+    Panel: 'panel',   // the panel is shown in the chat whenever there are changed files
+    Button: 'button', // a button under the last answer opens the panel
+    Hidden: 'hidden'  // only the menu opens the panel
+});
+
+/**
+ * Values of AppSettings.KeepChangesMode. Must match LMLocal.Core.Models.KeepChangesModes.
+ */
+export const KeepChangesModes = Object.freeze({
+    Accepted: 'accepted',
+    LastRequest: 'last-request'
+});
+
+/**
+ * Values of AppSettings.ReplacedAnswerMode. Must match LMLocal.Core.Models.ReplacedAnswerModes.
+ */
+export const ReplacedAnswerModes = Object.freeze({
+    Keep: 'keep',
+    Discard: 'discard'
+});
+
+/**
+ * Known changes panel mode; an empty or unknown value shows the panel, as every earlier version did.
+ */
+export function resolveChangesPanelMode(value) {
+    const mode = (value || '').toString().trim().toLowerCase();
+
+    if (mode === ChangesPanelModes.Button || mode === ChangesPanelModes.Hidden)
+        return mode;
+
+    return ChangesPanelModes.Panel;
+}
+
+/**
+ * Number of files as the UI writes it: "1 file", "3 files".
+ */
+export function formatFileCount(count) {
+    const value = Math.max(0, count || 0);
+    return `${value} file${value === 1 ? '' : 's'}`;
+}
+
+/**
  * Name of the built-in task list tool. Must match TodoWrite.ToolName (LMLocal.Infrastructure.Tooling.BuiltInVs).
  */
 export const TodoToolName = 'todo_write';
@@ -36,9 +81,16 @@ export const UIText = Object.freeze({
     BUTTON_WAIT: '...',
     COPY_LABEL: 'Copy',
     REGENERATE_LABEL: 'Regenerate',
-    REGENERATE_TOOLTIP: 'Regenerate response with the selected model. File edits are not undone.',
+    REGENERATE_TOOLTIP: 'Regenerate response with the selected model.',
     EDIT_LABEL: 'Edit',
     EDIT_TOOLTIP: 'Edit prompt. Sending replaces the last response.',
+    EDITS_KEPT_TOOLTIP: 'File edits are not undone.',
+    EDITS_KEPT_LAST_REQUEST_TOOLTIP: 'File edits are not undone. If the new response edits files, they can no longer be discarded.',
+    EDITS_DISCARDED_TOOLTIP: 'File edits of the replaced response are discarded.',
+    CHANGES_LABEL: 'Changes',
+    CHANGES_MENU_COUNT: 'Changes ({count})',
+    CHANGES_SHOW_TOOLTIP: 'Show changes ({files})',
+    CHANGES_HIDE_TOOLTIP: 'Hide changes',
     EDIT_BANNER_TEXT: 'Editing last prompt',
     EDIT_BANNER_SUBTEXT: 'Send replaces the last response',
     EDIT_CANCEL_TOOLTIP: 'Cancel editing',
@@ -231,6 +283,7 @@ export const Icons = Object.freeze({
     SUCCESS: `<svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>`,
     ERROR: `<svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg>`,
     COPY: `<svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3A1.5 1.5 0 0 1 6 1.5h5.5A1.5 1.5 0 0 1 13 3v7a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 10V3z" opacity=".55"/><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4H4v1h-.5a.5.5 0 0 0-.5.5v7a.5.5 0 0 0 .5.5H9a.5.5 0 0 0 .5-.5V12h1v.5A1.5 1.5 0 0 1 9 14H3.5A1.5 1.5 0 0 1 2 12.5v-7z"/></svg>`,
+    CHANGES: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4 1.5A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V3A1.5 1.5 0 0 0 12 1.5H4zM4 2.5h8a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z"/><path d="M7.5 4.5h1V7H11v1H8.5v2.5h-1V8H5V7h2.5V4.5z"/></svg>`,
     REGENERATE: `<svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z"/><path fill-rule="evenodd" d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"/></svg>`,
     EDIT: `<svg class="btn-icon" width="14" height="14" viewBox="-2.5 -2.5 21 21" fill="currentColor"><path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325z"/></svg>`,
     REMOVE: `<svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,

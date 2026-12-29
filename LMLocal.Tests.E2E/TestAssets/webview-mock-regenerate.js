@@ -26,6 +26,8 @@ window.__bridgeCalls = [];
 window.__bridgeResetCalls = [];
 // When true, a request that asks to replace the last exchange is refused like an out-of-sync history.
 window.__failReplacement = false;
+// Reason of that refusal, when a test needs another one.
+window.__failReplacementText = '';
 // When true, the next request fails like a session-lock timeout: an error before ChatSessionStart.
 window.__failSessionLock = false;
 // When true, the next request starts and then fails, leaving an error bubble with Continue.
@@ -71,7 +73,7 @@ const __mockBridge = {
         }
 
         if (request.replaceLast && window.__failReplacement) {
-            __emit({ Type: 'ChatSessionError', Payload: 'The chat is out of sync with the history. Nothing was changed.' }, 50);
+            __emit({ Type: 'ChatSessionError', Payload: window.__failReplacementText || 'The chat is out of sync with the history. Nothing was changed.' }, 50);
             return;
         }
 

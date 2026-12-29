@@ -3,6 +3,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using LMLocal.Application.Abstractions.Ports;
 using LMLocal.Core.Common;
 using LMLocal.Core.Models;
@@ -20,6 +22,7 @@ namespace LMLocal
     public partial class MainWindowControl : UserControl, IDisposable
     {
         private bool _disposed;
+        private bool _skipInputFocus;
         private readonly IWebViewInitializer _initializer;
         private readonly AsyncLazy<CoreWebView2> _webViewLazy;
         private readonly CancellationTokenSource _initCts = new CancellationTokenSource();
@@ -67,8 +70,47 @@ namespace LMLocal
             }
         }
 
+        /// <summary>
+        /// Moves keyboard focus back into the chat page, keeping the caret in the field that had it before the focus left the page.
+        /// </summary>
+        public void FocusChat()
+        {
+            _skipInputFocus = true;
+            if (!chatBrowser.Focus())
+                _skipInputFocus = false;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> when a routed event came from the chat page, whose browser process keeps the key for itself.
+        /// </summary>
+        public bool IsChatPageSource(object originalSource)
+        {
+            var node = originalSource as DependencyObject;
+            while (node != null)
+            {
+                if (ReferenceEquals(node, chatBrowser))
+                    return true;
+
+                node = node is Visual || node is Visual3D
+                    ? VisualTreeHelper.GetParent(node)
+                    : LogicalTreeHelper.GetParent(node);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Moves the caret into the main input field when the user gives the focus to the chat,
+        /// unless the focus returns from a command started in the chat: then the page keeps the caret where it was.
+        /// </summary>
         private void OnGotFocus(object sender, RoutedEventArgs e)
         {
+            if (_skipInputFocus)
+            {
+                _skipInputFocus = false;
+                return;
+            }
+
             if (chatBrowser?.CoreWebView2 != null && _webViewLazy.IsValueFactoryCompleted)
             {
                 _ = chatBrowser.CoreWebView2.ExecuteScriptAsync("window.lmApi?.focusInput();");

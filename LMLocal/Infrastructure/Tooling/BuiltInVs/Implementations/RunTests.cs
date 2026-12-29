@@ -223,6 +223,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                 return await RunCppTestsAsync(
                     absoluteProjectPath,
                     solutionDir,
+                    workspace.SolutionDirectory,
                     buildConfiguration,
                     configurationProblem,
                     configurationNote,
@@ -874,10 +875,11 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return value.Substring(0, maxChars) + "...";
         }
 
-        /// <summary>Runs the built test binary of a C++ project; a missing binary lists the paths checked.</summary>
+        /// <summary>Runs the built test binary of a C++ project; a missing binary lists the paths checked by the given solution folder, while the response keeps paths relative to the workspace root.</summary>
         private async Task<object> RunCppTestsAsync(
             string projectPath,
-            string solutionDir,
+            string rootDirectory,
+            string solutionDirectory,
             ProjectBuildConfiguration buildConfiguration,
             string configurationProblem,
             string configurationNote,
@@ -895,9 +897,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             bool includeFullOutput = requestedFullOutput && !fullOutputIgnored;
 
             VcxprojMetadata metadata = VcxprojMetadataReader.Read(
-                projectPath, solutionDir, buildConfiguration.ProjectConfigurationName, buildConfiguration.ProjectPlatformName);
+                projectPath, solutionDirectory, buildConfiguration.ProjectConfigurationName, buildConfiguration.ProjectPlatformName);
 
-            List<string> candidates = VcxprojMetadataReader.ResolveBinaryCandidates(metadata, projectPath, solutionDir);
+            List<string> candidates = VcxprojMetadataReader.ResolveBinaryCandidates(metadata, projectPath, solutionDirectory);
             string testBinary = null;
             foreach (string candidate in candidates)
             {
@@ -913,8 +915,8 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
             var target = new CppTestTarget(
                 projectPath,
-                ToDisplayPath(projectPath, solutionDir),
-                solutionDir,
+                ToDisplayPath(projectPath, rootDirectory),
+                rootDirectory,
                 metadata.Configuration,
                 metadata.Platform,
                 metadata,

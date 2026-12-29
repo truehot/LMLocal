@@ -421,7 +421,7 @@ public class SettingsTests : AppTestBase
         var dialog = Page.Locator("#settings-dialog");
         await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
 
-        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='visual-studio']").ClickAsync();
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='changes']").ClickAsync();
 
         var select = dialog.Locator("[data-setting='ReviewMode']");
         await Expect(select).ToBeVisibleAsync(new() { Timeout = 2000 });
@@ -448,7 +448,7 @@ public class SettingsTests : AppTestBase
         var dialog = Page.Locator("#settings-dialog");
         await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
 
-        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='visual-studio']").ClickAsync();
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='changes']").ClickAsync();
 
         var select = dialog.Locator("[data-setting='ReviewMode']");
         await Expect(select).ToHaveValueAsync("separate", new() { Timeout = 2000 });
@@ -471,6 +471,90 @@ public class SettingsTests : AppTestBase
 
         Assert.That(doc.GetProperty("ReviewMode").GetString(), Is.EqualTo("combined-changes"),
             "the selected mode must reach the bridge");
+    }
+
+    /// <summary>
+    /// The three changes panel settings keep the behaviour of an older settings file: the panel is shown, every change
+    /// stays discardable until accepted and a replaced answer keeps its files.
+    /// </summary>
+    [Test]
+    [Category("Settings")]
+    public async Task SettingsDialog_ChangesPanelSettings_ShowDefaultsForAnOldFile()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20, AutoLoadOnStartup: true }); } }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+
+        var dialog = Page.Locator("#settings-dialog");
+        await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
+
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='changes']").ClickAsync();
+
+        var panelMode = dialog.Locator("[data-setting='ChangesPanelMode']");
+        await Expect(panelMode).ToBeVisibleAsync(new() { Timeout = 2000 });
+        await Expect(panelMode).ToHaveValueAsync("panel");
+
+        await Expect(dialog.Locator("[data-setting='KeepChangesMode']")).ToHaveValueAsync("accepted");
+        await Expect(dialog.Locator("[data-setting='ReplacedAnswerMode']")).ToHaveValueAsync("keep");
+    }
+
+    [Test]
+    [Category("Settings")]
+    public async Task Save_Settings_SendsTheChosenChangesPanelSettings()
+    {
+        await GotoWithMockAsync("webview-mock.js");
+        await Expect(Page.Locator("#conn-status"))
+            .ToHaveTextAsync("Connected", new() { Timeout = 3000 });
+
+        await Page.EvaluateAsync(
+            "() => { if (window.__settingsOverride) { window.__settingsOverride.GetSettingsAsync = async () => JSON.stringify({ LmStudioBaseUrl: 'http://localhost:1234', StreamInactivityTimeoutSeconds: 20, AutoLoadOnStartup: true, ChangesPanelMode: 'panel', KeepChangesMode: 'accepted', ReplacedAnswerMode: 'keep' }); } }");
+        await Page.EvaluateAsync(
+            "() => { window.__capturedSettings = null; if (window.__settingsOverride) { const orig = window.__settingsOverride.UpdateSettingsAsync; window.__settingsOverride.UpdateSettingsAsync = async (json) => { window.__capturedSettings = json; return orig(json); } } }");
+
+        await Page.Locator("#menu-btn").ClickAsync();
+        await Page.Locator("button[data-action='open-settings']").ClickAsync();
+
+        var dialog = Page.Locator("#settings-dialog");
+        await Expect(dialog).ToBeVisibleAsync(new() { Timeout = 5000 });
+
+        await Page.Locator("#settings-dialog .settings-sidebar .tab-btn[data-tab='changes']").ClickAsync();
+
+        var panelMode = dialog.Locator("[data-setting='ChangesPanelMode']");
+        await Expect(panelMode).ToHaveValueAsync("panel", new() { Timeout = 2000 });
+        await panelMode.SelectOptionAsync("button");
+        await dialog.Locator("[data-setting='KeepChangesMode']").SelectOptionAsync("last-request");
+        await dialog.Locator("[data-setting='ReplacedAnswerMode']").SelectOptionAsync("discard");
+
+        await Page.Locator("#settings-dialog .modal-footer button.btn-primary").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync(new() { Timeout = 3000 });
+
+        var capturedRaw = await Page.EvaluateAsync<string>(
+            "() => { const v = window.__capturedSettings; if (v === undefined || v === null) return null; return (typeof v === 'string') ? v : JSON.stringify(v); }");
+        Assert.That(capturedRaw, Is.Not.Null, "Bridge did not receive settings payload");
+
+        var json = capturedRaw!;
+        if (json.Length > 0 && json[0] == '"' && json[^1] == '"')
+        {
+            json = System.Text.Json.JsonSerializer.Deserialize<string>(json)!;
+        }
+
+        var doc = System.Text.Json.JsonDocument.Parse(json).RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(doc.GetProperty("ChangesPanelMode").GetString(), Is.EqualTo("button"),
+                "the selected changes panel mode must reach the bridge");
+            Assert.That(doc.GetProperty("KeepChangesMode").GetString(), Is.EqualTo("last-request"),
+                "the selected keep-changes mode must reach the bridge");
+            Assert.That(doc.GetProperty("ReplacedAnswerMode").GetString(), Is.EqualTo("discard"),
+                "the selected replaced-answer mode must reach the bridge");
+        }
     }
 
     [Test]

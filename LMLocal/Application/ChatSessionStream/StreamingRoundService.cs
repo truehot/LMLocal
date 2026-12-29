@@ -44,6 +44,9 @@ namespace LMLocal.Application.ChatSessionStream
         /// <summary>History the round reads/writes (main chat: singleton; SubAgent: per-run). Required.</summary>
         public IChatHistoryManager History { get; set; }
 
+        /// <summary>Id of the request the round belongs to; null when the caller has none (a SubAgent or an IPC run).</summary>
+        public string RequestId { get; set; }
+
         /// <summary>True when this round answers tool results, false for a new user round.</summary>
         public bool IsToolRound { get; set; }
 
@@ -181,7 +184,7 @@ namespace LMLocal.Application.ChatSessionStream
 
                     if (!string.IsNullOrWhiteSpace(request.RoundNote))
                     {
-                        history.AddUserMessage(request.RoundNote, null, null);
+                        history.AddUserMessage(request.RoundNote, null, null, null, null, request.RequestId);
                     }
                 }
                 else if (!request.IsContextOverflowRetry)
@@ -191,7 +194,8 @@ namespace LMLocal.Application.ChatSessionStream
                         request.ActiveDocumentContent,
                         request.Images,
                         request.DisplayText,
-                        request.SkillName);
+                        request.SkillName,
+                        request.RequestId);
                 }
 
                 var messages = history.BuildUserMessagesWithHistory(request.SystemPrompt);

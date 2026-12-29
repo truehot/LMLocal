@@ -820,42 +820,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
         }
 
         [Test]
-        public async Task EndBatchAsync_RemovesUnchangedFiles_WhenFileRevertedToOriginal()
-        {
-            var backupId = Guid.NewGuid();
-            var manifestJson = CreateManifestJsonWithFile(backupId, "revert.txt", existedAtSnapshot: true);
-
-            _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(true);
-            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(manifestJson);
-            SetupValidRelativePath("revert.txt");
-
-            var bakPath = _testPaths.GetBackupPath(backupId);
-            var absPath = Path.Combine(SolutionDir, "revert.txt");
-
-            // The file exists and has the same size and time as backup (unchanged)
-            _fileSystemMock.Setup(fs => fs.FileExists(absPath)).Returns(true);
-            _fileSystemMock.Setup(fs => fs.FileExists(bakPath)).Returns(true);
-            var sameTime = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            _fileSystemMock.Setup(fs => fs.GetFileInfo(absPath)).Returns((100L, sameTime));
-            _fileSystemMock.Setup(fs => fs.GetFileInfo(bakPath)).Returns((100L, sameTime));
-
-            var manager = CreateManager();
-            await manager.LoadSnapshotAsync(CancellationToken.None);
-
-            await manager.BeginBatchAsync(CancellationToken.None);
-            var relPath = "revert.txt";
-            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(absPath, SolutionDir)).Returns(true);
-            _pathResolverMock.Setup(r => r.TryGetRelativePath(absPath, SolutionDir, out relPath)).Returns(true);
-
-            await manager.SnapshotFileAsync(absPath, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
-            await manager.EndBatchAsync(CancellationToken.None);
-
-            var files = await manager.GetChangedFilesAsync(CancellationToken.None);
-            Assert.That(files, Does.Not.Contain("revert.txt"));
-        }
-
-        [Test]
         public async Task EndBatchAsync_SavesManifestAndFiresEvent()
         {
             _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(false);
@@ -1319,9 +1283,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             _fileSystemMock.Setup(fs => fs.CopyFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             _fileSystemMock.Setup(fs => fs.GetFileInfo(It.IsAny<string>())).Returns((10L, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
 
-            var paths = UsePathsPerWorkspace(@"\B");
-            SnapshotPaths pathsA = paths.First;
-            SnapshotPaths pathsB = paths.Second;
+            var (pathsA, pathsB) = UsePathsPerWorkspace(@"\B");
 
             _workspace.Set(WorkspaceInfo.Solution(@"C:\A", @"C:\A\A.sln"));
             var manager = CreateManager();
@@ -1357,9 +1319,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
                 ]
             }";
 
-            var paths = UsePathsPerWorkspace(@"\B");
-            SnapshotPaths pathsA = paths.First;
-            SnapshotPaths pathsB = paths.Second;
+            var (pathsA, pathsB) = UsePathsPerWorkspace(@"\B");
 
             _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
             _fileSystemMock.Setup(fs => fs.FileExists(pathsB.ManifestPath)).Returns(false);
@@ -1369,18 +1329,18 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", rootA, out resolved)).Returns(true);
             _pathResolverMock.Setup(r => r.IsPathInsideDirectory(resolved, rootA)).Returns(true);
 
-            // Every operation takes the lock of the file it works on, so it stops there.
-            var fileWorkStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _lockManagerMock.Setup(l => l.WaitAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns(async () => { fileWorkStarted.TrySetResult(true); await release.Task; });
-
             _workspace.Set(WorkspaceInfo.Solution(rootA, @"C:\A\A.sln"));
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
 
+            // Every operation saves the manifest, so it stops there.
+            var saveStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _fileSystemMock.Setup(fs => fs.WriteAllBytesAsync(pathsA.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .Returns(async () => { saveStarted.TrySetResult(true); await release.Task; });
+
             Task operation = StartOperation(manager, operationName, "a.cs");
-            await fileWorkStarted.Task;
+            await saveStarted.Task;
 
             _workspace.Set(WorkspaceInfo.Solution(@"C:\B", @"C:\B\B.sln"));
             Task load = manager.LoadSnapshotAsync(CancellationToken.None);
@@ -1415,9 +1375,7 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
         [TestCase("RollbackAll")]
         [TestCase("RollbackFiles")]
-        [TestCase("CommitAll")]
-        [TestCase("CommitFiles")]
-        public async Task Operation_WhenOneFileFails_KeepsItWithItsBackupAndCanBeRepeated(string operationName)
+        public async Task Rollback_WhenOneFileFails_KeepsItWithItsBackupAndCanBeRepeated(string operationName)
         {
             var goodId = Guid.NewGuid();
             var lockedId = Guid.NewGuid();
@@ -1435,11 +1393,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             SetupValidRelativePath("locked.cs");
             SetupValidRelativePath("good.cs");
 
-            // A rollback works on the file itself, an accept on its backup.
             string lockedFile = Path.Combine(SolutionDir, "locked.cs");
             string lockedBackup = _testPaths.GetBackupPath(lockedId);
             bool locked = true;
-            _lockManagerMock.Setup(l => l.WaitAsync(It.Is<string>(p => p == lockedFile || p == lockedBackup), It.IsAny<CancellationToken>()))
+            _lockManagerMock.Setup(l => l.WaitAsync(lockedFile, It.IsAny<CancellationToken>()))
                 .Returns(() => locked ? Task.FromException(new IOException("The file is in use.")) : Task.CompletedTask);
 
             var manager = CreateManager();
@@ -1455,26 +1412,199 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
             _fileSystemMock.Verify(fs => fs.Delete(lockedBackup), Times.Never);
             Assert.That(Directory.Exists(_testPaths.SnapshotDir), Is.True, "the backups stay on disk");
 
-            bool changesFiles = operationName.StartsWith("Rollback", StringComparison.Ordinal);
-            _searchCacheMock.Verify(c => c.Clear(), Times.Exactly(changesFiles ? 1 : 0), "a rollback changes files on disk even when one of them failed, an accept does not");
+            _searchCacheMock.Verify(c => c.Clear(), Times.Once, "a rollback changes files on disk even when one of them failed");
 
             locked = false;
             await StartOperation(manager, operationName, "locked.cs");
-            _searchCacheMock.Verify(c => c.Clear(), Times.Exactly(changesFiles ? 2 : 0));
+            _searchCacheMock.Verify(c => c.Clear(), Times.Exactly(2));
 
             Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
             Assert.That(Directory.Exists(_testPaths.SnapshotDir), Is.False);
         }
 
-        [Test]
-        public async Task CommitAllAsync_WhenTheSnapshotDirectoryCannotBeRemoved_StillFinishesAndRemovesTheManifest()
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("RollbackRequest")]
+        public async Task Rollback_StoppedWhileAFileIsCopied_FinishesThatFileAndLeavesTheNext(string operationName)
         {
+            string manifest = $@"{{
+                ""solutionRoot"":""C:\\Solution"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[
+                    {{""relativePath"":""first.cs"",""backupId"":""{Guid.NewGuid():N}"",""existedAtSnapshot"":true,""requestId"":""{RequestOne}""}},
+                    {{""relativePath"":""next.cs"",""backupId"":""{Guid.NewGuid():N}"",""existedAtSnapshot"":true,""requestId"":""{RequestOne}""}}
+                ]
+            }}";
+
             _fileSystemMock.Setup(fs => fs.FileExists(It.IsAny<string>())).Returns(true);
-            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(CreateManifestJsonWithFile(Guid.NewGuid(), "a.cs", existedAtSnapshot: true));
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>())).ReturnsAsync(manifest);
+            SetupValidRelativePath("first.cs");
+            SetupValidRelativePath("next.cs");
 
             var manager = CreateManager();
             await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            using (var stop = new CancellationTokenSource())
+            {
+                _lockManagerMock.Setup(l => l.WaitAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    .Returns<string, CancellationToken>((path, ct) => ct.IsCancellationRequested ? Task.FromCanceled(ct) : Task.CompletedTask);
+                _fileSystemMock.Setup(fs => fs.CopyFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    .Returns<string, string, CancellationToken>((source, target, ct) =>
+                    {
+                        stop.Cancel();
+                        return ct.IsCancellationRequested ? Task.FromCanceled(ct) : Task.CompletedTask;
+                    });
+
+                Assert.ThrowsAsync<AggregateException>(() =>
+                    operationName == "RollbackAll" ? manager.RollbackAllAsync(stop.Token)
+                    : operationName == "RollbackFiles" ? manager.RollbackFilesAsync(new[] { "first.cs", "next.cs" }, stop.Token)
+                    : manager.RollbackRequestAsync(RequestOne, stop.Token));
+            }
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "next.cs" }),
+                "a copy cut in the middle leaves a broken file, so a stop waits for the file it caught");
+        }
+
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        public async Task Operation_ManifestLocked_KeepsTheListAndCanBeRepeated(string operationName)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", Path.GetDirectoryName(file), out file)).Returns(true);
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, file, "changed");
+
+            IReadOnlyList<SnapshotFileChange> notified = null;
+            manager.SnapshotChangedAsync += files => { notified = files; return Task.CompletedTask; };
+
+            using (new FileStream(_testPaths.ManifestPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.CatchAsync(() => StartOperation(manager, operationName, "a.cs"));
+
+            Assert.That(notified?.Select(f => f.RelativePath), Is.EqualTo(new[] { "a.cs" }), "the panel empties its list on a click, so it needs the list back");
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await StartOperation(manager, operationName, "a.cs");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            Assert.That(File.ReadAllText(file), Is.EqualTo(operationName.StartsWith("Rollback", StringComparison.Ordinal) ? "original" : "changed"));
+            Assert.That(Directory.Exists(_testPaths.SnapshotDir), Is.False);
+        }
+
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("RollbackRequest")]
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        [TestCase("EndBatch")]
+        public async Task Operation_ManifestLocked_ASubscriberCanUseTheManager(string operationName)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", Path.GetDirectoryName(file), out file)).Returns(true);
+            var manager = CreateManagerWithDisk();
+            await manager.BeginBatchAsync(RequestOne, false, CancellationToken.None);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+            File.WriteAllText(file, "changed");
+            if (operationName != "EndBatch")
+                await manager.EndBatchAsync(CancellationToken.None);
+
+            bool? batchActive = null;
+            manager.SnapshotChangedAsync += files => { batchActive = manager.IsBatchActive; return Task.CompletedTask; };
+
+            using (new FileStream(_testPaths.ManifestPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Task operation = Task.Run(() =>
+                    operationName == "EndBatch" ? manager.EndBatchAsync(CancellationToken.None)
+                    : operationName == "RollbackRequest" ? manager.RollbackRequestAsync(RequestOne, CancellationToken.None)
+                    : StartOperation(manager, operationName, "a.cs"));
+
+                Assert.That(await Task.WhenAny(operation, Task.Delay(TimeSpan.FromSeconds(10))), Is.SameAs(operation),
+                    "the list is announced after the lock is released, otherwise the subscriber waits for it forever");
+                Assert.CatchAsync(() => operation);
+            }
+
+            Assert.That(batchActive, Is.False);
+        }
+
+        [TestCase("RollbackAll")]
+        [TestCase("RollbackFiles")]
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        public async Task Operation_ManifestLocked_TheFileCanStillBeDiscardedAfterARestart(string operationName)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", Path.GetDirectoryName(file), out file)).Returns(true);
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, file, "changed");
+
+            using (new FileStream(_testPaths.ManifestPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.CatchAsync(() => StartOperation(manager, operationName, "a.cs"));
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await restarted.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [TestCase("CommitAll")]
+        [TestCase("CommitFiles")]
+        public async Task Commit_CopyCannotBeDeleted_AcceptsTheFile(string operationName)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", Path.GetDirectoryName(file), out file)).Returns(true);
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, file, "changed");
+            _searchCacheMock.Invocations.Clear();
+
+            using (new FileStream(BackupsOnDisk().Single(), FileMode.Open, FileAccess.Read, FileShare.None))
+                await StartOperation(manager, operationName, "a.cs");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            _searchCacheMock.Verify(c => c.Clear(), Times.Never, "an accept does not change files");
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task EndBatchAsync_UnexpectedError_KeepsTheEarlierChangesInTheList()
+        {
+            string manifest = $@"{{
+                ""solutionRoot"":""C:\\Solution"",
+                ""createdAt"":""2024-01-01T00:00:00Z"",
+                ""files"":[{{""relativePath"":""a.cs"",""backupId"":""{Guid.NewGuid():N}"",""existedAtSnapshot"":true,""requestId"":""{RequestOne}""}}]
+            }}";
+            string added = Path.Combine(SolutionDir, "b.cs");
+            string addedRelative = "b.cs";
+            _fileSystemMock.Setup(fs => fs.FileExists(_testPaths.ManifestPath)).Returns(true);
+            _fileSystemMock.Setup(fs => fs.ReadAllTextAsync(_testPaths.ManifestPath, It.IsAny<CancellationToken>())).ReturnsAsync(manifest);
+            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(added, SolutionDir)).Returns(true);
+            _pathResolverMock.Setup(r => r.TryGetRelativePath(added, SolutionDir, out addedRelative)).Returns(true);
+
+            var manager = CreateManager();
+            await manager.BeginBatchAsync(RequestTwo, true, CancellationToken.None);
+            await manager.SnapshotFileAsync(added, SnapshotChangeStatus.BeforeCreate, CancellationToken.None);
+            _fileSystemMock.Setup(fs => fs.FileExists(added)).Returns(true);
+            _fileSystemMock.Setup(fs => fs.WriteAllBytesAsync(_testPaths.ManifestPath + ".tmp", It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("unexpected"));
+
+            Assert.ThrowsAsync<InvalidOperationException>(() => manager.EndBatchAsync(CancellationToken.None));
+
+            Assert.That(manager.IsBatchActive, Is.False);
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+        }
+
+        [Test]
+        public async Task CommitAllAsync_WhenTheSnapshotDirectoryCannotBeRemoved_StillFinishesAndTheFilesDoNotComeBack()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, file, "changed");
 
             IReadOnlyList<SnapshotFileChange> notified = null;
             manager.SnapshotChangedAsync += files => { notified = files; return Task.CompletedTask; };
@@ -1483,7 +1613,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
                 await manager.CommitAllAsync(CancellationToken.None);
 
             Assert.That(notified, Is.Empty);
-            _fileSystemMock.Verify(fs => fs.Delete(_testPaths.ManifestPath), Times.Once, "the accepted files must not come back from an old manifest");
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.Empty, "the accepted files must not come back from an old manifest");
         }
 
         [Test]
@@ -1556,6 +1689,880 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Snapshot
 
             await manager.EndBatchAsync(CancellationToken.None);
             Assert.That(manager.IsBatchActive, Is.False, "a batch always closes, manifest or not");
+        }
+
+        #endregion
+
+        #region Several batches (files on disk)
+
+        [Test]
+        public async Task SameFileChangedInTwoBatches_KeepsOneBackup_AndRollbackRestoresTheTextBeforeTheFirstChange()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeInOwnBatchAsync(manager, file, "first change");
+            await ChangeInOwnBatchAsync(manager, file, "the second change");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            string[] backups = BackupsOnDisk();
+            Assert.That(backups, Has.Length.EqualTo(1));
+            Assert.That(File.ReadAllText(backups[0]), Is.EqualTo("original"));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task DifferentFilesChangedInTwoBatches_BothStayInTheList_AndRollbackRestoresBoth()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeInOwnBatchAsync(manager, first, "changed a.cs");
+            await ChangeInOwnBatchAsync(manager, second, "changed b.cs");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("original a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+        }
+
+        [Test]
+        public async Task EndBatchAsync_RemovesUnchangedFiles_WhenFileRevertedToOriginal()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeInOwnBatchAsync(manager, file, "first change");
+            await ChangeInOwnBatchAsync(manager, file, "original");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            Assert.That(BackupsOnDisk(), Is.Empty);
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [Test]
+        public async Task EndBatchAsync_RemovesUnchangedFiles_WhenTheSameTextIsWrittenAgain()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeInOwnBatchAsync(manager, file, "original");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            Assert.That(BackupsOnDisk(), Is.Empty);
+        }
+
+        [Test]
+        public async Task EndBatchAsync_KeepsAFileChangedToATextOfTheSameLength()
+        {
+            string file = UseSolutionOnDisk("a.cs", "value = 1;");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeInOwnBatchAsync(manager, file, "value = 2;");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("value = 1;"));
+        }
+
+        [Test]
+        public async Task EndBatchAsync_WhenAFileCannotBeRead_KeepsItInTheList_AndClosesTheBatch()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+
+            await manager.BeginBatchAsync(CancellationToken.None);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                await manager.EndBatchAsync(CancellationToken.None);
+            }
+
+            Assert.That(manager.IsBatchActive, Is.False);
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1));
+        }
+
+        [Test]
+        public async Task EndBatchAsync_WhenTheManifestIsNotSaved_KeepsTheBackupTheManifestOnDiskNeeds()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, file, "first change");
+
+            string blocker = _testPaths.ManifestPath + ".tmp";
+            Directory.CreateDirectory(blocker);
+            Assert.That(async () => await ChangeInOwnBatchAsync(manager, file, "original"), Throws.InstanceOf<UnauthorizedAccessException>());
+            Directory.Delete(blocker);
+
+            Assert.That(manager.IsBatchActive, Is.False);
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await restarted.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        /// <summary>Opens a solution in the temp root of the test and writes one of its files; returns the path of the file.</summary>
+        private string UseSolutionOnDisk(string relativePath, string content)
+        {
+            string root = Path.Combine(_snapshotRoot, "solution");
+            string file = Path.Combine(root, relativePath);
+
+            Directory.CreateDirectory(root);
+            File.WriteAllText(file, content);
+
+            _workspace.Set(WorkspaceInfo.Solution(root, Path.Combine(root, "Test.sln")));
+            _pathResolverMock.Setup(r => r.IsPathInsideDirectory(file, root)).Returns(true);
+            _pathResolverMock.Setup(r => r.TryGetRelativePath(file, root, out relativePath)).Returns(true);
+
+            return file;
+        }
+
+        private SnapshotManager CreateManagerWithDisk()
+        {
+            return new SnapshotManager(
+                _workspace,
+                _pathResolverMock.Object,
+                new DefaultFileSystem(),
+                _pathsFactoryMock.Object,
+                _lockManagerMock.Object, _searchCacheMock.Object);
+        }
+
+        private string[] BackupsOnDisk()
+        {
+            return Directory.GetFiles(_testPaths.FilesDirectory, "*", SearchOption.AllDirectories);
+        }
+
+        /// <summary>One tool round that writes one file.</summary>
+        private static async Task ChangeInOwnBatchAsync(SnapshotManager manager, string file, string content)
+        {
+            await manager.BeginBatchAsync(CancellationToken.None);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+            File.WriteAllText(file, content);
+            await manager.EndBatchAsync(CancellationToken.None);
+        }
+
+        #endregion
+
+        #region Request-aware batches and rollback of a replaced answer (files on disk)
+
+        private const string RequestOne = "request-1";
+        private const string RequestTwo = "request-2";
+
+        [Test]
+        public async Task KeepLastRequestOnly_BatchWithoutChanges_KeepsTheListAndTheCopies()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "first change");
+            string[] copies = BackupsOnDisk();
+
+            await manager.BeginBatchAsync(RequestTwo, true, CancellationToken.None);
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }),
+                "a request that changes nothing accepts nothing");
+            Assert.That(BackupsOnDisk(), Is.EquivalentTo(copies));
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_SnapshotWithoutAChange_KeepsTheListAndTheCopies()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "first change");
+            string[] copies = BackupsOnDisk();
+
+            await manager.BeginBatchAsync(RequestTwo, true, CancellationToken.None);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Is.EquivalentTo(copies),
+                "the copy of the state before the request that changed nothing is removed");
+            Assert.That((await manager.GetChangedFilesWithStatusAsync(CancellationToken.None))[0].Status, Is.EqualTo("modified"));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"), "the rollback point of the earlier request stays");
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_SameContentWrittenAgain_KeepsTheListAndTheCopies()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "first change");
+            string[] copies = BackupsOnDisk();
+
+            await ChangeInRequestBatchAsync(manager, RequestTwo, true, file, "first change");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Is.EquivalentTo(copies));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_OtherFileChanged_DropsTheEarlierChangeAndItsCopy()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, true, second, "changed b");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "b.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1), "the copy of the accepted change is deleted");
+            Assert.That(File.ReadAllText(first), Is.EqualTo("changed a"), "an accepted change stays on disk");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("changed a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_SameFileChanged_RollbackReturnsTheStateBeforeTheNewRequest()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, true, file, "second change");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_FileCreatedInTheEarlierRequest_BecomesModified_AndRollbackDoesNotDeleteIt()
+        {
+            string file = UseSolutionOnDisk("new.cs", "temp");
+            File.Delete(file);
+            var manager = CreateManagerWithDisk();
+            await ChangeFilesInRequestBatchAsync(manager, RequestOne, true,
+                (file, "created content", SnapshotChangeStatus.BeforeCreate));
+            Assert.That((await manager.GetChangedFilesWithStatusAsync(CancellationToken.None))[0].Status, Is.EqualTo("created"));
+
+            await ChangeFilesInRequestBatchAsync(manager, RequestTwo, true,
+                (file, "changed", SnapshotChangeStatus.BeforeModify));
+
+            Assert.That((await manager.GetChangedFilesWithStatusAsync(CancellationToken.None))[0].Status, Is.EqualTo("modified"),
+                "the file existed before the new request, so it is a modification now");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.Exists(file), Is.True, "a rollback does not delete a file that existed before the new request");
+            Assert.That(File.ReadAllText(file), Is.EqualTo("created content"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_TwoBatchesOfOneRequest_KeepTheChangesOfBoth()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, second, "changed b");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_TwoFilesInOneBatch_BothStay()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeFilesInRequestBatchAsync(manager, RequestOne, true,
+                (first, "changed a", SnapshotChangeStatus.BeforeModify),
+                (second, "changed b", SnapshotChangeStatus.BeforeModify));
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_ManifestNotSaved_KeepsTheEarlierChangesRollbackable()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+
+            string blocker = _testPaths.ManifestPath + ".tmp";
+            Directory.CreateDirectory(blocker);
+            Assert.That(async () => await ChangeInRequestBatchAsync(manager, RequestTwo, true, second, "changed b"),
+                Throws.InstanceOf<UnauthorizedAccessException>());
+            Directory.Delete(blocker);
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }),
+                "the new edit stays in the list together with the changes of the earlier request");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("original a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_OldCopyCannotBeDeleted_ListStaysCorrect_AndNoErrorEscapes()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+            string oldCopy = BackupsOnDisk().Single();
+
+            using (new FileStream(oldCopy, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await ChangeInRequestBatchAsync(manager, RequestTwo, true, second, "changed b");
+            }
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "b.cs" }));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_NewManager_SameRequestIdAddsToTheRecord_OtherRequestIdAccepts()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "first change");
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            await ChangeInRequestBatchAsync(restarted, RequestOne, true, file, "second change");
+
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1));
+            Assert.That(File.ReadAllText(BackupsOnDisk()[0]), Is.EqualTo("original"),
+                "a batch of the same request adds to the record it left before the restart");
+
+            var again = CreateManagerWithDisk();
+            await again.LoadSnapshotAsync(CancellationToken.None);
+            await ChangeInRequestBatchAsync(again, RequestTwo, true, file, "third change");
+
+            Assert.That(await again.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await again.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("second change"),
+                "a batch of another request accepts the earlier change; its copy becomes the rollback point");
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_SolutionSwitchedAfterARequestWithoutChanges_KeepsTheChangesOfBothSolutions()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string firstRoot = Path.Combine(_snapshotRoot, "solution");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+
+            string otherRoot = Path.Combine(_snapshotRoot, "other-solution");
+            Directory.CreateDirectory(otherRoot);
+            string otherSnapshot = Path.Combine(_snapshotRoot, "other-hash");
+            var otherPaths = new SnapshotPaths(
+                otherSnapshot,
+                Path.Combine(otherSnapshot, "files"),
+                Path.Combine(otherSnapshot, "tmp"),
+                Path.Combine(otherSnapshot, "manifest.json"));
+
+            _pathsFactoryMock
+                .Setup(f => f.Create(It.IsAny<WorkspaceInfo>()))
+                .Returns<WorkspaceInfo>(w => w.RootDirectory == otherRoot ? otherPaths : _testPaths);
+
+            _workspace.Set(WorkspaceInfo.Solution(otherRoot, Path.Combine(otherRoot, "Other.sln")));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            await manager.BeginBatchAsync(RequestTwo, true, CancellationToken.None);
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            _workspace.Set(WorkspaceInfo.Solution(firstRoot, Path.Combine(firstRoot, "Test.sln")));
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }),
+                "the request of the other solution changed nothing there, so the changes of this solution stay");
+        }
+
+        [Test]
+        public async Task BatchWithoutRequestId_KeepsTheChangesOfEarlierRequests()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+
+            await manager.BeginBatchAsync(CancellationToken.None);
+            await manager.SnapshotFileAsync(second, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+            File.WriteAllText(second, "changed outside a request");
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_ManifestOfAnEarlierVersion_IsRead_AndItsChangesAreAcceptedOnTheFirstEdit()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+
+            string backupId = Guid.NewGuid().ToString("N");
+            string manifestJson = "{\"solutionRoot\":\"C:\\\\Solution\",\"createdAt\":\"2024-01-01T00:00:00Z\",\"files\":[" +
+                "{\"relativePath\":\"a.cs\",\"backupId\":\"" + backupId + "\",\"existedAtSnapshot\":true,\"fileSize\":8,\"lastWriteTimeUtc\":\"2024-01-01T00:00:00Z\"}]}";
+            Directory.CreateDirectory(_testPaths.FilesDirectory);
+            File.WriteAllText(_testPaths.ManifestPath, manifestJson);
+            File.WriteAllText(_testPaths.FilesDirectory + Path.DirectorySeparatorChar + backupId + ".bak", "original");
+
+            await manager.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            File.WriteAllText(file, "changed before the upgrade");
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, file, "changed again");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("changed before the upgrade"),
+                "the change of the old manifest was accepted; the copy of the new request is the rollback point");
+        }
+
+        [Test]
+        public async Task RollbackRequest_RestoresModifiedCreatedAndDeletedFiles_AndEmptiesTheList()
+        {
+            string modified = UseSolutionOnDisk("a.cs", "original a");
+            string created = UseSolutionOnDisk("new.cs", "temp");
+            File.Delete(created);
+            string deleted = UseSolutionOnDisk("gone.cs", "to be deleted");
+            var manager = CreateManagerWithDisk();
+
+            await ChangeFilesInRequestBatchAsync(manager, RequestOne, false,
+                (modified, "changed a", SnapshotChangeStatus.BeforeModify),
+                (created, "created content", SnapshotChangeStatus.BeforeCreate),
+                (deleted, null, SnapshotChangeStatus.BeforeDelete));
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "new.cs", "gone.cs" }));
+
+            await manager.RollbackRequestAsync(RequestOne, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(modified), Is.EqualTo("original a"));
+            Assert.That(File.Exists(created), Is.False);
+            Assert.That(File.ReadAllText(deleted), Is.EqualTo("to be deleted"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task RollbackRequest_FileChangedByBothRequests_GoesBackToTheStateBeforeTheReplacedOne_AndDiscardAllRestoresTheStart()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, "second change");
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }),
+                "the change of the earlier request is still a pending change");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task RollbackRequest_FileChangedOnlyByTheEarlierRequest_IsNotTouched()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "changed a");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, second, "changed b");
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("changed a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+        }
+
+        [Test]
+        public async Task RollbackRequest_AnswerWithoutChanges_TouchesNothing()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+
+            await manager.BeginBatchAsync(RequestTwo, false, CancellationToken.None);
+            await manager.EndBatchAsync(CancellationToken.None);
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+        }
+
+        [Test]
+        public async Task RollbackRequest_AcceptedFile_IsNotTouched()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await manager.CommitAllAsync(CancellationToken.None);
+
+            await manager.RollbackRequestAsync(RequestOne, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"), "an accepted change cannot be rolled back");
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task RollbackRequest_OneFileCannotBeRestored_RestoresTheRest_KeepsItInTheList_AndReportsTheError()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeFilesInRequestBatchAsync(manager, RequestOne, false,
+                (first, "changed a", SnapshotChangeStatus.BeforeModify),
+                (second, "changed b", SnapshotChangeStatus.BeforeModify));
+
+            using (new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.That(async () => await manager.RollbackRequestAsync(RequestOne, CancellationToken.None),
+                    Throws.InstanceOf<AggregateException>());
+            }
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("original a"), "the other file is restored");
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "b.cs" }),
+                "the file that could not be restored stays in the list");
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("unknown-request")]
+        public async Task RollbackRequest_WithoutAKnownRequest_TouchesNothing(string requestId)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+
+            await manager.RollbackRequestAsync(requestId, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+        }
+
+        [Test]
+        public async Task RollbackRequest_FilesOfAnEarlierRequestChangedInSeparateBatches_AllGoBack()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change of a");
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, second, "first change of b");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "second change of a");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, second, "second change of b");
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("first change of a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("first change of b"));
+        }
+
+        [Test]
+        public async Task RollbackRequest_AfterABatchWithoutRequestId_StillGoesBack()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "second change");
+            await ChangeInOwnBatchAsync(manager, second, "changed outside a request");
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("first change"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("changed outside a request"));
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_TurnedOnBetweenTheBatchesOfARequest_RollbackReturnsTheStateBeforeTheRequest()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "second change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, true, second, "changed b");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("first change"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+        }
+
+        [Test]
+        public async Task FileReturnedToItsOriginalTextByANewRequest_LeavesTheList_AndRollbackRequestBringsTheChangeBack()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, "original");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+            Assert.That(await manager.GetChangedFilesWithStatusAsync(CancellationToken.None), Is.Empty);
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            Assert.That(await restarted.GetChangedFilesWithStatusAsync(CancellationToken.None), Is.Empty);
+
+            await restarted.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+            Assert.That((await restarted.GetChangedFilesWithStatusAsync(CancellationToken.None)).Single().Status, Is.EqualTo("modified"));
+
+            await restarted.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [Test]
+        public async Task FileReturnedToItsOriginalText_ThenChangedAgain_ComesBackToTheList()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, "original");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, "second change");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "a.cs" }));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [Test]
+        public async Task FileReturnedToItsOriginalText_IsForgottenWhenTheNextRequestChangesAnotherFile()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "original a");
+            await ChangeInRequestBatchAsync(manager, "request-3", false, second, "changed b");
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EqualTo(new[] { "b.cs" }));
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1));
+        }
+
+        [Test]
+        public async Task RollbackAll_FileThatLeftTheList_KeepsTheLaterEditsOfTheUser()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "original a");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, second, "changed b");
+            File.WriteAllText(first, "edited by the user");
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("edited by the user"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [TestCase(RequestOne)]
+        [TestCase(RequestTwo)]
+        public async Task DeleteThatDidNotHappen_KeepsTheStatusModified(string requestOfTheDelete)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+
+            await manager.BeginBatchAsync(requestOfTheDelete, false, CancellationToken.None);
+            await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeDelete, CancellationToken.None);
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            Assert.That((await manager.GetChangedFilesWithStatusAsync(CancellationToken.None)).Single().Status, Is.EqualTo("modified"));
+        }
+
+        [Test]
+        public async Task RollbackRequest_FileThatCouldNotBeRestored_GoesBackWhenRepeatedAfterARestart()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeFilesInRequestBatchAsync(manager, RequestOne, false,
+                (first, "changed a", SnapshotChangeStatus.BeforeModify),
+                (second, "changed b", SnapshotChangeStatus.BeforeModify));
+
+            using (new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.That(async () => await manager.RollbackRequestAsync(RequestOne, CancellationToken.None),
+                    Throws.InstanceOf<AggregateException>());
+            }
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            await restarted.RollbackRequestAsync(RequestOne, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+            Assert.That(await restarted.GetChangedFilesAsync(CancellationToken.None), Is.Empty);
+        }
+
+        [Test]
+        public async Task KeepLastRequestOnly_FileCannotBeCompared_KeepsTheEarlierChanges()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, true, first, "changed a");
+
+            await manager.BeginBatchAsync(RequestTwo, true, CancellationToken.None);
+            await manager.SnapshotFileAsync(second, SnapshotChangeStatus.BeforeModify, CancellationToken.None);
+            using (new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await manager.EndBatchAsync(CancellationToken.None);
+            }
+
+            Assert.That(await manager.GetChangedFilesAsync(CancellationToken.None), Is.EquivalentTo(new[] { "a.cs", "b.cs" }));
+
+            await manager.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("original a"));
+        }
+
+        [TestCase("second change")]
+        [TestCase("original")]
+        public async Task NewRequestCannotCopyTheFile_TheEarlierRequestCanStillBeRolledBack(string textOfTheSecondRequest)
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, textOfTheSecondRequest);
+
+            await manager.BeginBatchAsync("request-3", false, CancellationToken.None);
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.That(async () => await manager.SnapshotFileAsync(file, SnapshotChangeStatus.BeforeModify, CancellationToken.None),
+                    Throws.InstanceOf<IOException>());
+            }
+            await manager.EndBatchAsync(CancellationToken.None);
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+        }
+
+        [Test]
+        public async Task RollbackRequest_ManifestNotSaved_CanBeRepeatedAfterARestart()
+        {
+            string file = UseSolutionOnDisk("a.cs", "original");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, file, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, file, "second change");
+
+            string blocker = _testPaths.ManifestPath + ".tmp";
+            Directory.CreateDirectory(blocker);
+            Assert.That(async () => await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None),
+                Throws.InstanceOf<UnauthorizedAccessException>());
+            Directory.Delete(blocker);
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            await restarted.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("first change"));
+
+            await restarted.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(file), Is.EqualTo("original"));
+        }
+
+        [Test]
+        public async Task RollbackFiles_ManifestNotSaved_CanBeRepeatedAfterARestart()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            _pathResolverMock.Setup(r => r.TryResolveFilePath("a.cs", Path.GetDirectoryName(first), out first)).Returns(true);
+            var manager = CreateManagerWithDisk();
+            await ChangeInOwnBatchAsync(manager, first, "changed a");
+            await ChangeInOwnBatchAsync(manager, second, "changed b");
+
+            string blocker = _testPaths.ManifestPath + ".tmp";
+            Directory.CreateDirectory(blocker);
+            Assert.That(async () => await manager.RollbackFilesAsync(new[] { "a.cs" }, CancellationToken.None),
+                Throws.InstanceOf<UnauthorizedAccessException>());
+            Directory.Delete(blocker);
+
+            var restarted = CreateManagerWithDisk();
+            await restarted.LoadSnapshotAsync(CancellationToken.None);
+            await restarted.RollbackAllAsync(CancellationToken.None);
+
+            Assert.That(File.ReadAllText(first), Is.EqualTo("original a"));
+            Assert.That(File.ReadAllText(second), Is.EqualTo("original b"));
+        }
+
+        [Test]
+        public async Task RollbackRequest_DeletesTheCopiesItUsed()
+        {
+            string first = UseSolutionOnDisk("a.cs", "original a");
+            string second = UseSolutionOnDisk("b.cs", "original b");
+            var manager = CreateManagerWithDisk();
+            await ChangeInRequestBatchAsync(manager, RequestOne, false, first, "first change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, first, "second change");
+            await ChangeInRequestBatchAsync(manager, RequestTwo, false, second, "changed b");
+
+            await manager.RollbackRequestAsync(RequestTwo, CancellationToken.None);
+
+            Assert.That(BackupsOnDisk(), Has.Length.EqualTo(1), "only the copy of the change that stays is left");
+        }
+
+        /// <summary>One tool round of one request that changes one existing file.</summary>
+        private static Task ChangeInRequestBatchAsync(SnapshotManager manager, string requestId, bool keepLastRequestOnly, string file, string content)
+        {
+            return ChangeFilesInRequestBatchAsync(manager, requestId, keepLastRequestOnly, (file, content, SnapshotChangeStatus.BeforeModify));
+        }
+
+        /// <summary>One tool round of one request that writes or deletes every file of the list; a null content deletes the file.</summary>
+        private static async Task ChangeFilesInRequestBatchAsync(SnapshotManager manager, string requestId, bool keepLastRequestOnly, params (string file, string content, SnapshotChangeStatus status)[] changes)
+        {
+            await manager.BeginBatchAsync(requestId, keepLastRequestOnly, CancellationToken.None);
+            foreach (var (file, content, status) in changes)
+            {
+                await manager.SnapshotFileAsync(file, status, CancellationToken.None);
+                if (content == null)
+                    File.Delete(file);
+                else
+                    File.WriteAllText(file, content);
+            }
+            await manager.EndBatchAsync(CancellationToken.None);
         }
 
         #endregion

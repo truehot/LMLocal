@@ -109,6 +109,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             {
             }
 
+            public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
+
             public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
             {
                 await _allowWrite.Task.ConfigureAwait(false);

@@ -158,7 +158,8 @@ namespace LMLocal.Tests.Unit
                 History.Object,
                 new ChatToolRoundRunner(ToolManager.Object, Snapshots.Object, ParallelPolicy.Object, parallelRunner, ApprovalService.Object, Preflight?.Object),
                 new ChatUsageWriter(UsageRecorder.Object, SettingsManager.Object, ActiveModelContext.Object),
-                ProjectInstructions.Object);
+                ProjectInstructions.Object,
+                new LastExchangeReplacer(History.Object, Snapshots.Object));
         }
     }
 }

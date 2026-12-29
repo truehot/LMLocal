@@ -61,6 +61,13 @@
                     </svg>
                     AI Instructions...
                 </button>
+                <button data-action="changes" id="menu-changes-btn" class="hidden" disabled>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px; flex-shrink: 0;">
+                        <path d="M4 1.5h8A1.5 1.5 0 0 1 13.5 3v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 13V3A1.5 1.5 0 0 1 4 1.5z" />
+                        <path d="M8 5v6M5 8h6" />
+                    </svg>
+                    <span class="menu-changes-label">Changes</span>
+                </button>
                 <button data-action="open-settings">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="margin-right: 8px; flex-shrink: 0;">
                         <path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492zM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0z" />
@@ -190,7 +197,7 @@
                 <button class="btn-icon-only" id="toggle-view-mode-btn" title="Toggle View Mode (List/Tree)" type="button"></button>
             </div>
             <div class="header-actions">
-                <button class="btn-small btn-secondary" id="review-all-btn" title="Review all changed files (separate compare tabs or one window, see Settings > Visual Studio > Review)">Review all</button>
+                <button class="btn-small btn-secondary" id="review-all-btn" title="Review all changed files (separate compare tabs or one window, see Settings > Changes > Review)">Review all</button>
                 <button class="btn-small btn-secondary" id="open-all-btn" title="Open all changed files in the editor">Open all</button>
                 <button class="btn-small btn-secondary" id="discard-all-btn" title="Revert all files to their original state (cannot be undone)">Discard all</button>
                 <button class="btn-small btn-primary" id="accept-all-btn" title="Confirm all changes and remove backup copies (permanent)">Accept all</button>
@@ -330,6 +337,7 @@
                 <button type="button" class="tab-btn active" data-tab="connection" role="tab" aria-selected="true">Connection</button>
                 <button type="button" class="tab-btn" data-tab="tools" role="tab" aria-selected="false">Tools &amp; Context</button>
                 <button type="button" class="tab-btn" data-tab="chat" role="tab" aria-selected="false">Chat</button>
+                <button type="button" class="tab-btn" data-tab="changes" role="tab" aria-selected="false">Changes</button>
                 <button type="button" class="tab-btn" data-tab="visual-studio" role="tab" aria-selected="false">Visual Studio</button>
                 <button type="button" class="tab-btn" data-tab="api-keys" role="tab" aria-selected="false">API Keys</button>
             </aside>
@@ -620,7 +628,18 @@
                             </label>
                         </div>
                     </section>
-                    <section class="tab-content" data-tab="visual-studio" role="tabpanel">
+                    <section class="tab-content" data-tab="changes" role="tabpanel">
+                        <div class="settings-group">
+                            <label for="settings-changes-panel-mode" class="settings-label">Changes panel</label>
+                            <span class="settings-description">
+                                How file changes made by the AI are shown in the chat. When the panel is not shown, open it with Changes in the menu.
+                            </span>
+                            <select id="settings-changes-panel-mode" name="ChangesPanelMode" data-setting="ChangesPanelMode" class="settings-select">
+                                <option value="panel">Show panel</option>
+                                <option value="button">Show button under the answer</option>
+                                <option value="hidden">Hidden</option>
+                            </select>
+                        </div>
                         <div class="settings-group">
                             <label for="settings-review-mode" class="settings-label">Review</label>
                             <span class="settings-description">
@@ -632,6 +651,28 @@
                                 <option value="combined-changes">One window, changes only</option>
                             </select>
                         </div>
+                        <div class="settings-group">
+                            <label for="settings-keep-changes-mode" class="settings-label">Keep changes</label>
+                            <span class="settings-description">
+                                How long changes can be discarded. With "Last request only", earlier changes are accepted when a new request changes a file, and can no longer be discarded here.
+                            </span>
+                            <select id="settings-keep-changes-mode" name="KeepChangesMode" data-setting="KeepChangesMode" class="settings-select">
+                                <option value="accepted">Until accepted</option>
+                                <option value="last-request">Last request only</option>
+                            </select>
+                        </div>
+                        <div class="settings-group">
+                            <label for="settings-replaced-answer-mode" class="settings-label">When an answer is replaced</label>
+                            <span class="settings-description">
+                                What Regenerate and Edit do with files changed by the answer they replace. Discard also removes your own later edits in those files. Files changed by commands are not restored.
+                            </span>
+                            <select id="settings-replaced-answer-mode" name="ReplacedAnswerMode" data-setting="ReplacedAnswerMode" class="settings-select">
+                                <option value="keep">Keep its file changes</option>
+                                <option value="discard">Discard its file changes</option>
+                            </select>
+                        </div>
+                    </section>
+                    <section class="tab-content" data-tab="visual-studio" role="tabpanel">
                         <div class="settings-group checkbox-group">
                             <label class="checkbox-container">
                                 <input type="checkbox" data-setting="OpenToolFilesInEditor">

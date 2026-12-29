@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using LMLocal.Core.Common;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
@@ -68,29 +67,6 @@ namespace LMLocal.Infrastructure.VisualStudio
             {
                 return false;
             }
-        }
-
-        /// <summary>
-        /// Closes all files opened through this FileViewer. Useful for cleanup when the extension is unloaded.
-        /// </summary>
-        public static async Task CloseAllAsync()
-        {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            foreach (var kvp in _openFiles)
-            {
-                if (IsFrameAlive(kvp.Value))
-                {
-                    try
-                    {
-                        kvp.Value.CloseFrame((uint)__FRAMECLOSE.FRAMECLOSE_NoSave);
-                    }
-                    catch
-                    {
-                        InternalLogger.Info($"Failed to close frame for {kvp.Key}");
-                    }
-                }
-            }
-            _openFiles.Clear();
         }
     }
 }

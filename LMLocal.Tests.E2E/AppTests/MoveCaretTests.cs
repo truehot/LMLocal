@@ -9,7 +9,7 @@ namespace LMLocal.Tests.E2E.AppTests;
 /// The WPF/host layer cannot be driven from Playwright, so, exactly like the
 /// ProgressiveBlockRenderer regression tests, we exercise the browser-side contract
 /// directly: place the textarea value + selection, invoke moveCaret, and assert the
-/// resulting selection/anchor state.
+/// resulting selection.
 ///
 /// The layout of the shared test text (30 chars) used below:
 ///   "alpha beta gamma\ndelta epsilon"
@@ -37,7 +37,6 @@ public class MoveCaretTests : AppTestBase
 
     el.focus();
     el.setSelectionRange(args.selStart, args.selEnd, args.direction);
-    delete el.dataset.selAnchor;
 
     const ok = window.lmApi.moveCaret(args.keyName, args.shift, args.ctrl);
 
@@ -45,12 +44,11 @@ public class MoveCaretTests : AppTestBase
         ok ? '1' : '0',
         String(el.selectionStart),
         String(el.selectionEnd),
-        el.selectionDirection,
-        el.dataset.selAnchor === undefined ? '' : el.dataset.selAnchor
+        el.selectionDirection
     ].join('|');
 }";
 
-    private sealed record CaretState(bool Ok, int Start, int End, string Direction, string? Anchor);
+    private sealed record CaretState(bool Ok, int Start, int End, string Direction);
 
     private async Task<CaretState> MoveAsync(
         string keyName, bool shift, bool ctrl,
@@ -65,8 +63,7 @@ public class MoveCaretTests : AppTestBase
             p[0] == "1",
             int.Parse(p[1]),
             int.Parse(p[2]),
-            p[3],
-            string.IsNullOrEmpty(p[4]) ? null : p[4]);
+            p[3]);
     }
 
     private async Task GotoReadyAsync()
@@ -90,13 +87,12 @@ public class MoveCaretTests : AppTestBase
 
         // Note: Chromium may report a collapsed selection's direction as "forward"
         // even when moveCaret explicitly collapses with 'none', so only the caret
-        // position and the absence of a stored anchor are asserted here.
+        // position is asserted here.
         Assert.That(s.Ok, Is.True);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(s.Start, Is.EqualTo(4));
             Assert.That(s.End, Is.EqualTo(4));
-            Assert.That(s.Anchor, Is.Null);
         }
     }
 
@@ -170,6 +166,24 @@ public class MoveCaretTests : AppTestBase
         }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    [Category("Input")]
+    public async Task MoveCaret_Home_AtTextStartBeforeLineBreak_StaysPut(bool shift)
+    {
+        await GotoReadyAsync();
+        var selection = await Page.EvaluateAsync<string>(@"(shift) => {
+            const el = document.getElementById('userInput');
+            el.value = '\nabc';
+            el.focus();
+            el.setSelectionRange(0, 0, 'none');
+            window.lmApi.moveCaret('Home', shift, false);
+            return `${el.selectionStart}-${el.selectionEnd}`;
+        }", shift);
+
+        Assert.That(selection, Is.EqualTo("0-0"));
+    }
+
     [Test]
     [Category("Input")]
     public async Task MoveCaret_End_FromFirstLine_MovesBeforeLineBreak()
@@ -214,7 +228,7 @@ public class MoveCaretTests : AppTestBase
     }
 
     // ---------------------------------------------------------------------
-    // Shift extension — existing behavior (anchor via el.dataset.selAnchor)
+    // Shift extension — the selection grows or shrinks from its fixed end
     // ---------------------------------------------------------------------
 
     [Test]
@@ -229,7 +243,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(5));
             Assert.That(s.End, Is.EqualTo(6));
             Assert.That(s.Direction, Is.EqualTo("backward"));
-            Assert.That(s.Anchor, Is.EqualTo("6"));
         }
     }
 
@@ -245,7 +258,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(5));
             Assert.That(s.End, Is.EqualTo(6));
             Assert.That(s.Direction, Is.EqualTo("forward"));
-            Assert.That(s.Anchor, Is.EqualTo("5"));
         }
     }
 
@@ -261,7 +273,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(17));
             Assert.That(s.End, Is.EqualTo(20));
             Assert.That(s.Direction, Is.EqualTo("backward"));
-            Assert.That(s.Anchor, Is.EqualTo("20"));
         }
     }
 
@@ -277,13 +288,12 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(20));
             Assert.That(s.End, Is.EqualTo(30));
             Assert.That(s.Direction, Is.EqualTo("forward"));
-            Assert.That(s.Anchor, Is.EqualTo("20"));
         }
     }
 
     [Test]
     [Category("Input")]
-    public async Task MoveCaret_RepeatedShiftArrowLeft_KeepsOriginalAnchor()
+    public async Task MoveCaret_RepeatedShiftArrowLeft_KeepsSelectionEnd()
     {
         await GotoReadyAsync();
         var raw = await Page.EvaluateAsync<string[]>(@"() => {
@@ -293,16 +303,15 @@ public class MoveCaretTests : AppTestBase
             el.focus();
             el.setSelectionRange(6, 6, 'none');
 
-            // First press: creates anchor at 6, selection 5..6 backward.
+            // First press: selection 5..6 backward.
             window.lmApi.moveCaret('ArrowLeft', true);
-            // Second press: anchor must stay 6, selection extends to 4..6.
+            // Second press: the end must stay at 6, selection extends to 4..6.
             window.lmApi.moveCaret('ArrowLeft', true);
 
             return [
                 String(el.selectionStart),
                 String(el.selectionEnd),
-                el.selectionDirection,
-                el.dataset.selAnchor === undefined ? '' : el.dataset.selAnchor
+                el.selectionDirection
             ];
         }");
 
@@ -311,13 +320,12 @@ public class MoveCaretTests : AppTestBase
             Assert.That(int.Parse(raw[0]), Is.EqualTo(4));
             Assert.That(int.Parse(raw[1]), Is.EqualTo(6));
             Assert.That(raw[2], Is.EqualTo("backward"));
-            Assert.That(raw[3], Is.EqualTo("6"));
         }
     }
 
     [Test]
     [Category("Input")]
-    public async Task MoveCaret_ShiftThenPlainMove_CollapsesSelectionAndClearsAnchor()
+    public async Task MoveCaret_ShiftThenPlainMove_CollapsesSelection()
     {
         await GotoReadyAsync();
         var raw = await Page.EvaluateAsync<string[]>(@"() => {
@@ -326,27 +334,102 @@ public class MoveCaretTests : AppTestBase
             el.value = TEXT;
             el.focus();
             el.setSelectionRange(5, 6, 'backward');
-            el.dataset.selAnchor = '6';
 
-            // Plain (non-shift) press: collapse to caret 4 and drop the anchor.
+            // Plain (non-shift) press: collapse to caret 4.
             window.lmApi.moveCaret('ArrowLeft', false);
 
             return [
                 String(el.selectionStart),
                 String(el.selectionEnd),
-                el.selectionDirection,
-                el.dataset.selAnchor === undefined ? '' : el.dataset.selAnchor
+                el.selectionDirection
             ];
         }");
 
         // Collapsing leaves no selection; Chromium may report the collapsed selection's
-        // direction as "forward" rather than "none", so we assert position + cleared anchor.
+        // direction as "forward" rather than "none", so we assert the position only.
         using (Assert.EnterMultipleScope())
         {
             Assert.That(int.Parse(raw[0]), Is.EqualTo(4));
             Assert.That(int.Parse(raw[1]), Is.EqualTo(4));
-            Assert.That(raw[3], Is.EqualTo(""));
         }
+    }
+
+    [Test]
+    [Category("Input")]
+    public async Task MoveCaret_ShiftHome_AfterTypingOverSelection_SelectsWholeNewText()
+    {
+        await GotoReadyAsync();
+        var input = Page.Locator("#userInput");
+        await input.FocusAsync();
+        await Page.Keyboard.TypeAsync("hello world");
+        await Page.EvaluateAsync("() => window.lmApi.moveCaret('Home', true, false)");
+
+        await Page.Keyboard.TypeAsync("new text here");
+        await Expect(input).ToHaveValueAsync("new text here");
+        var selection = await Page.EvaluateAsync<string>(@"() => {
+            window.lmApi.moveCaret('Home', true, false);
+            const el = document.getElementById('userInput');
+            return `${el.selectionStart}-${el.selectionEnd}`;
+        }");
+
+        Assert.That(selection, Is.EqualTo("0-13"));
+    }
+
+    [Test]
+    [Category("Input")]
+    public async Task MoveCaret_ShiftArrow_AfterCaretWasPlacedElsewhere_SelectsFromNewPlace()
+    {
+        await GotoReadyAsync();
+        var selection = await Page.EvaluateAsync<string>(@"() => {
+            const el = document.getElementById('userInput');
+            el.value = 'alpha beta gamma';
+            el.focus();
+            el.setSelectionRange(3, 3, 'none');
+            window.lmApi.moveCaret('ArrowLeft', true, false);
+
+            el.setSelectionRange(12, 12, 'none');
+            window.lmApi.moveCaret('ArrowLeft', true, false);
+            return `${el.selectionStart}-${el.selectionEnd}`;
+        }");
+
+        Assert.That(selection, Is.EqualTo("11-12"));
+    }
+
+    [TestCase("ArrowRight", "forward", 6, 11, "forward")]
+    [TestCase("ArrowLeft", "forward", 6, 9, "forward")]
+    [TestCase("ArrowLeft", "backward", 5, 10, "backward")]
+    [TestCase("ArrowRight", "backward", 7, 10, "backward")]
+    [Category("Input")]
+    public async Task MoveCaret_ShiftArrow_OnExistingSelection_MovesOnlyCaretEnd(
+        string keyName, string direction, int expectedStart, int expectedEnd, string expectedDirection)
+    {
+        await GotoReadyAsync();
+        var s = await MoveAsync(keyName, shift: true, ctrl: false, selStart: 6, selEnd: 10, direction);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(s.Start, Is.EqualTo(expectedStart));
+            Assert.That(s.End, Is.EqualTo(expectedEnd));
+            Assert.That(s.Direction, Is.EqualTo(expectedDirection));
+        }
+    }
+
+    [Test]
+    [Category("Input")]
+    public async Task MoveCaret_RepeatedShiftArrowRight_CrossesSelectionStart()
+    {
+        await GotoReadyAsync();
+        var selection = await Page.EvaluateAsync<string>(@"() => {
+            const el = document.getElementById('userInput');
+            el.value = 'alpha beta gamma';
+            el.focus();
+            el.setSelectionRange(5, 6, 'backward');
+            window.lmApi.moveCaret('ArrowRight', true, false);
+            window.lmApi.moveCaret('ArrowRight', true, false);
+            return `${el.selectionStart}-${el.selectionEnd}`;
+        }");
+
+        Assert.That(selection, Is.EqualTo("6-7"));
     }
 
     [Test]
@@ -370,8 +453,7 @@ public class MoveCaretTests : AppTestBase
                 twoArgHome ? '1' : '0',
                 String(el.selectionStart),
                 String(el.selectionEnd),
-                el.selectionDirection,
-                el.dataset.selAnchor === undefined ? '' : el.dataset.selAnchor
+                el.selectionDirection
             ];
         }");
 
@@ -381,7 +463,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(int.Parse(raw[1]), Is.EqualTo(17));
             Assert.That(int.Parse(raw[2]), Is.EqualTo(20));
             Assert.That(raw[3], Is.EqualTo("backward"));
-            Assert.That(raw[4], Is.EqualTo("20"));
         }
     }
 
@@ -527,7 +608,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.Zero);
             Assert.That(s.End, Is.EqualTo(20));
             Assert.That(s.Direction, Is.EqualTo("backward"));
-            Assert.That(s.Anchor, Is.EqualTo("20"));
         }
     }
 
@@ -543,7 +623,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(10));
             Assert.That(s.End, Is.EqualTo(30));
             Assert.That(s.Direction, Is.EqualTo("forward"));
-            Assert.That(s.Anchor, Is.EqualTo("10"));
         }
     }
 
@@ -559,7 +638,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(23));
             Assert.That(s.End, Is.EqualTo(27));
             Assert.That(s.Direction, Is.EqualTo("backward"));
-            Assert.That(s.Anchor, Is.EqualTo("27"));
         }
     }
 
@@ -575,7 +653,6 @@ public class MoveCaretTests : AppTestBase
             Assert.That(s.Start, Is.EqualTo(13));
             Assert.That(s.End, Is.EqualTo(16));
             Assert.That(s.Direction, Is.EqualTo("forward"));
-            Assert.That(s.Anchor, Is.EqualTo("13"));
         }
     }
 }

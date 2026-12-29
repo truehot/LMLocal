@@ -727,5 +727,19 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
 
             Assert.That(result, Has.Count.EqualTo(2));
         }
+
+        [Test]
+        public void DescribeFailure_TwoProjectsInTheBuildFolder_ErrorsOfSourcesOutsideAreNotAttributed()
+        {
+            var output =
+                @"D:\Work\App\src\app\main.cpp(10,5): error C2065: undeclared identifier" + "\r\n" +
+                @"D:\Work\App\src\lib\lib.cpp(20,1): error C2143: syntax error" + "\r\n";
+
+            List<BuildMessage> messages = BuildSolution.DescribeFailure(
+                output, new List<string> { "app.vcxproj", "lib.vcxproj" }, @"D:\Work\App\build", out _);
+
+            Assert.That(messages, Has.Count.EqualTo(2));
+            Assert.That(messages.Select(m => m.Project), Is.All.Null, "sources outside the solution folder belong to no project of that folder");
+        }
     }
 }

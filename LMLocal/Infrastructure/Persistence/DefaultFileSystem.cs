@@ -27,6 +27,12 @@ namespace LMLocal.Infrastructure.Persistence
         void Move(string sourceFileName, string destinationFileName);
         void Delete(string path);
         Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// True when both files hold the same bytes; read errors are thrown.
+        /// </summary>
+        Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default);
+
         Task<string> ReadAllTextWithSharedReadAsync(string path, CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -293,6 +299,53 @@ namespace LMLocal.Infrastructure.Persistence
             {
                 await sourceStream.CopyToAsync(destStream, 8192, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        public async Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default)
+        {
+            using (var first = new FileStream(firstPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192, useAsync: true))
+            using (var second = new FileStream(secondPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192, useAsync: true))
+            {
+                if (first.Length != second.Length)
+                    return false;
+
+                var firstBuffer = new byte[8192];
+                var secondBuffer = new byte[8192];
+
+                while (true)
+                {
+                    int firstRead = await ReadBlockAsync(first, firstBuffer, cancellationToken).ConfigureAwait(false);
+                    int secondRead = await ReadBlockAsync(second, secondBuffer, cancellationToken).ConfigureAwait(false);
+
+                    if (firstRead != secondRead)
+                        return false;
+                    if (firstRead == 0)
+                        return true;
+
+                    for (int i = 0; i < firstRead; i++)
+                    {
+                        if (firstBuffer[i] != secondBuffer[i])
+                            return false;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fills the buffer from the stream; fewer bytes are returned only at the end of the file.
+        /// </summary>
+        private static async Task<int> ReadBlockAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+        {
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = await stream.ReadAsync(buffer, total, buffer.Length - total, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+                total += read;
+            }
+
+            return total;
         }
 
         /// <summary>

@@ -111,8 +111,10 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs
             var provider = CreateProvider(tool.Object);
 
             object result = null;
-            var caller = new Thread(() => result = provider.ExecuteAsync(ToolName, new Dictionary<string, object>(), CancellationToken.None).GetAwaiter().GetResult());
-            caller.IsBackground = true;
+            var caller = new Thread(() => result = provider.ExecuteAsync(ToolName, new Dictionary<string, object>(), CancellationToken.None).GetAwaiter().GetResult())
+            {
+                IsBackground = true
+            };
             caller.Start();
 
             Assert.That(caller.Join(TimeSpan.FromSeconds(10)), Is.True);

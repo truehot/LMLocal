@@ -19,16 +19,5 @@ namespace LMLocal.Application.Chat
                 return string.Concat(parts.Where(p => p.Type == "text").Select(p => p.Text));
             return content?.ToString() ?? "";
         }
-
-        /// <summary>
-        /// Returns the length of the textual portion of a message content (used for compaction heuristics).
-        /// </summary>
-        internal static int ExtractTextLength(object content)
-        {
-            if (content is string s) return s.Length;
-            if (content is List<ContentPart> parts)
-                return parts.Where(p => p.Type == "text").Sum(p => p.Text?.Length ?? 0);
-            return content?.ToString()?.Length ?? 0;
-        }
     }
 }

@@ -14,19 +14,17 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
     /// </summary>
     internal static class SolutionInspector
     {
-        private static (string solutionPath, DateTime timestamp, SolutionInfo overview)? _cache;
+        private static (string solutionPath, string rootDirectory, DateTime timestamp, SolutionInfo overview)? _cache;
 
-        /// <summary>
-        /// Gets a high-level overview of the solution structure (loaded projects only).
-        /// </summary>
-        public static SolutionInfo GetSolutionOverview(IVsSolution solution, int maxProjects = 200)
+        /// <summary>Gets a high-level overview of the solution structure (loaded projects only), with project paths relative to the given workspace root.</summary>
+        public static SolutionInfo GetSolutionOverview(IVsSolution solution, string rootDirectory, int maxProjects = 200)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
             if (solution == null)
                 throw new ArgumentNullException(nameof(solution));
 
-            solution.GetSolutionInfo(out string solutionDirectory, out string solutionFile, out string _);
+            solution.GetSolutionInfo(out string _, out string solutionFile, out string _);
             if (string.IsNullOrEmpty(solutionFile))
                 throw new InvalidOperationException("No solution is currently open.");
 
@@ -44,6 +42,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
 
             bool cacheValid = _cache.HasValue &&
                               _cache.Value.solutionPath.Equals(solutionFile, StringComparison.OrdinalIgnoreCase) &&
+                              string.Equals(_cache.Value.rootDirectory, rootDirectory, StringComparison.OrdinalIgnoreCase) &&
                               _cache.Value.timestamp >= lastWrite;
 
             if (cacheValid)
@@ -96,7 +95,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                         continue;
                     }
 
-                    string relativePath = GetRelativePath(solutionDirectory, projectFilePath);
+                    string relativePath = GetRelativePath(rootDirectory, projectFilePath);
                     (string language, string framework, bool isNativeTest) = ProjectMetadataProvider.GetMetadata(projectFilePath);
                     int fileCount = CountSourceFilesInProject(projectHierarchy, language);
                     bool isTest = TestProjectDetector.IsTestProject(projectName, isNativeTest);
@@ -124,7 +123,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
                 solutionFolders
             );
 
-            _cache = (solutionFile, DateTime.Now, result);
+            _cache = (solutionFile, rootDirectory, DateTime.Now, result);
             return result;
         }
 
@@ -192,14 +191,16 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Common
         /// <summary>
         /// Converts an absolute path to a relative path from the given base directory.
         /// </summary>
-        private static string GetRelativePath(string basePath, string fullPath)
+        internal static string GetRelativePath(string basePath, string fullPath)
         {
             if (string.IsNullOrEmpty(basePath)) return fullPath;
             string baseDir = basePath.TrimEnd('\\', '/');
             string full = fullPath.TrimEnd('\\', '/');
-            if (!full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
+            if (full.Length < baseDir.Length || !full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
                 return full;
             if (full.Length == baseDir.Length) return ".";
+            if (full[baseDir.Length] != '\\' && full[baseDir.Length] != '/')
+                return full;
             string rel = full.Substring(baseDir.Length + 1);
             return rel.Replace('\\', Path.DirectorySeparatorChar);
         }

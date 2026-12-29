@@ -177,5 +177,54 @@ namespace LMLocal.Tests.Unit
 
             Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + LineThreeHoursLater));
         }
+
+        [Test]
+        public async Task MoveLastExchangeToNewSessionAsync_KeepsTheLine()
+        {
+            var manager = CreateManager();
+            manager.AddUserMessage("first");
+            manager.AddAssistantMessage("answer");
+            manager.EnsureChatDateLine();
+
+            await manager.MoveLastExchangeToNewSessionAsync();
+            _clock.Advance(TimeSpan.FromHours(3));
+            manager.EnsureChatDateLine();
+
+            Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + Line),
+                "the carried exchange stays the head of the same chat");
+        }
+
+        [Test]
+        public async Task ConsolidateLastExchangeAsync_KeepsTheLine()
+        {
+            var manager = CreateManager();
+            manager.AddUserMessage("first");
+            manager.AddAssistantMessage("answer");
+            manager.EnsureChatDateLine();
+
+            await manager.ConsolidateLastExchangeAsync();
+            _clock.Advance(TimeSpan.FromHours(3));
+            manager.EnsureChatDateLine();
+
+            Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + Line),
+                "the consolidated exchange stays the head of the same chat");
+        }
+
+        [Test]
+        public async Task LoadSessionByIdAsync_WithoutMessages_KeepsTheLine()
+        {
+            _persistence
+                .Setup(p => p.LoadSessionByIdAsync("empty-chat", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<ChatMessage>());
+            var manager = CreateManager();
+            manager.EnsureChatDateLine();
+
+            await manager.LoadSessionByIdAsync("empty-chat");
+            _clock.Advance(TimeSpan.FromHours(3));
+            manager.EnsureChatDateLine();
+
+            Assert.That(SystemMessage(manager), Is.EqualTo("sys\n\n" + Line),
+                "a session that holds no message replaces nothing");
+        }
     }
 }

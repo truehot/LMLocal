@@ -14,6 +14,7 @@ using LMLocal.Core.Models;
 using LMLocal.Infrastructure.Tooling.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Abstractions;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common;
+using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Cpp;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Projects;
 using LMLocal.Infrastructure.Tooling.BuiltInVs.Common.Python;
 using LMLocal.Infrastructure.VisualStudio;
@@ -31,6 +32,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         private readonly IWorkspaceContext _workspace;
         private readonly IPythonExecutableLocator _pythonLocator;
         private readonly IToolProcessRunner _pythonRunner;
+        private readonly IFolderBuildService _folderBuild;
         public ToolAccessLevel AccessLevel => ToolAccessLevel.Execution;
 
         public WorkspaceSupport SupportedWorkspaces => WorkspaceSupport.SolutionOrFolder;
@@ -84,12 +86,14 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             IVsDependencies vsDependencies,
             IWorkspaceContext workspace,
             IPythonExecutableLocator pythonLocator = null,
-            IToolProcessRunner pythonRunner = null)
+            IToolProcessRunner pythonRunner = null,
+            IFolderBuildService folderBuild = null)
         {
             _vsDependencies = vsDependencies ?? throw new ArgumentNullException(nameof(vsDependencies));
             _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _pythonLocator = pythonLocator ?? PythonExecutableLocator.Shared;
             _pythonRunner = pythonRunner ?? new ToolProcessRunner();
+            _folderBuild = folderBuild;
         }
 
         public Task<object> ExecuteAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken = default)
@@ -298,7 +302,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
 
                 try
                 {
-                    messages = DescribeFailure(tailOutput, failedProjects, solutionDirectory, out errorDetail);
+                    messages = DescribeFailure(tailOutput, failedProjects, workspace.SolutionDirectory, out errorDetail);
                 }
                 catch (Exception ex)
                 {
@@ -386,6 +390,9 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
         {
             "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini"
         };
+
+        /// <summary>Name of the CMake project file of a folder.</summary>
+        private const string CMakeListsFileName = "CMakeLists.txt";
 
         /// <summary>Collects only COM/DTE metadata on the UI thread and skips background routing for obvious MSBuild calls.</summary>
         private static bool ShouldCheckPythonTargets(
@@ -624,7 +631,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return resolution;
         }
 
-        /// <summary>Build of an open folder: only Python targets are checked, .NET and C++ builds need an open solution.</summary>
+        /// <summary>Build of an open folder: a CMake project is built by Visual Studio, a Python project is checked, .NET builds need an open solution.</summary>
         private async Task<object> BuildFolderAsync(
             string trimmedProjectName,
             WorkspaceInfo workspace,
@@ -636,6 +643,10 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             string folderName = DirectoryPath.GetName(folderDirectory);
 
             await TaskScheduler.Default;
+
+            string cmakeListsPath = ResolveFolderCmakeTarget(trimmedProjectName, folderDirectory);
+            if (cmakeListsPath != null)
+                return await BuildCmakeFolderAsync(workspace, cmakeListsPath, folderName, folderDirectory, timeoutSeconds, cancellationToken).ConfigureAwait(false);
 
             PythonTargetResolution resolution = string.IsNullOrEmpty(trimmedProjectName)
                 ? ResolvePythonTargetsOfOpenedFolder(folderDirectory)
@@ -660,14 +671,252 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             }
         }
 
+        /// <summary>Path of the CMakeLists.txt to build in an open folder: the root one, or the file or folder named by project_name; null when Python is checked instead.</summary>
+        internal static string ResolveFolderCmakeTarget(string projectName, string folderDirectory)
+        {
+            if (string.IsNullOrEmpty(folderDirectory))
+                return null;
+
+            if (string.IsNullOrEmpty(projectName))
+            {
+                string rootLists = Path.Combine(folderDirectory, CMakeListsFileName);
+                return File.Exists(rootLists) ? TryGetAbsolutePath(rootLists, folderDirectory) : null;
+            }
+
+            string absolutePath = TryGetAbsolutePath(projectName, folderDirectory);
+            if (absolutePath == null || !IsInsideSolution(absolutePath, folderDirectory))
+                return null;
+
+            // A Python project file names Python even in a folder that also holds CMakeLists.txt.
+            if (IsPythonProjectFile(absolutePath) || IsPythonProjectMarkerFile(Path.GetFileName(absolutePath)))
+                return null;
+
+            if (File.Exists(absolutePath) && string.Equals(Path.GetFileName(absolutePath), CMakeListsFileName, StringComparison.OrdinalIgnoreCase))
+                return absolutePath;
+
+            if (Directory.Exists(absolutePath))
+            {
+                // A folder that holds both CMakeLists.txt and Python is built with CMake, like Build All in the open folder.
+                string nestedLists = Path.Combine(absolutePath, CMakeListsFileName);
+                if (File.Exists(nestedLists))
+                    return TryGetAbsolutePath(nestedLists, folderDirectory);
+            }
+
+            return null;
+        }
+
+        /// <summary>Builds a CMake project through the folder build service and turns its output into the response.</summary>
+        private async Task<object> BuildCmakeFolderAsync(
+            WorkspaceInfo workspace,
+            string cmakeListsPath,
+            string folderName,
+            string folderDirectory,
+            int timeoutSeconds,
+            CancellationToken cancellationToken)
+        {
+            if (_folderBuild == null)
+                return ErrorResponse("Folder builds are not available in this Visual Studio window.", folderName, folderDirectory);
+
+            FolderBuildResult result;
+            using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                if (timeoutSeconds > 0)
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+                try
+                {
+                    result = await _folderBuild.BuildCMakeProjectAsync(workspace, cmakeListsPath, timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return cancellationToken.IsCancellationRequested
+                        ? ErrorResponse("Build was cancelled.", folderName, folderDirectory)
+                        : ErrorResponse($"Build timed out after {timeoutSeconds} second(s). It may still be running in Visual Studio.", folderName, folderDirectory);
+                }
+                catch (Exception ex)
+                {
+                    InternalLogger.Error("BuildSolution: CMake folder build failed unexpectedly", ex);
+                    return ErrorResponse($"Build failed: {ex.Message}", folderName, folderDirectory);
+                }
+            }
+
+            if (result == null)
+                return ErrorResponse("Build failed: no result from the folder build.", folderName, folderDirectory);
+
+            if (!result.Success && !string.IsNullOrEmpty(result.ErrorMessage))
+            {
+                string message = result.ErrorMessage;
+                if (result.NoBuildAction)
+                    message += DescribePythonAlternative(cmakeListsPath, folderDirectory);
+
+                return ErrorResponse(message, folderName, folderDirectory);
+            }
+
+            string errorDetail = null;
+            var messages = new List<BuildMessage>();
+            if (!result.Success)
+                messages = DescribeCmakeFailure(result, folderDirectory, Path.GetDirectoryName(cmakeListsPath), out errorDetail);
+
+            return new BuildSolutionResponse
+            {
+                Success = result.Success,
+                SolutionName = folderName,
+                SolutionPath = folderDirectory,
+                ProjectName = MakeRelativeToFolder(cmakeListsPath, folderDirectory),
+                Configuration = result.Configuration,
+                TimeoutSecondsApplied = timeoutSeconds,
+                Messages = messages,
+                ErrorMessage = errorDetail
+            };
+        }
+
+        /// <summary>Errors of a failed CMake build: CMake script errors, then compiler diagnostics, capped, and the summary text; the last output lines replace the errors when none was recognized.</summary>
+        internal static List<BuildMessage> DescribeCmakeFailure(FolderBuildResult result, string folderDirectory, string projectDirectory, out string errorDetail)
+        {
+            var messages = new List<BuildMessage>();
+
+            foreach (CMakeDiagnostic diagnostic in CMakeDiagnosticParser.Parse(result.OutputLines, folderDirectory, projectDirectory))
+            {
+                messages.Add(new BuildMessage
+                {
+                    Code = CMakeDiagnosticParser.ErrorCode,
+                    File = diagnostic.File,
+                    Line = diagnostic.Line,
+                    Message = diagnostic.Message
+                });
+            }
+
+            foreach (FolderBuildIssue issue in result.Issues)
+            {
+                messages.Add(new BuildMessage
+                {
+                    Code = string.IsNullOrEmpty(issue.Code) ? null : issue.Code,
+                    File = issue.File,
+                    Line = issue.Line,
+                    Column = issue.Column,
+                    Message = issue.Message
+                });
+            }
+
+            messages = DeduplicateDiagnostics(messages);
+
+            // Ninja reports a failed self-regeneration with a file that does not exist; it only repeats the CMake error already reported.
+            if (messages.Any(m => !IsNinjaRegenerationError(m)))
+                messages.RemoveAll(IsNinjaRegenerationError);
+
+            int totalErrors = messages.Count;
+            if (messages.Count > MaxReportedErrors)
+                messages.RemoveRange(MaxReportedErrors, messages.Count - MaxReportedErrors);
+
+            errorDetail = FailureSummary(null, messages.Count, totalErrors);
+            if (messages.Count > 0)
+                errorDetail += " See messages for details.";
+            else if (result.OutputLines.Count == 0)
+                errorDetail += " No build output available.";
+            else
+            {
+                int start = Math.Max(0, result.OutputLines.Count - ErrorDetailTailLineCount);
+                errorDetail += " Last output lines:\n" + string.Join(Environment.NewLine, result.OutputLines.Skip(start).Select(l => l.Trim()).Where(l => l.Length > 0));
+            }
+
+            return messages;
+        }
+
+        /// <summary>True for the error Ninja gives when its own regeneration of build.ninja fails: a file that does not exist and the regeneration text.</summary>
+        private static bool IsNinjaRegenerationError(BuildMessage message)
+        {
+            string text = message.Message ?? string.Empty;
+            if (text.IndexOf("build.ninja", StringComparison.OrdinalIgnoreCase) < 0 ||
+                text.IndexOf("rebuilding", StringComparison.OrdinalIgnoreCase) < 0)
+                return false;
+
+            string file = message.File ?? string.Empty;
+            if (file.Length == 0)
+                return true;
+
+            if (!file.EndsWith("ninja", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            try
+            {
+                return !File.Exists(file);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        /// <summary>Hint of the Python project file next to the CMakeLists.txt, the only way to check Python in a folder that also holds CMakeLists.txt.</summary>
+        internal static string DescribePythonAlternative(string cmakeListsPath, string folderDirectory)
+        {
+            string directory = string.IsNullOrEmpty(cmakeListsPath) ? null : Path.GetDirectoryName(cmakeListsPath);
+            if (string.IsNullOrEmpty(directory))
+                return string.Empty;
+
+            string pythonFile = FindPythonProjectFile(directory);
+            if (string.IsNullOrEmpty(pythonFile))
+                return string.Empty;
+
+            string relative = MakeRelativeToFolder(Path.Combine(directory, pythonFile), folderDirectory);
+            return $" A Python project file '{relative}' is in the same folder: pass it in 'project_name' to check Python instead.";
+        }
+
+        /// <summary>Python project file of a folder: one of the files that name a Python project, never a bare .py script.</summary>
+        private static string FindPythonProjectFile(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return null;
+
+            try
+            {
+                foreach (string marker in PythonProjectMarkerFiles)
+                {
+                    if (File.Exists(Path.Combine(directory, marker)))
+                        return marker;
+                }
+
+                string[] projects = Directory.GetFiles(directory, "*.pyproj", SearchOption.TopDirectoryOnly);
+                if (projects.Length > 0)
+                    return Path.GetFileName(projects[0]);
+            }
+            catch (Exception ex)
+            {
+                InternalLogger.Debug($"BuildSolution: cannot look for a Python project file in '{directory}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        /// <summary>Path of a file inside the open folder as it is shown to the model; a path outside it stays absolute.</summary>
+        internal static string MakeRelativeToFolder(string path, string folderDirectory)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folderDirectory))
+                return path;
+
+            try
+            {
+                string folder = Path.GetFullPath(folderDirectory).TrimEnd('\\');
+                string full = Path.GetFullPath(path);
+
+                return full.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
+                    ? full.Substring(folder.Length + 1)
+                    : full;
+            }
+            catch (Exception)
+            {
+                return path;
+            }
+        }
+
         /// <summary>Why nothing was built in an open folder: only the folder itself is checked by default, so a nested project must be named by its path.</summary>
         internal static string DescribeMissingFolderTarget(string projectName)
         {
             string reason = string.IsNullOrEmpty(projectName)
-                ? "No Python project was found in the root of the open folder; subfolders were not checked."
-                : $"'{projectName}' is not a Python project of the open folder.";
+                ? "No CMake or Python project was found in the root of the open folder; subfolders were not checked."
+                : $"'{projectName}' is not a CMake or Python project of the open folder.";
 
-            return reason + " In an open folder only Python projects can be built: pass the path of the project folder or project file, relative to the open folder, in 'project_name'. Open the solution to build .NET or C++ projects.";
+            return reason + " In an open folder a CMake project (CMakeLists.txt) or a Python project can be built: pass the path of a CMakeLists.txt or of a Python project folder or project file, relative to the open folder, in 'project_name'. A CMake target cannot be built on its own. Open the solution to build .NET or C++ projects.";
         }
 
         private async Task<object> RunPythonCheckAsync(
@@ -1434,7 +1683,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
             return new ToolDefinition
             {
                 Name = ToolName,
-                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. A C/C++ project (.vcxproj) is built by MSBuild like a .NET one, and the compiler and linker diagnostics (MSVC, Clang, GCC, lld-link) are reported with file/line/column details. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. In an open folder only a Python project can be built: the root folder is checked, and the path of a nested project folder or project file is passed in 'project_name'. Fails if nothing is open in Visual Studio, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
+                Description = "Builds the currently opened VS solution in the active solution configuration, or a single project when 'project_name' is specified. Use after making code changes to verify they compile. A C/C++ project (.vcxproj) is built by MSBuild like a .NET one, and the compiler and linker diagnostics (MSVC, Clang, GCC, lld-link) are reported with file/line/column details. For a Python project (.pyproj, pyproject.toml or a folder of .py files) it compiles the sources instead of running MSBuild, and also runs ruff when that linter is installed. In an open folder a CMake project (CMakeLists.txt) is built by Visual Studio like Build All, with the generator, preset and configuration chosen in the toolbar, and CMake errors are reported with file and line details; a Python project is checked instead when the folder has no CMakeLists.txt. A nested project is named by its path in 'project_name': a CMakeLists.txt or its folder for CMake, a project folder or project file for Python. Fails if nothing is open in Visual Studio, or a build is already in progress. Returns build status, the configuration that was built, and any compilation errors with file/line/column details.",
                 Parameters = new ToolParameters
                 {
                     Type = "object",
@@ -1443,7 +1692,7 @@ namespace LMLocal.Infrastructure.Tooling.BuiltInVs.Implementations
                         ["project_name"] = new ToolDetails
                         {
                             Type = "string",
-                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its project file (.csproj, .vbproj, .fsproj, .vcxproj, .pyproj) or Python folder (relative to the workspace (solution) root or absolute). Omit it to build the whole solution; in an open folder the root folder is checked for a Python project."
+                            Description = "Project to build instead of the whole solution. Accepts the project name, unique name, project file name, or the path to its project file (.csproj, .vbproj, .fsproj, .vcxproj, .pyproj), a Python folder, or a CMakeLists.txt or its folder (relative to the workspace (solution) root or absolute). Omit it to build the whole solution; in an open folder the root CMakeLists.txt is built, otherwise a Python project is checked. A CMake target cannot be built on its own."
                         }
                     },
                     Required = new List<string>()

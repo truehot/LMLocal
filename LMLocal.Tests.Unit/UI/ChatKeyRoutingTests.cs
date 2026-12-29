@@ -9,6 +9,9 @@ namespace LMLocal.Tests.Unit.UI
         private const ModifierKeys CtrlShift = ModifierKeys.Control | ModifierKeys.Shift;
         private const ModifierKeys CtrlAlt = ModifierKeys.Control | ModifierKeys.Alt;
 
+        [TestCase(Key.K, ModifierKeys.Control)]
+        [TestCase(Key.OemPipe, ModifierKeys.Control)]
+        [TestCase(Key.K, ModifierKeys.Alt)]
         [TestCase(Key.F5, ModifierKeys.None)]
         [TestCase(Key.F5, ModifierKeys.Shift)]
         [TestCase(Key.F7, ModifierKeys.None)]

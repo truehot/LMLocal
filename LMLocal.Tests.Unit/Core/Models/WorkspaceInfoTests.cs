@@ -27,6 +27,39 @@ namespace LMLocal.Tests.Unit.Core.Models
         }
 
         [Test]
+        public void SolutionDirectory_SolutionInTheRoot_IsTheRoot()
+        {
+            Assert.That(WorkspaceInfo.Solution(@"D:\Work", @"D:\Work\App.sln").SolutionDirectory, Is.EqualTo(@"D:\Work"));
+        }
+
+        [Test]
+        public void SolutionDirectory_SolutionInANestedFolder_IsTheFolderOfTheSolutionFile()
+        {
+            WorkspaceInfo workspace = WorkspaceInfo.Solution(@"D:\Work", @"D:\Work\build\App.sln");
+
+            Assert.That(workspace.RootDirectory, Is.EqualTo(@"D:\Work"));
+            Assert.That(workspace.SolutionDirectory, Is.EqualTo(@"D:\Work\build"));
+        }
+
+        [Test]
+        public void SolutionDirectory_SolutionInADriveRoot_IsTheDriveRoot()
+        {
+            Assert.That(WorkspaceInfo.Solution(@"D:\", @"D:\App.sln").SolutionDirectory, Is.EqualTo(@"D:\"));
+        }
+
+        [Test]
+        public void SolutionDirectory_OpenFolder_IsTheRoot()
+        {
+            Assert.That(WorkspaceInfo.Folder(@"D:\Work").SolutionDirectory, Is.EqualTo(@"D:\Work"));
+        }
+
+        [Test]
+        public void SolutionDirectory_NothingOpen_IsNull()
+        {
+            Assert.That(WorkspaceInfo.None.SolutionDirectory, Is.Null);
+        }
+
+        [Test]
         public void None_IsNotOpen()
         {
             Assert.That(WorkspaceInfo.None.IsOpen, Is.False);

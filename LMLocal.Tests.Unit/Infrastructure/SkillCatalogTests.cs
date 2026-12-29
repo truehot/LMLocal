@@ -285,6 +285,7 @@ namespace LMLocal.Tests.Unit.Infrastructure
 
             public void Delete(string path) => throw new NotSupportedException();
 
+            public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
             public Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
             public Task<string> ReadAllTextWithSharedReadAsync(string path, CancellationToken cancellationToken = default) => ReadAllTextAsync(path, cancellationToken);

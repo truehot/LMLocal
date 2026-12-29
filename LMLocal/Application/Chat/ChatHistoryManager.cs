@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LMLocal.Application.Abstractions.Ports;
@@ -11,160 +10,6 @@ using LMLocal.Core.Models;
 
 namespace LMLocal.Application.Chat
 {
-    /// <summary>
-    /// Keeps track of the chat history, including user and assistant messages, and provides methods to manipulate and retrieve the history.
-    /// </summary>
-    internal interface IChatHistoryManager
-    {
-        /// <summary>Adds a user message to history and persists it; <paramref name="displayText"/> and <paramref name="skillName"/> are UI-only and never sent to the model.</summary>
-        void AddUserMessage(string content, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null);
-
-        /// <summary>
-        /// Adds an assistant message (optionally with tool calls) to history and persists it.
-        /// </summary>
-        void AddAssistantMessage(string content, IReadOnlyList<ToolCallRecord> toolCalls, string modelId = null);
-
-        /// <summary>
-        /// Clears all messages from history and marks a new session boundary.
-        /// </summary>
-        void Clear();
-
-        /// <summary>
-        /// Returns a snapshot copy of the current in-memory history.
-        /// </summary>
-        IReadOnlyList<ChatMessage> GetHistoryCopy();
-
-        /// <summary>
-        /// Atomically replaces history (summary + recent) only if size matches expectedSize, then persists the new session to disk; the summary answer carries <paramref name="summaryModelId"/> as its model.
-        /// </summary>
-        Task<bool> ReplaceHistoryAndPersistAsync(string summary, IEnumerable<ChatMessage> recent, int expectedSize, string summaryModelId);
-
-        /// <summary>
-        /// Replaces the in-memory history when its size still matches <paramref name="expectedSize"/>; nothing is written to disk.
-        /// </summary>
-        bool ReplaceHistoryInMemory(IReadOnlyList<ChatMessage> messages, int expectedSize);
-
-        /// <summary>
-        /// Builds a message list for the current provider.
-        /// </summary>
-        List<ChatMessage> BuildUserMessagesWithHistory(string additionalSystemPrompt = null);
-
-        /// <summary>
-        /// Sets the line with the date and time the chat started, which <see cref="BuildUserMessagesWithHistory"/>
-        /// appends to the system message. Taken once per chat: a changed line would change the prompt prefix.
-        /// </summary>
-        void EnsureChatDateLine();
-
-        /// <summary>Loads the project instructions once per chat; re-reads when the solution or mode changed.</summary>
-        void EnsureProjectInstructions(IProjectInstructionsProvider provider);
-
-        /// <summary>Loaded project instructions, or the file the next request would load; null when none.</summary>
-        ProjectInstructions GetProjectInstructionsInfo(IProjectInstructionsProvider provider);
-
-        /// <summary>
-        /// Removes the assistant message an unsuccessful round committed, and drops the pending assistant state, so the retry neither sees a truncated answer nor commits its tool calls.
-        /// </summary>
-        void DiscardLastAssistantFromFailedRound();
-
-        /// <summary>
-        /// Replaces the in-memory history and writes it as a new session: the marker and every message go out as one append, so a restart loads the compacted history instead of the version that already overflowed.
-        /// </summary>
-        Task<bool> ReplaceHistoryWithNewSessionAsync(IEnumerable<ChatMessage> messages);
-
-        /// <summary>
-        /// Drops the last exchange - everything after the last user message - and replaces the history with the rest.
-        /// </summary>
-        Task<TruncateLastExchangeOutcome> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null);
-
-        /// <summary>
-        /// Adds tool execution result messages to history and persists them.
-        /// </summary>
-        void AddToolExecutionResultMessages(IEnumerable<ChatMessage> messages);
-
-        /// <summary>
-        /// Loads the last persisted session into in-memory history (if empty) and returns its messages.
-        /// </summary>
-        Task<List<ChatMessage>> LoadLastSessionAsync();
-
-        /// <summary>
-        /// Normalizes history for providers (e.g. LlamaCpp) that require strict user/assistant alternation and lack native tool role support.
-        /// </summary>
-        void EnsureHistoryNormalized();
-
-        /// <summary>
-        /// Queues an assistant with tool calls to be committed together with the next AddToolExecutionResultMessages, ensuring tool call is saved before results.
-        /// </summary>
-        void SetPendingAssistant(string content, IReadOnlyList<ToolCallRecord> toolCalls, string modelId = null);
-
-        /// <summary>
-        /// Drops the queued assistant tool call without committing it, so the next AddToolExecutionResultMessages call cannot resurrect a tool call that was rejected (e.g. an identical repeated call detected as a loop).
-        /// </summary>
-        void DiscardPendingAssistant();
-
-        /// <summary>Reasoning text and provider state for the next assistant message committed to history (AddAssistantMessage, directly or through SetPendingAssistant); null clears them. Kept in memory only.</summary>
-        void SetNextAssistantMetadata(string reasoning, ProviderState providerState);
-
-        /// <summary>
-        /// Clears history and starts a new session, carrying over the last completed step 1:1 (user message + assistant reply with text + tool calls/results in between).
-        /// </summary>
-        Task MoveLastExchangeToNewSessionAsync();
-
-        /// <summary>
-        /// Clears history and starts a new session, consolidating the last completed step into a clean user/assistant pair.
-        /// </summary>
-        Task ConsolidateLastExchangeAsync();
-
-        /// <summary>
-        /// Builds the cards of the newest sessions of one solution folder (<paramref name="solutionKey"/> null reads every folder), newest activity first.
-        /// </summary>
-        Task<List<ChatSessionSummary>> GetChatSessionsAsync(string solutionKey);
-
-        /// <summary>
-        /// Loads all messages for a specific session by ID and makes it the working session (replaces in-memory history without spawning a new session boundary).
-        /// </summary>
-        Task<List<ChatMessage>> LoadSessionByIdAsync(string sessionId);
-
-        /// <summary>
-        /// Clears history, starts a new session, and persists the provided messages in that new session.
-        /// </summary>
-        Task ClearAndSaveMessagesAsync(IEnumerable<ChatMessage> messages);
-
-        /// <summary>
-        /// True when the chat on screen stays when a solution is opened: it belongs to the open solution, was kept from another solution, or is not on disk.
-        /// </summary>
-        bool KeepsChatInOpenSolution();
-
-        /// <summary>
-        /// True when the chat on screen has messages and does not stay when the open solution is shown, so its request is refused.
-        /// </summary>
-        bool BelongsToAnotherSolution();
-
-        /// <summary>
-        /// Writes the chat on screen as a new session when it is not on disk: in the open solution, or in the folder of the chat when no solution is open; the history stays as it is.
-        /// </summary>
-        Task EnsureSessionSavedAsync();
-
-        /// <summary>
-        /// Id of the session that is being written or was loaded last (the live session), or null when nothing is
-        /// persisted. Read-only: querying it never mutates state.
-        /// </summary>
-        Guid? CurrentSessionId { get; }
-    }
-
-    /// <summary>
-    /// Outcome of dropping the last exchange from the history.
-    /// </summary>
-    internal enum TruncateLastExchangeOutcome
-    {
-        /// <summary>The history was replaced; the prompt can be answered again.</summary>
-        Replaced,
-
-        /// <summary>There is no user message, or it is a service message the model cannot be asked again.</summary>
-        NothingToReplace,
-
-        /// <summary>The last user message is not the prompt the UI was showing; nothing was changed.</summary>
-        OutOfSync
-    }
 
     internal class ChatHistoryManager : IChatHistoryManager
     {
@@ -173,9 +18,9 @@ namespace LMLocal.Application.Chat
         private readonly IChatPersistenceService _persistence;
         private readonly ISettingsManager _settingsManager;
         private readonly IToolResultMarkdownFormatter _formatter;
-        private readonly ITimeProvider _timeProvider;
+        private readonly ChatSystemMessage _systemMessage;
+        private readonly ChatSessionRestorer _sessionRestorer;
         private readonly IProviderPolicy _providerPolicy;
-        private const int LookbackLimit = 800;
 
         private readonly HistoryNormalizer _normalizer = new HistoryNormalizer();
 
@@ -185,16 +30,15 @@ namespace LMLocal.Application.Chat
         private string _nextAssistantReasoning;
         private ProviderState _nextAssistantProviderState;
 
-        private string _chatDateLine;
-
         /// <summary>
         /// True while the history on screen is the conversation the startup auto-load put there and the user has not written in it yet.
         /// </summary>
         private bool _restoredAutomatically;
 
-        private ProjectInstructions _projectInstructions;
-        private string _projectInstructionsKey;
-        private bool _projectInstructionsLoaded;
+        /// <summary>
+        /// Lets one restore run at a time: a second one started meanwhile gets the conversation the first one put into the history.
+        /// </summary>
+        private readonly SemaphoreSlim _restoreGate = new SemaphoreSlim(1, 1);
 
         /// <summary>
         /// Creates a chat history manager backed by the given persistence service.
@@ -210,7 +54,8 @@ namespace LMLocal.Application.Chat
             _persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
             _providerPolicy = providerPolicy ?? throw new ArgumentNullException(nameof(providerPolicy));
             _formatter = formatter;
-            _timeProvider = timeProvider;
+            _systemMessage = new ChatSystemMessage(timeProvider);
+            _sessionRestorer = new ChatSessionRestorer(_persistence);
         }
 
         /// <summary>
@@ -227,81 +72,25 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public void EnsureChatDateLine()
         {
-            if (_timeProvider == null || _chatDateLine != null)
-                return;
-
-            _chatDateLine = CurrentDateLine.Format(_timeProvider.UtcNow, _timeProvider.LocalTimeZone);
+            _systemMessage.EnsureDateLine();
         }
 
         /// <summary>Loads the project instructions once per chat, so the cached prompt prefix stays unchanged.</summary>
         public void EnsureProjectInstructions(IProjectInstructionsProvider provider)
         {
-            if (provider == null)
-                return;
-
-            string key;
-
-            try
-            {
-                key = provider.GetCurrentKey();
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("ChatHistoryManager: cannot identify the project instructions of the solution", ex);
-                return;
-            }
-
-            if (_projectInstructionsLoaded && string.Equals(key, _projectInstructionsKey, StringComparison.Ordinal))
-                return;
-
-            ProjectInstructions instructions = null;
-
-            try
-            {
-                instructions = provider.Read();
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("ChatHistoryManager: cannot read the project instructions", ex);
-            }
-
-            _projectInstructions = instructions;
-            _projectInstructionsKey = key;
-            _projectInstructionsLoaded = true;
+            _systemMessage.EnsureProjectInstructions(provider);
         }
 
         /// <summary>Loaded project instructions, or the file the next request would load; null when none.</summary>
         public ProjectInstructions GetProjectInstructionsInfo(IProjectInstructionsProvider provider)
         {
-            if (provider == null)
-                return null;
-
-            try
-            {
-                if (_projectInstructionsLoaded && string.Equals(provider.GetCurrentKey(), _projectInstructionsKey, StringComparison.Ordinal))
-                    return _projectInstructions;
-
-                return provider.Read();
-            }
-            catch (Exception ex)
-            {
-                InternalLogger.Warn("ChatHistoryManager: cannot describe the project instructions", ex);
-                return null;
-            }
-        }
-
-        /// <summary>Drops the loaded project instructions, so the next request reads the file again.</summary>
-        private void ResetProjectInstructions()
-        {
-            _projectInstructions = null;
-            _projectInstructionsKey = null;
-            _projectInstructionsLoaded = false;
+            return _systemMessage.GetProjectInstructionsInfo(provider);
         }
 
         /// <summary>
         /// Adds a user message to history and persists it.
         /// </summary>
-        public void AddUserMessage(string userPrompt, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null)
+        public void AddUserMessage(string userPrompt, string activeDocumentContent = null, IReadOnlyList<string> imageDataUrls = null, string displayText = null, string skillName = null, string requestId = null)
         {
             bool hasImages = imageDataUrls?.Count > 0;
             if (string.IsNullOrEmpty(userPrompt) && string.IsNullOrEmpty(activeDocumentContent) && !hasImages)
@@ -340,7 +129,8 @@ namespace LMLocal.Application.Chat
             {
                 Timestamp = DateTime.UtcNow,
                 DisplayText = displayText,
-                SkillName = skillName
+                SkillName = skillName,
+                RequestId = requestId
             };
 
             lock (_lock)
@@ -504,34 +294,51 @@ namespace LMLocal.Application.Chat
             return await _persistence.StartSessionWithMessagesAsync(replacement, true, CancellationToken.None).ConfigureAwait(false);
         }
 
+        public TruncateLastExchangeResult CheckLastExchange(string expectedPrompt = null)
+        {
+            lock (_lock)
+            {
+                return CheckLastExchangeLocked(expectedPrompt, out _);
+            }
+        }
+
+        private TruncateLastExchangeResult CheckLastExchangeLocked(string expectedPrompt, out int lastUserIndex)
+        {
+            lastUserIndex = _history.FindLastIndex(m => m?.Role == "user");
+            if (lastUserIndex < 0 || IsServiceUserMessage(_history[lastUserIndex]))
+                return new TruncateLastExchangeResult(TruncateLastExchangeOutcome.NothingToReplace);
+
+            if (!MatchesExpectedPrompt(_history[lastUserIndex], expectedPrompt))
+                return new TruncateLastExchangeResult(TruncateLastExchangeOutcome.OutOfSync);
+
+            return new TruncateLastExchangeResult(TruncateLastExchangeOutcome.Replaced, _history[lastUserIndex].RequestId);
+        }
+
         /// <summary>
         /// Drops the last exchange and replaces the history with the remainder, so the old answer stays in the previous
-        /// session in the log.
+        /// session in the log. A kept prompt belongs to the new request from then on.
         /// </summary>
-        public async Task<TruncateLastExchangeOutcome> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null)
+        public async Task<TruncateLastExchangeResult> TruncateLastExchangeAsync(bool keepUserMessage, string expectedPrompt = null, string newRequestId = null)
         {
             List<ChatMessage> truncated;
+            TruncateLastExchangeResult result;
 
             lock (_lock)
             {
-                int lastUserIndex = _history.FindLastIndex(m => m?.Role == "user");
-                if (lastUserIndex < 0)
-                    return TruncateLastExchangeOutcome.NothingToReplace;
-
-                var lastUser = _history[lastUserIndex];
-                if (IsServiceUserMessage(lastUser))
-                    return TruncateLastExchangeOutcome.NothingToReplace;
-
-                if (!MatchesExpectedPrompt(lastUser, expectedPrompt))
-                    return TruncateLastExchangeOutcome.OutOfSync;
+                result = CheckLastExchangeLocked(expectedPrompt, out int lastUserIndex);
+                if (result.Outcome != TruncateLastExchangeOutcome.Replaced)
+                    return result;
 
                 truncated = _history.GetRange(0, lastUserIndex + (keepUserMessage ? 1 : 0));
+
+                if (keepUserMessage && !string.IsNullOrEmpty(newRequestId))
+                    _history[lastUserIndex].RequestId = newRequestId;
             }
 
             if (!await ReplaceHistoryWithNewSessionAsync(truncated, keepProviderState: true).ConfigureAwait(false))
                 InternalLogger.Warn("ChatHistoryManager: the replaced history was not written to the chat log");
 
-            return TruncateLastExchangeOutcome.Replaced;
+            return result;
         }
 
         /// <summary>
@@ -630,23 +437,15 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public void Clear()
         {
-            ClearInMemory();
-            _chatDateLine = null;
-            ResetProjectInstructions();
-            _ = _persistence.MarkNewSessionAsync();
-        }
-
-        /// <summary>
-        /// Clears pending assistant state and the in-memory history without touching persistence.
-        /// </summary>
-        private void ClearInMemory()
-        {
             DiscardPendingAssistant();
 
             lock (_lock)
             {
                 ReplaceHistoryLocked(new List<ChatMessage>());
             }
+
+            _systemMessage.Reset();
+            _ = _persistence.MarkNewSessionAsync();
         }
 
         /// <summary>
@@ -654,18 +453,15 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public async Task ClearAndSaveMessagesAsync(IEnumerable<ChatMessage> messages)
         {
-            ClearInMemory();
-
             var list = messages == null
                 ? new List<ChatMessage>()
                 : messages.Where(m => m != null).ToList();
 
-            if (list.Count > 0)
+            DiscardPendingAssistant();
+
+            lock (_lock)
             {
-                lock (_lock)
-                {
-                    ReplaceHistoryLocked(list);
-                }
+                ReplaceHistoryLocked(list);
             }
 
             await _persistence.StartSessionWithMessagesAsync(list, list.Count > 0, CancellationToken.None).ConfigureAwait(false);
@@ -676,30 +472,19 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public async Task MoveLastExchangeToNewSessionAsync()
         {
-            List<ChatMessage> historyFragment = null;
+            List<ChatMessage> carried;
+
             lock (_lock)
             {
                 if (_history.Count == 0)
                     return;
 
-                if (TryFindLastTextAnswerStep(LookbackLimit, out var start, out var end))
-                    historyFragment = _history.GetRange(start, end - start + 1);
+                carried = LastExchangeCarryOver.TakeAsIs(_history) ?? new List<ChatMessage>();
+                DiscardPendingAssistant();
+                ReplaceHistoryLocked(carried);
             }
 
-            ClearInMemory();
-
-            if (historyFragment?.Count > 0)
-            {
-                lock (_lock)
-                {
-                    ReplaceHistoryLocked(historyFragment);
-                }
-            }
-
-            await _persistence.StartSessionWithMessagesAsync(
-                historyFragment ?? new List<ChatMessage>(),
-                historyFragment?.Count > 0,
-                CancellationToken.None).ConfigureAwait(false);
+            await _persistence.StartSessionWithMessagesAsync(carried, carried.Count > 0, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -707,112 +492,21 @@ namespace LMLocal.Application.Chat
         /// </summary>
         public async Task ConsolidateLastExchangeAsync()
         {
-            List<ChatMessage> consolidatedFragment = null;
+            List<ChatMessage> carried;
+
             lock (_lock)
             {
                 if (_history.Count == 0)
                     return;
 
-                if (TryFindLastTextAnswerStep(LookbackLimit, out var start, out var end))
-                {
-                    var fragment = _history.GetRange(start, end - start + 1);
-
-                    var userMessage = fragment[0];
-                    var finalAssistant = fragment[fragment.Count - 1];
-
-                    var toolCallFuncMap = new Dictionary<string, string>();
-                    var toolResults = new List<(string FunctionName, string Json)>();
-
-                    for (int i = 1; i < fragment.Count - 1; i++)
-                    {
-                        var msg = fragment[i];
-
-                        if (msg.Role == "assistant" && msg.ToolCalls != null)
-                        {
-                            foreach (var call in msg.ToolCalls)
-                            {
-                                if (call != null && call.Id != null)
-                                    toolCallFuncMap[call.Id] = call.Name;
-                            }
-                        }
-                        else if (msg.Role == "tool"
-                                 && msg.Content is string content
-                                 && !string.IsNullOrEmpty(content)
-                                 && msg.ToolCallId != null
-                                 && toolCallFuncMap.TryGetValue(msg.ToolCallId, out var funcName))
-                        {
-                            toolResults.Add((funcName, content));
-                        }
-                    }
-
-                    var originalContent = ContentTextExtractor.ExtractTextContent(userMessage.Content);
-                    string consolidatedUserContent;
-
-                    string formattedTools = toolResults.Count > 0 && _formatter != null
-                        ? _formatter.FormatToolResults(toolResults)
-                        : null;
-
-                    consolidatedUserContent = string.IsNullOrEmpty(formattedTools)
-                        ? originalContent
-                        : originalContent + "\n\n---\n\n" + formattedTools;
-
-                    consolidatedFragment = new List<ChatMessage>
-                    {
-                        new ChatMessage("user", consolidatedUserContent),
-                        finalAssistant
-                    };
-                }
+                carried = LastExchangeCarryOver.Consolidate(_history, _formatter) ?? new List<ChatMessage>();
+                DiscardPendingAssistant();
+                ReplaceHistoryLocked(carried);
             }
 
-            ClearInMemory();
-
-            if (consolidatedFragment?.Count > 0)
-            {
-                lock (_lock)
-                {
-                    ReplaceHistoryLocked(consolidatedFragment);
-                }
-            }
-
-            await _persistence.StartSessionWithMessagesAsync(
-                consolidatedFragment ?? new List<ChatMessage>(),
-                consolidatedFragment?.Count > 0,
-                CancellationToken.None).ConfigureAwait(false);
+            await _persistence.StartSessionWithMessagesAsync(carried, carried.Count > 0, CancellationToken.None).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Finds the last completed step in the trailing messages.
-        /// </summary>
-        private bool TryFindLastTextAnswerStep(int lookbackLimit, out int start, out int end)
-        {
-            start = -1;
-            end = -1;
-
-            int from = Math.Max(0, _history.Count - lookbackLimit);
-            for (int i = _history.Count - 1; i >= from; i--)
-            {
-                var msg = _history[i];
-
-                if (end == -1 && msg.Role == "assistant" && HasText(msg))
-                {
-                    end = i;
-                    continue;
-                }
-
-                if (msg.Role == "user" && end != -1)
-                {
-                    start = i;
-                    break;
-                }
-            }
-
-            return start != -1 && end != -1;
-        }
-
-        /// <summary>
-        /// Returns true when the message carries visible text (plain string or text content parts).
-        /// </summary>
-        private static bool HasText(ChatMessage m) => !string.IsNullOrWhiteSpace(ContentTextExtractor.ExtractTextContent(m.Content));
 
         /// <summary>
         /// Returns a snapshot copy of the current in-memory history.
@@ -868,127 +562,55 @@ namespace LMLocal.Application.Chat
         }
 
         /// <summary>
-        /// Restores the conversation of this window for the open solution: its own last session when it has one, otherwise a copy of the newest free session of that solution, otherwise nothing. A window that already holds a conversation keeps it and gets it back.
+        /// Restores the conversation of this window for the open solution: its own last session when it has one, otherwise a copy of the newest free session of that solution, otherwise nothing. A window that already holds a conversation, or gets a message while the session is read, keeps it and gets it back.
         /// </summary>
         public async Task<List<ChatMessage>> LoadLastSessionAsync()
         {
+            await _restoreGate.WaitAsync().ConfigureAwait(false);
+
             try
             {
-                return await RestoreSessionAsync().ConfigureAwait(false);
+                var existing = GetHistoryCopy();
+                if (existing.Count > 0)
+                    return existing.ToList();
+
+                var restored = await _sessionRestorer.RestoreAsync().ConfigureAwait(false);
+                if (restored == null)
+                    return GetHistoryCopy().ToList();
+
+                if (TryApplyRestoredHistory(restored, out var current))
+                    return restored;
+
+                // The restored session is already the current one: without a session of its own the new chat is written into the old file.
+                await _persistence.StartSessionWithMessagesAsync(current, true, CancellationToken.None).ConfigureAwait(false);
+                return current;
             }
             catch (Exception ex)
             {
                 InternalLogger.Error("Failed to restore the last chat session", ex);
-                return new List<ChatMessage>();
+                return GetHistoryCopy().ToList();
             }
-        }
-
-        /// <summary>
-        /// Walks the sessions of the open solution newest first: a session of this Visual Studio installation and tab is continued under its own id, and only when there is none is the newest free session of another window loaded as a copy. The header of a session is read when the walk reaches it, so a window that finds its own conversation opens no other file.
-        /// </summary>
-        private async Task<List<ChatMessage>> RestoreSessionAsync()
-        {
-            var current = GetHistoryCopy();
-
-            if (current.Count > 0)
-                return current.ToList();
-
-            string solutionKey = _persistence.CurrentSolutionKey;
-            var sessions = await _persistence.ListSessionsAsync(solutionKey).ConfigureAwait(false);
-
-            if (sessions == null || sessions.Count == 0)
-                return new List<ChatMessage>();
-
-            string vs = _persistence.CurrentVsKey ?? string.Empty;
-            string tabId = _persistence.CurrentTabId ?? string.Empty;
-            var readable = new List<ChatSessionInfo>(sessions.Count);
-
-            foreach (var session in sessions)
+            finally
             {
-                if (!await _persistence.ReadSessionHeaderAsync(session).ConfigureAwait(false))
-                    continue;
-
-                readable.Add(session);
-
-                if (!IsOwnSession(session, vs, tabId) || _persistence.IsSessionTaken(session))
-                    continue;
-
-                var own = await _persistence.LoadSessionAsync(session, continueSession: true).ConfigureAwait(false);
-
-                if (!HasConversation(own))
-                    continue;
-
-                ApplyLoadedHistory(own);
-                _restoredAutomatically = true;
-                return own;
+                _restoreGate.Release();
             }
-
-            foreach (var session in readable)
-            {
-                if (_persistence.IsSessionTaken(session))
-                    continue;
-
-                var copy = await _persistence.LoadSessionAsync(session).ConfigureAwait(false);
-
-                if (!HasConversation(copy))
-                    continue;
-
-                // The solution changed while its session was read: a chat of the previous one must not become a chat of the one open now.
-                if (!await _persistence.TryStartCopyAsync(copy, solutionKey, CancellationToken.None).ConfigureAwait(false))
-                    return new List<ChatMessage>();
-
-                ApplyLoadedHistory(copy);
-                _restoredAutomatically = true;
-                return copy;
-            }
-
-            return new List<ChatMessage>();
         }
 
-        /// <summary>
-        /// A session of this Visual Studio installation and tab; sessions of earlier versions recorded neither, so they are never continued in place.
-        /// </summary>
-        private static bool IsOwnSession(ChatSessionInfo session, string vs, string tabId)
-        {
-            return session != null
-                && !string.IsNullOrEmpty(vs)
-                && string.Equals(session.Vs, vs, StringComparison.Ordinal)
-                && string.Equals(session.TabId, tabId, StringComparison.Ordinal);
-        }
-
-        /// <summary>
-        /// True when the loaded messages hold a request or an answer: a file with only its header, or with the tool steps of a crashed run, is skipped.
-        /// </summary>
-        private static bool HasConversation(IReadOnlyList<ChatMessage> messages)
-        {
-            if (messages == null)
-                return false;
-
-            foreach (var message in messages)
-            {
-                string role = message?.Role;
-
-                if (string.Equals(role, "user", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Puts the restored conversation into an empty history; a non-empty history is left alone.
-        /// </summary>
-        private void ApplyLoadedHistory(List<ChatMessage> messages)
+        /// <summary>Puts the restored conversation into an empty history; false, with the messages written meanwhile, when the history is no longer empty.</summary>
+        private bool TryApplyRestoredHistory(List<ChatMessage> restored, out List<ChatMessage> current)
         {
             lock (_lock)
             {
                 if (_history.Count > 0)
-                    return;
+                {
+                    current = _history.ToList();
+                    return false;
+                }
 
-                ReplaceHistoryLocked(messages);
+                ReplaceHistoryLocked(restored);
+                _restoredAutomatically = true;
+                current = null;
+                return true;
             }
         }
 
@@ -1018,7 +640,7 @@ namespace LMLocal.Application.Chat
                 ? additionalSystemPrompt
                 : _settingsManager.SystemPrompt;
 
-            string systemText = ComposeSystemMessage(systemPrompt, BuildProjectInstructionsBlock(_projectInstructions), _chatDateLine);
+            string systemText = _systemMessage.Compose(systemPrompt);
 
             var messages = new List<ChatMessage>(_history.Count + 2);
             if (systemText != null)
@@ -1027,51 +649,6 @@ namespace LMLocal.Application.Chat
             messages.AddRange(_normalizer.Compose(_history));
 
             return messages;
-        }
-
-        /// <summary>
-        /// Prompt, then project instructions, then the date line last, so the cached prefix stays unchanged; null when empty.
-        /// </summary>
-        private static string ComposeSystemMessage(string systemPrompt, string instructionsBlock, string chatDateLine)
-        {
-            if (string.IsNullOrEmpty(instructionsBlock))
-            {
-                if (string.IsNullOrEmpty(chatDateLine))
-                    return string.IsNullOrEmpty(systemPrompt) ? null : systemPrompt;
-
-                if (string.IsNullOrEmpty(systemPrompt))
-                    return chatDateLine;
-
-                return systemPrompt.TrimEnd() + "\n\n" + chatDateLine;
-            }
-
-            string text = string.IsNullOrEmpty(systemPrompt)
-                ? instructionsBlock
-                : systemPrompt.TrimEnd() + "\n\n" + instructionsBlock;
-
-            return string.IsNullOrEmpty(chatDateLine) ? text : text + "\n\n" + chatDateLine;
-        }
-
-        /// <summary>Header with the file name, the file text, then the truncation note.</summary>
-        private static string BuildProjectInstructionsBlock(ProjectInstructions instructions)
-        {
-            if (instructions == null || !instructions.HasText)
-                return null;
-
-            var block = new StringBuilder(instructions.Text.Length + 128);
-            block.Append("Project instructions (").Append(instructions.FileName).Append("):\n");
-            block.Append(instructions.Text);
-
-            if (instructions.Truncated)
-            {
-                block.Append("\n\n[truncated: first ")
-                    .Append(instructions.Text.Length)
-                    .Append(" of ")
-                    .Append(instructions.OriginalLength)
-                    .Append(" characters]");
-            }
-
-            return block.ToString();
         }
 
         private void InvalidateCacheLocked()
@@ -1110,8 +687,7 @@ namespace LMLocal.Application.Chat
             if (messages.Count > 0)
             {
                 DiscardPendingAssistant();
-                _chatDateLine = null;
-                ResetProjectInstructions();
+                _systemMessage.Reset();
 
                 lock (_lock)
                 {

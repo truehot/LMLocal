@@ -85,6 +85,7 @@ namespace LMLocal.Application.ChatSessionStream
                 var request = new StreamRoundRequest
                 {
                     History = _history,
+                    RequestId = context.RequestId,
                     IsToolRound = toolResults?.Count > 0,
                     IsContextOverflowRetry = context.IsContextOverflowRetry,
                     ToolResults = toolResults,

@@ -52,6 +52,7 @@ namespace LMLocal.Application.ChatSession
         private readonly ChatToolRoundRunner _toolRoundRunner;
         private readonly ChatUsageWriter _usageWriter;
         private readonly IProjectInstructionsProvider _projectInstructions;
+        private readonly LastExchangeReplacer _exchangeReplacer;
         private readonly object _resetLock = new object();
 
         private const int MAX_TOOL_ITERATIONS = 9999;
@@ -93,7 +94,8 @@ namespace LMLocal.Application.ChatSession
             IChatHistoryManager history,
             ChatToolRoundRunner toolRoundRunner,
             ChatUsageWriter usageWriter,
-            IProjectInstructionsProvider projectInstructions)
+            IProjectInstructionsProvider projectInstructions,
+            LastExchangeReplacer exchangeReplacer)
         {
             _chatService = chatService ?? throw new ArgumentNullException(nameof(chatService));
             _compactor = compactor ?? throw new ArgumentNullException(nameof(compactor));
@@ -101,6 +103,7 @@ namespace LMLocal.Application.ChatSession
             _toolRoundRunner = toolRoundRunner ?? throw new ArgumentNullException(nameof(toolRoundRunner));
             _usageWriter = usageWriter ?? throw new ArgumentNullException(nameof(usageWriter));
             _projectInstructions = projectInstructions ?? throw new ArgumentNullException(nameof(projectInstructions));
+            _exchangeReplacer = exchangeReplacer ?? throw new ArgumentNullException(nameof(exchangeReplacer));
         }
 
         public async Task RunSessionAsync(
@@ -129,7 +132,7 @@ namespace LMLocal.Application.ChatSession
                 ToolResultsForNextRound = new List<ToolResultMessage>(),
                 SessionCancellationToken = sessionToken,
                 RateLimitWaitSink = info => OnRateLimitWaitAsync(rateLimitNotifier, info),
-                RequestId = Guid.NewGuid().ToString("N"),
+                RequestId = FindContinuedRequestId(context) ?? Guid.NewGuid().ToString("N"),
                 StartedUtc = DateTime.UtcNow
             };
 
@@ -156,35 +159,16 @@ namespace LMLocal.Application.ChatSession
                     return;
                 }
 
-                if (!string.IsNullOrEmpty(context.ReplaceLast))
+                string refusal = await _exchangeReplacer.ReplaceAsync(context, sessionContext.RequestId, sessionToken).ConfigureAwait(false);
+                if (refusal != null)
                 {
-                    if (!ReplaceLastModes.TryGetKeepUserMessage(context.ReplaceLast, out bool keepUserMessage))
+                    await messageSink.SendAsync(new SessionMessage
                     {
-                        InternalLogger.Warn($"ChatSessionOrchestrator: Unknown replaceLast '{context.ReplaceLast}' ignored.");
-                    }
-                    else
-                    {
-                        var outcome = await _history
-                            .TruncateLastExchangeAsync(keepUserMessage, context.ReplaceLastPrompt)
-                            .ConfigureAwait(false);
+                        Type = SessionMessageType.ChatSessionError,
+                        Payload = refusal
+                    }).ConfigureAwait(false);
 
-                        if (outcome != TruncateLastExchangeOutcome.Replaced)
-                        {
-                            InternalLogger.Info($"ChatSessionOrchestrator: The last exchange was not replaced ({outcome}).");
-
-                            await messageSink.SendAsync(new SessionMessage
-                            {
-                                Type = SessionMessageType.ChatSessionError,
-                                Payload = outcome == TruncateLastExchangeOutcome.OutOfSync
-                                    ? "The chat is out of sync with the history. Nothing was changed."
-                                    : "The last prompt cannot be asked again. Nothing was changed."
-                            }).ConfigureAwait(false);
-
-                            return;
-                        }
-
-                        InternalLogger.Info($"ChatSessionOrchestrator: Replaced the last exchange (replaceLast={context.ReplaceLast}) before the first round.");
-                    }
+                    return;
                 }
 
                 await _history.EnsureSessionSavedAsync().ConfigureAwait(false);
@@ -312,6 +296,8 @@ namespace LMLocal.Application.ChatSession
             GenerateStreamContext generateContext,
             Func<SessionMessage, Task> onMessage)
         {
+            generateContext.RequestId = context.RequestId;
+
             await _chatService.GenerateStreamAsync(
                 generateContext,
                 context.ToolResultsForNextRound.Count > 0 ? context.ToolResultsForNextRound : null,
@@ -697,6 +683,20 @@ namespace LMLocal.Application.ChatSession
         /// Id of the live chat session in the format of the chat log.
         /// </summary>
         private string CurrentSessionId() => UsageIds.SessionId(_history.CurrentSessionId);
+
+        /// <summary>Id of the request the Continue button resumes: that of the last prompt, because the changes belong to the same answer; null for a new prompt, a replacement and a chat of an earlier version.</summary>
+        private string FindContinuedRequestId(GenerateStreamContext context)
+        {
+            bool addsNoPrompt = string.IsNullOrEmpty(context.Prompt)
+                && string.IsNullOrEmpty(context.ActiveDocumentContent)
+                && !(context.Images?.Count > 0);
+
+            if (!addsNoPrompt || !string.IsNullOrEmpty(context.ReplaceLast))
+                return null;
+
+            string requestId = _history.GetHistoryCopy()?.LastOrDefault(m => m?.Role == "user")?.RequestId;
+            return string.IsNullOrEmpty(requestId) ? null : requestId;
+        }
 
         /// <summary>
         /// Fixes the session and title of the request right before its first round and opens the usage scope for it.

@@ -1,4 +1,3 @@
-using LMLocal.Infrastructure.VisualStudio;
 using System.Collections.Generic;
 using System.Linq;
 using LMLocal.Infrastructure.Persistence;
@@ -80,7 +79,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling.BuiltInVs.Implementations
         [Test]
         public void Description_MentionsBothTheScanLimitAndTheResultLimit()
         {
-            var vs = new Mock<IVsDependencies>();
             var tool = new SearchFileContent(TestWorkspaceContext.ForSolution(@"C:\sol"), Mock.Of<LMLocal.Infrastructure.Tooling.BuiltInVs.Common.FileListing.IWorkspaceSourceFactory>(), Mock.Of<IPathResolver>(), Mock.Of<IVsSolutionFilesScanner>(), Mock.Of<ISearchResultCache>(), Mock.Of<IFileSystem>());
 
             string description = tool.GetToolInfo().Description;

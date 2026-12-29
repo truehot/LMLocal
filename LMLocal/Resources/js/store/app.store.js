@@ -27,7 +27,7 @@ class AppStoreClass extends BaseStoreClass {
             toolGroupTotal: 0,
             toolGroupCompleted: 0,
             rateLimitWait: null,
-            replacePending: null,  // { mode, prompt } of a regenerate/edit request until ChatSessionStart
+            replacePending: null,  // { mode, prompt, replacedPrompt } of a regenerate/edit request until ChatSessionStart
         });
     }
 }

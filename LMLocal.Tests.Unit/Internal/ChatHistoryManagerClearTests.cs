@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -295,6 +296,31 @@ namespace LMLocal.Tests.Unit
 
             gate.SetResult(true);
             await task;
+        }
+
+        [Test]
+        public async Task ClearAndSaveMessagesAsync_CollectsTheMessagesBeforeReplacingTheHistory()
+        {
+            var mockPersistence = new Mock<IChatPersistenceService>();
+            SetupCompletedPersistence(mockPersistence);
+
+            var manager = new ChatHistoryManager(CreateSettingsMock().Object, mockPersistence.Object, new ProviderPolicy());
+            manager.AddUserMessage("still in the history");
+            manager.AddAssistantMessage("answer");
+
+            int seen = -1;
+            var messages = MessagesThatReadTheHistory(manager, count => seen = count);
+
+            await manager.ClearAndSaveMessagesAsync(messages);
+
+            Assert.That(seen, Is.EqualTo(2), "the messages handed over are collected while the chat still holds its history");
+        }
+
+        private static IEnumerable<ChatMessage> MessagesThatReadTheHistory(ChatHistoryManager manager, Action<int> report)
+        {
+            report(manager.GetHistoryCopy().Count);
+
+            yield return new ChatMessage("user", "summary prompt");
         }
     }
 }

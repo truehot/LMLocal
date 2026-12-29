@@ -193,7 +193,7 @@ namespace LMLocal.Tests.Unit
 
             var outcome = await manager.TruncateLastExchangeAsync(true).ConfigureAwait(false);
 
-            Assert.That(outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
+            Assert.That(outcome.Outcome, Is.EqualTo(TruncateLastExchangeOutcome.Replaced));
             var firstAnswer = manager.GetHistoryCopy().First(m => m.Role == "assistant");
             Assert.That((string)firstAnswer.Content, Is.EqualTo("first answer"));
             Assert.That(firstAnswer.ProviderState, Is.SameAs(state));

@@ -31,17 +31,6 @@ namespace LMLocal.Tests.Unit.Infrastructure.Tooling
             );
         }
 
-        /// <summary>
-        /// Helper to create a default empty ToolsConfigFile (same as ToolsConfigManager.GetDefaultTools).
-        /// </summary>
-        private static ToolsConfigFile CreateDefaultConfig()
-        {
-            return new ToolsConfigFile
-            {
-                Tools = new System.Collections.Generic.List<ToolConfig>()
-            };
-        }
-
         #region Constructor Tests
 
         /// <summary>

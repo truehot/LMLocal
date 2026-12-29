@@ -102,6 +102,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
         }
 
+        public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
+
         public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
         {
             var key = Normalize(sourcePath);
@@ -260,6 +262,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public void EnsureDirectoryExistsForFile(string filePath)
         {
         }
+
+        public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
 
         public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
         {
@@ -431,6 +435,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         {
         }
 
+        public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
+
         public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
         {
             var src = Normalize(sourcePath);
@@ -591,6 +597,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
             }
         }
 
+        public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
+
         public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
         {
             await _allowWrite.Task.ConfigureAwait(false);
@@ -743,6 +751,8 @@ namespace LMLocal.Tests.Unit.Infrastructure
         public void EnsureDirectoryExistsForFile(string filePath)
         {
         }
+
+        public Task<bool> HasSameContentAsync(string firstPath, string secondPath, CancellationToken cancellationToken = default) => throw new System.NotSupportedException();
 
         public async Task CopyFileAsync(string sourcePath, string destPath, CancellationToken cancellationToken)
         {

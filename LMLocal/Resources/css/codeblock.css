@@ -25,6 +25,7 @@
 
 .header-copy-btn,
 .message-copy-btn,
+.message-changes-btn,
 .message-regenerate-btn,
 .message-edit-btn {
     background: transparent;
@@ -40,6 +41,7 @@
 
     .header-copy-btn:hover,
     .message-copy-btn:hover,
+    .message-changes-btn:hover,
     .message-regenerate-btn:hover,
     .message-edit-btn:hover {
         background: var(--input-bg);
@@ -48,10 +50,15 @@
 
     .header-copy-btn svg,
     .message-copy-btn svg,
+    .message-changes-btn svg,
     .message-regenerate-btn svg,
     .message-edit-btn svg {
         opacity: 0.7;
         flex-shrink: 0;
+    }
+
+    .message-changes-btn {
+        gap: 4px;
     }
 
     .header-copy-btn.success,

@@ -108,7 +108,8 @@ namespace LMLocal.Tests.Unit
                     new Mock<IToolApprovalService>().Object,
                     null),
                 new ChatUsageWriter(new Mock<IUsageRecorder>().Object, settings.Object, activeModel),
-                new Mock<IProjectInstructionsProvider>().Object);
+                new Mock<IProjectInstructionsProvider>().Object,
+                new LastExchangeReplacer(_history, new Mock<IToolRoundSnapshots>().Object));
         }
 
         private static StreamCompletionResult Round(string text, string finishReason, int promptTokens, int completionTokens)

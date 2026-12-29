@@ -1077,6 +1077,12 @@ body {
             background-color: var(--dropdown-hover);
         }
 
+        .dropdown-content button:disabled {
+            background-color: transparent;
+            opacity: 0.5;
+            cursor: default;
+        }
+
     .dropdown-content.show {
         display: block;
     }
